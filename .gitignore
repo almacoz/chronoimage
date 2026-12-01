@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.wasm.bak
+
+# OS
+.DS_Store
+*.zip
+
+# Env
+.env
+.env.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+
+# DO NOT ignore .kiro/ - it must be committed per requirements
