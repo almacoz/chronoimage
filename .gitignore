@@ -22,3 +22,19 @@ npm-debug.log*
 .idea/
 
 # DO NOT ignore .kiro/ - it must be committed per requirements
+
+
+# Rust (la tarea 2 crea guest/target/, cientos de MB)
+target/
+
+# Vercel CLI
+.vercel/
+
+# Tests
+coverage/
+playwright-report/
+test-results/
+
+# Variables de entorno (mantén el ejemplo)
+.env*
+!.env.example
