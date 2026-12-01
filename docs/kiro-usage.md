@@ -28,5 +28,5 @@ Add dated notes while building. This becomes the write-up. Be specific and hones
 
 ## Surprises
 - Moments where Kiro surprised us (good or bad):
-  - **Dec 1, 2026:** Kiro created the Vite project structure seamlessly. The npm install hung briefly but completed. Tailwind 4.3.5 was installed (newer than expected, may need v3 syntax check later).
+  - **Dec 1, 2026:** Kiro created the Vite project structure seamlessly. The npm install hung briefly but completed. Tailwind 4.3.5 was installed (newer than expected), which required @tailwindcss/postcss instead of the old postcss plugin. Adjusted and build succeeded on second attempt. Fast-check integration worked immediately.
 
