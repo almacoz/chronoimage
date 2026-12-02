@@ -8,12 +8,16 @@ export const CHUNK_SIZE = 4096; // 4 KiB
 /**
  * Compute SHA-256 hash of a chunk and return as hex string.
  */
-export async function hashChunk(data: Uint8Array): Promise<string> {
+export async function sha256Hex(data: Uint8Array): Promise<string> {
   const buffer = new ArrayBuffer(data.byteLength);
   new Uint8Array(buffer).set(data);
   const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function hashChunk(data: Uint8Array): Promise<string> {
+  return sha256Hex(data);
 }
 
 function wordView(bytes: Uint8Array, offset: number, length: number): Uint32Array | null {

@@ -34,7 +34,7 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
 
 ## Milestone 2: Product (end of Wed Dec 2)
 
-- [ ] 6. Runtime Worker and effect executors
+- [x] 6. Runtime Worker and effect executors
   - Log, replay with hash verification, Live executor, Recorded executor, `LiveRequired`
   - _Requirements: 8.1, 8.3, 8.5, 8.7_
 

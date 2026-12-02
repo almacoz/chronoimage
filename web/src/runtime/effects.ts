@@ -1,0 +1,386 @@
+/**
+ * Effects: log, replay verification, Live and Recorded executors, mode router.
+ * Requirements: 8.1, 8.3, 8.4, 8.5, 8.6, 8.7
+ * Pure: no DOM, no Worker APIs.
+ */
+
+import { sha256Hex } from '../engine/chunk.js';
+
+export type Origin = 'live' | 'recorded';
+export type Mode = 'live' | 'recorded';
+
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Result of fulfilling one `llm` effect. */
+export interface EffectResult {
+  response: string;
+  /** Provider-reported usage (recorded entries carry the usage of the original live call). */
+  usage: Usage;
+  /** Provider round trip as measured when the response was obtained live. */
+  latencyMs: number;
+  origin: Origin;
+  model: string;
+  /** ISO 8601 time at which the response was obtained from the provider. */
+  capturedAt: string;
+}
+
+export interface LogEntry extends EffectResult {
+  seq: number;
+  kind: 'llm';
+  /** SHA-256 (hex) of the UTF-8 prompt bytes. */
+  requestHash: string;
+}
+
+/**
+ * One recorded real response. Produced from live log entries (Task 8).
+ * Keyed by (seq, requestHash): the guest can ask the identical question at
+ * two different steps (measured: steps 8 and 9 at work factor 1), and each
+ * occurrence has its own recorded answer.
+ */
+export interface FixtureEntry {
+  /** Position of the effect in the run (the log seq it was recorded at). */
+  seq: number;
+  requestHash: string;
+  prompt: string;
+  response: string;
+  usage: Usage;
+  latencyMs: number;
+  model: string;
+  capturedAt: string;
+}
+
+export interface FixtureSet {
+  formatVersion: 1;
+  entries: FixtureEntry[];
+}
+
+export class NonDeterminismDetectedError extends Error {
+  readonly seq: number;
+  readonly expectedHash: string;
+  readonly actualHash: string;
+  constructor(seq: number, expectedHash: string, actualHash: string) {
+    super(`Replay diverged at effect ${seq}: logged request ${expectedHash}, guest asked for ${actualHash}`);
+    this.name = 'NonDeterminismDetected';
+    this.seq = seq;
+    this.expectedHash = expectedHash;
+    this.actualHash = actualHash;
+  }
+}
+
+export class LiveRequiredError extends Error {
+  readonly requestHash: string;
+  constructor(requestHash: string) {
+    super(`No recorded response for request ${requestHash} and no live LLM access`);
+    this.name = 'LiveRequired';
+    this.requestHash = requestHash;
+  }
+}
+
+/** The live path failed (proxy unreachable, disabled, limited, malformed reply). */
+export class LiveUnavailableError extends Error {
+  readonly status: number | null;
+  constructor(reason: string, status: number | null = null) {
+    super(reason);
+    this.name = 'LiveUnavailable';
+    this.status = status;
+  }
+}
+
+export class IntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'IntegrityError';
+  }
+}
+
+export function requestHash(prompt: string): Promise<string> {
+  return sha256Hex(new TextEncoder().encode(prompt));
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function isUsage(value: unknown): value is Usage {
+  if (typeof value !== 'object' || value === null) return false;
+  const usage = value as Record<string, unknown>;
+  return isNonNegativeInteger(usage.inputTokens) && isNonNegativeInteger(usage.outputTokens);
+}
+
+// ---------------------------------------------------------------------------
+// Effect log
+
+/**
+ * Ordered, append-only record of fulfilled effects. Entries are frozen, so a
+ * prefix shared between branches cannot be mutated through either branch.
+ */
+export class EffectLog {
+  private readonly entries: LogEntry[] = [];
+
+  constructor(entries: readonly LogEntry[] = []) {
+    for (const entry of entries) this.append(entry);
+  }
+
+  get length(): number {
+    return this.entries.length;
+  }
+
+  get(seq: number): LogEntry | undefined {
+    return this.entries[seq];
+  }
+
+  append(entry: LogEntry): void {
+    if (entry.seq !== this.entries.length) {
+      throw new IntegrityError(`Log entry seq ${entry.seq} does not follow ${this.entries.length - 1}`);
+    }
+    this.entries.push(Object.freeze({ ...entry, usage: Object.freeze({ ...entry.usage }) }));
+  }
+
+  /** New log holding entries [0, cursor). Used when a branch takes its own suffix. */
+  prefix(cursor: number): EffectLog {
+    if (!Number.isInteger(cursor) || cursor < 0 || cursor > this.entries.length) {
+      throw new RangeError(`Cursor ${cursor} outside log of length ${this.entries.length}`);
+    }
+    return new EffectLog(this.entries.slice(0, cursor));
+  }
+
+  toArray(): LogEntry[] {
+    return this.entries.map(entry => ({ ...entry, usage: { ...entry.usage } }));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Executors
+
+export interface EffectRequest {
+  prompt: string;
+  /** SHA-256 of the prompt (see requestHash). */
+  hash: string;
+  /** Position of this effect in the run's log. */
+  seq: number;
+}
+
+export interface EffectExecutor {
+  execute(request: EffectRequest): Promise<EffectResult>;
+}
+
+const fixtureKey = (seq: number, hash: string) => `${seq}:${hash}`;
+
+/** Serves real recorded responses keyed by (seq, request hash). Never synthesizes one. */
+export class RecordedExecutor implements EffectExecutor {
+  private readonly byHash: Map<string, FixtureEntry>;
+
+  private constructor(byHash: Map<string, FixtureEntry>) {
+    this.byHash = byHash;
+  }
+
+  static empty(): RecordedExecutor {
+    return new RecordedExecutor(new Map());
+  }
+
+  /** Validates every entry, including that requestHash is the SHA-256 of prompt. */
+  static async fromFixtureSet(set: FixtureSet): Promise<RecordedExecutor> {
+    if (set.formatVersion !== 1) throw new IntegrityError(`Unsupported fixture format ${String(set.formatVersion)}`);
+    const byHash = new Map<string, FixtureEntry>();
+    for (const [index, entry] of set.entries.entries()) {
+      const where = `fixture ${index}`;
+      if (!isNonNegativeInteger(entry.seq)) throw new IntegrityError(`${where}: invalid seq`);
+      if (typeof entry.prompt !== 'string' || typeof entry.response !== 'string') {
+        throw new IntegrityError(`${where}: prompt and response must be strings`);
+      }
+      if (typeof entry.model !== 'string' || entry.model.length === 0) {
+        throw new IntegrityError(`${where}: missing model id`);
+      }
+      if (typeof entry.capturedAt !== 'string' || Number.isNaN(Date.parse(entry.capturedAt))) {
+        throw new IntegrityError(`${where}: missing or invalid capture date`);
+      }
+      if (!isUsage(entry.usage)) throw new IntegrityError(`${where}: invalid usage`);
+      if (typeof entry.latencyMs !== 'number' || !(entry.latencyMs >= 0)) {
+        throw new IntegrityError(`${where}: invalid latency`);
+      }
+      const actual = await requestHash(entry.prompt);
+      if (actual !== entry.requestHash) {
+        throw new IntegrityError(`${where}: requestHash does not match prompt`);
+      }
+      const key = fixtureKey(entry.seq, entry.requestHash);
+      const existing = byHash.get(key);
+      if (existing && existing.response !== entry.response) {
+        throw new IntegrityError(`${where}: two different responses recorded for one request at seq ${entry.seq}`);
+      }
+      if (!existing) byHash.set(key, { ...entry, usage: { ...entry.usage } });
+    }
+    return new RecordedExecutor(byHash);
+  }
+
+  get size(): number {
+    return this.byHash.size;
+  }
+
+  has(seq: number, hash: string): boolean {
+    return this.byHash.has(fixtureKey(seq, hash));
+  }
+
+  async execute(request: EffectRequest): Promise<EffectResult> {
+    const fixture = this.byHash.get(fixtureKey(request.seq, request.hash));
+    if (!fixture) throw new LiveRequiredError(request.hash);
+    return {
+      response: fixture.response,
+      usage: { ...fixture.usage },
+      latencyMs: fixture.latencyMs,
+      origin: 'recorded',
+      model: fixture.model,
+      capturedAt: fixture.capturedAt,
+    };
+  }
+}
+
+export interface LiveExecutorOptions {
+  /** Proxy endpoint; the key stays server-side (Requirement 8.6). */
+  endpoint?: string;
+  fetch?: typeof fetch;
+  /** Abort a live call after this long; the router then falls back to Recorded. */
+  timeoutMs?: number;
+  now?: () => number;
+}
+
+/**
+ * Proxy contract (implemented in Task 7, api/llm.ts):
+ *   request  POST { prompt: string }
+ *   response 200  { text: string, model: string, usage: { input_tokens: number, output_tokens: number } }
+ *   any other status (503 kill switch, 429 limited, 413 too large, ...) means live is unavailable.
+ */
+export class LiveExecutor implements EffectExecutor {
+  private readonly endpoint: string;
+  private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
+  private readonly now: () => number;
+
+  constructor(options: LiveExecutorOptions = {}) {
+    this.endpoint = options.endpoint ?? '/api/llm';
+    this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.now = options.now ?? (() => performance.now());
+  }
+
+  async execute(request: EffectRequest): Promise<EffectResult> {
+    const start = this.now();
+    let reply: Response;
+    try {
+      reply = await this.fetchImpl(this.endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: request.prompt }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (error) {
+      throw new LiveUnavailableError(`Proxy unreachable: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!reply.ok) {
+      throw new LiveUnavailableError(`Proxy returned HTTP ${reply.status}`, reply.status);
+    }
+    let body: unknown;
+    try {
+      body = await reply.json();
+    } catch {
+      throw new LiveUnavailableError('Proxy returned a body that is not JSON', reply.status);
+    }
+    const latencyMs = this.now() - start;
+
+    const data = body as { text?: unknown; model?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown } };
+    if (
+      typeof data.text !== 'string' ||
+      typeof data.model !== 'string' ||
+      data.model.length === 0 ||
+      !isNonNegativeInteger(data.usage?.input_tokens) ||
+      !isNonNegativeInteger(data.usage?.output_tokens)
+    ) {
+      throw new LiveUnavailableError('Proxy reply is missing text, model or usage', reply.status);
+    }
+    return {
+      response: data.text,
+      usage: { inputTokens: data.usage.input_tokens, outputTokens: data.usage.output_tokens },
+      latencyMs,
+      origin: 'live',
+      model: data.model,
+      capturedAt: new Date().toISOString(),
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Mode router
+
+export interface ModeChange {
+  mode: Mode;
+  /** Set when the change is an automatic fallback from Live. */
+  fallbackReason?: string;
+}
+
+/**
+ * Chooses the executor. Starts in Recorded (Requirement 8.3). Live is only
+ * used after an explicit setLive(true). Any live failure switches the mode to
+ * Recorded until the user turns Live on again, and the request is then served
+ * from the recorded fixtures (or fails with LiveRequired).
+ */
+export class EffectRouter {
+  private readonly recorded: RecordedExecutor;
+  private readonly live: EffectExecutor | null;
+  private currentMode: Mode = 'recorded';
+  private lastFallback: string | null = null;
+  private readonly listeners = new Set<(change: ModeChange) => void>();
+
+  constructor(recorded: RecordedExecutor, live: EffectExecutor | null) {
+    this.recorded = recorded;
+    this.live = live;
+  }
+
+  get mode(): Mode {
+    return this.currentMode;
+  }
+
+  get fallbackReason(): string | null {
+    return this.lastFallback;
+  }
+
+  get liveAvailable(): boolean {
+    return this.live !== null;
+  }
+
+  onModeChange(listener: (change: ModeChange) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  setLive(on: boolean): void {
+    if (on && !this.live) {
+      this.switchTo('recorded', 'Live mode is not configured in this deployment');
+      return;
+    }
+    this.lastFallback = null;
+    this.switchTo(on ? 'live' : 'recorded');
+  }
+
+  async execute(request: EffectRequest): Promise<EffectResult> {
+    if (this.currentMode === 'live' && this.live) {
+      try {
+        return await this.live.execute(request);
+      } catch (error) {
+        if (!(error instanceof LiveUnavailableError)) throw error;
+        this.switchTo('recorded', error.message);
+      }
+    }
+    return this.recorded.execute(request);
+  }
+
+  private switchTo(mode: Mode, fallbackReason?: string): void {
+    const changed = mode !== this.currentMode || fallbackReason !== undefined;
+    this.currentMode = mode;
+    if (fallbackReason !== undefined) this.lastFallback = fallbackReason;
+    if (!changed) return;
+    const change: ModeChange = fallbackReason === undefined ? { mode } : { mode, fallbackReason };
+    for (const listener of this.listeners) listener(change);
+  }
+}

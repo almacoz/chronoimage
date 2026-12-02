@@ -1,0 +1,438 @@
+/**
+ * Runtime core for one branch: guest instance, Engine, effect log, router.
+ * Pure (no DOM, no Worker APIs); the Worker wraps it in runtime.worker.ts.
+ *
+ * Step model. advance() does, in order:
+ *   1. fulfil the effect requested by the previous step, if any: from the
+ *      log when seq < log.length (replay, request hash verified), otherwise
+ *      from the router (Recorded by default, Live when toggled), then append
+ *   2. call guest.step() (measured compute time)
+ *   3. capture a snapshot at the safepoint (Requirement 2.1)
+ * A snapshot therefore holds the guest *with its pending request in memory*,
+ * and its effectLogCursor counts the effects consumed before it.
+ *
+ * Requirements: 2.1, 3.1, 3.4, 8.3, 8.5, 8.7
+ */
+
+import { ChunkStore, sha256Hex } from '../engine/chunk.js';
+import { DEFAULT_BRANCH, Engine, type CaptureTelemetry, type RestoreTelemetry, type Snapshot } from '../engine/engine.js';
+import {
+  EffectLog,
+  EffectRouter,
+  NonDeterminismDetectedError,
+  requestHash,
+  type LogEntry,
+  type Mode,
+  type ModeChange,
+  type Origin,
+} from './effects.js';
+import { Guest, GuestError } from './guest.js';
+
+/**
+ * blocked: stopped by an error raised before the guest ran (LiveRequired,
+ *          NonDeterminismDetected, oversized response). Guest state is
+ *          intact; advance() may be retried (e.g. after turning Live on).
+ * failed:  the error happened during or after guest.step(); the instance is
+ *          not trusted. Only restore() leaves this state.
+ */
+export type RunStatus = 'ready' | 'running' | 'blocked' | 'done' | 'failed';
+
+export interface PendingEffect {
+  prompt: string;
+  requestHash: string;
+  seq: number;
+}
+
+export interface ConsumedEffect {
+  seq: number;
+  /** 'log' when served from the effect log during replay. */
+  source: 'log' | 'executor';
+  origin: Origin;
+  model: string;
+  usage: LogEntry['usage'];
+  latencyMs: number;
+  response: string;
+}
+
+export interface StepRecord {
+  /** Number of guest step() calls completed, including this one. */
+  step: number;
+  computeMs: number;
+  capture: CaptureTelemetry;
+  /** Effect delivered to the guest before this step (null for the first step). */
+  consumed: ConsumedEffect | null;
+  /** Effect the guest requested at the end of this step (null when done). */
+  requested: PendingEffect | null;
+  done: boolean;
+}
+
+export interface RuntimeErrorInfo {
+  name: string;
+  message: string;
+}
+
+export type RuntimeEvent =
+  | { type: 'step'; record: StepRecord }
+  | { type: 'mode'; change: ModeChange }
+  | { type: 'status'; status: RunStatus; error?: RuntimeErrorInfo }
+  | { type: 'restore'; step: number; cursor: number; fresh: boolean; telemetry: RestoreTelemetry };
+
+export interface RunLabel {
+  /** Live only if every effect consumed so far came from the live provider. */
+  label: Mode;
+  liveEffects: number;
+  recordedEffects: number;
+}
+
+export interface RuntimeOptions {
+  module: WebAssembly.Module;
+  router: EffectRouter;
+  strategy?: number;
+  workFactor?: number;
+  /** Existing log to replay (journal replay). Defaults to an empty log. */
+  log?: EffectLog;
+  store?: ChunkStore;
+  engine?: Engine;
+  branchId?: string;
+}
+
+export class RuntimeBusyError extends Error {
+  constructor() {
+    super('The runtime is already executing a step');
+    this.name = 'RuntimeBusy';
+  }
+}
+
+export class Runtime {
+  private readonly module: WebAssembly.Module;
+  private readonly router: EffectRouter;
+  private readonly store: ChunkStore;
+  private readonly engine: Engine;
+  private readonly branchId: string;
+  private guest: Guest;
+  private log: EffectLog;
+  private cursor = 0;
+  private stepCount = 0;
+  private pending: PendingEffect | null = null;
+  private currentStatus: RunStatus = 'ready';
+  private lastError: RuntimeErrorInfo | null = null;
+  private busy = false;
+  private stepStarted = false;
+  private pauseRequested = false;
+  private readonly snapshots = new Map<number, Snapshot>();
+  private readonly records: StepRecord[] = [];
+  private readonly consumedOrigins: Origin[] = [];
+  private readonly listeners = new Set<(event: RuntimeEvent) => void>();
+
+  private constructor(options: Required<Omit<RuntimeOptions, 'strategy' | 'workFactor'>>, guest: Guest) {
+    this.module = options.module;
+    this.router = options.router;
+    this.store = options.store;
+    this.engine = options.engine;
+    this.branchId = options.branchId;
+    this.log = options.log;
+    this.guest = guest;
+    this.router.onModeChange(change => this.emit({ type: 'mode', change }));
+  }
+
+  static async create(options: RuntimeOptions): Promise<Runtime> {
+    const guest = await Guest.instantiate(options.module);
+    guest.configure(options.strategy ?? 0, options.workFactor ?? 10);
+    guest.init();
+    const store = options.store ?? new ChunkStore();
+    const runtime = new Runtime(
+      {
+        module: options.module,
+        router: options.router,
+        store,
+        engine: options.engine ?? new Engine(store),
+        log: options.log ?? new EffectLog(),
+        branchId: options.branchId ?? DEFAULT_BRANCH,
+      },
+      guest,
+    );
+    return runtime;
+  }
+
+  // -------------------------------------------------------------------------
+  // Read-only state
+
+  get status(): RunStatus {
+    return this.currentStatus;
+  }
+
+  get error(): RuntimeErrorInfo | null {
+    return this.lastError;
+  }
+
+  get step(): number {
+    return this.stepCount;
+  }
+
+  get effectCursor(): number {
+    return this.cursor;
+  }
+
+  get mode(): Mode {
+    return this.router.mode;
+  }
+
+  get pendingEffect(): PendingEffect | null {
+    return this.pending ? { ...this.pending } : null;
+  }
+
+  get effectLog(): EffectLog {
+    return this.log;
+  }
+
+  get chunkStore(): ChunkStore {
+    return this.store;
+  }
+
+  stepRecords(): StepRecord[] {
+    return this.records.slice();
+  }
+
+  snapshot(step: number): Snapshot | undefined {
+    return this.snapshots.get(step);
+  }
+
+  snapshotSteps(): number[] {
+    return [...this.snapshots.keys()].sort((a, b) => a - b);
+  }
+
+  runLabel(): RunLabel {
+    const liveEffects = this.consumedOrigins.filter(origin => origin === 'live').length;
+    const recordedEffects = this.consumedOrigins.length - liveEffects;
+    let label: Mode;
+    if (this.consumedOrigins.length === 0) label = this.router.mode;
+    else label = recordedEffects === 0 ? 'live' : 'recorded';
+    return { label, liveEffects, recordedEffects };
+  }
+
+  /** SHA-256 of the guest's whole linear memory, for state-hash checks. */
+  memoryHash(): Promise<string> {
+    return sha256Hex(this.guest.bytes());
+  }
+
+  onEvent(listener: (event: RuntimeEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  // -------------------------------------------------------------------------
+  // Control
+
+  setLive(on: boolean): void {
+    this.router.setLive(on);
+  }
+
+  /** Ask a running run() to stop after the current step. */
+  pause(): void {
+    this.pauseRequested = true;
+  }
+
+  /** Execute one step. Returns null if the run is already done. */
+  async advance(): Promise<StepRecord | null> {
+    if (this.busy) throw new RuntimeBusyError();
+    if (this.currentStatus === 'done') return null;
+    if (this.currentStatus === 'failed') {
+      throw new GuestError(`Runtime is failed: ${this.lastError?.message ?? 'unknown error'}`);
+    }
+    this.busy = true;
+    this.stepStarted = false;
+    try {
+      return await this.advanceLocked();
+    } catch (error) {
+      this.fail(error, this.stepStarted ? 'failed' : 'blocked');
+      throw error;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Run until done, paused, or an error. Returns the records produced. */
+  async run(): Promise<StepRecord[]> {
+    this.pauseRequested = false;
+    const produced: StepRecord[] = [];
+    this.setStatus('running');
+    while (!this.pauseRequested) {
+      const record = await this.advance();
+      if (!record) break;
+      produced.push(record);
+      if (record.done) break;
+    }
+    if (this.currentStatus === 'running') this.setStatus('ready');
+    return produced;
+  }
+
+  /**
+   * Restore the snapshot taken after `step`.
+   * fresh: true  → instantiate a new guest, write every chunk, swap it in only
+   *                on success (a failure discards the new instance).
+   * fresh: false → diff-write into the current guest (atomic in the Engine).
+   * The effect log is kept: effects from the cursor on are replayed from it,
+   * with request-hash verification.
+   */
+  async restore(step: number, options: { fresh: boolean }): Promise<RestoreTelemetry> {
+    if (this.busy) throw new RuntimeBusyError();
+    const snapshot = this.snapshots.get(step);
+    if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
+    this.busy = true;
+    try {
+      const target = options.fresh ? await Guest.instantiate(this.module) : this.guest;
+      // Engine.restore is atomic: on failure the target is untouched.
+      const telemetry = await this.engine.restore(snapshot, target.bytes(), options.fresh, this.branchId);
+      let pending: PendingEffect | null;
+      try {
+        pending = await this.readPending(target, snapshot.effectLogCursor);
+      } catch (error) {
+        // Memory was written but the snapshot cannot be resumed. A fresh
+        // target is simply dropped; the live instance is no longer trusted.
+        if (!options.fresh) this.fail(error, 'failed');
+        throw error;
+      }
+
+      // Commit: nothing above changed runtime state.
+      this.guest = target;
+      this.stepCount = snapshot.step;
+      this.cursor = snapshot.effectLogCursor;
+      this.pending = pending;
+      this.consumedOrigins.length = 0;
+      for (let seq = 0; seq < this.cursor; seq++) {
+        const entry = this.log.get(seq);
+        if (entry) this.consumedOrigins.push(entry.origin);
+      }
+      this.lastError = null;
+      this.setStatus(pending ? 'ready' : 'done');
+      this.emit({ type: 'restore', step: snapshot.step, cursor: this.cursor, fresh: options.fresh, telemetry });
+      return telemetry;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Internals
+
+  private async advanceLocked(): Promise<StepRecord> {
+    let consumed: ConsumedEffect | null = null;
+    let inputLength = 0;
+    if (this.pending) {
+      consumed = await this.fulfil(this.pending);
+      inputLength = this.guest.writeResponse(consumed.response);
+    } else if (this.stepCount > 0) {
+      throw new GuestError('Guest has no pending effect but the run is not done');
+    }
+    const nextCursor = consumed ? this.cursor + 1 : this.cursor;
+
+    this.stepStarted = true;
+    this.engine.markExecuting();
+    const start = performance.now();
+    const result = this.guest.step(inputLength);
+    const computeMs = performance.now() - start;
+    this.engine.markSafepoint();
+    if (result.status === 'fail') throw new GuestError(`Guest step failed with status ${result.code}`);
+
+    const step = this.stepCount + 1;
+    const { snapshot, telemetry } = await this.engine.capture(this.guest.bytes(), step, nextCursor, this.branchId);
+
+    const requested = result.status === 'effect' ? await this.pendingFrom(result.length, nextCursor) : null;
+
+    // Commit. The cursor only moves once the guest has consumed the effect
+    // and the safepoint is captured.
+    this.cursor = nextCursor;
+    if (consumed) this.consumedOrigins.push(consumed.origin);
+    this.stepCount = step;
+    this.snapshots.set(step, snapshot);
+    this.pending = requested;
+    const record: StepRecord = {
+      step,
+      computeMs,
+      capture: telemetry,
+      consumed,
+      requested: requested ? { ...requested } : null,
+      done: result.status === 'done',
+    };
+    this.records.push(record);
+    this.lastError = null;
+    if (record.done) this.setStatus('done');
+    else if (this.currentStatus === 'blocked') this.setStatus('ready');
+    this.emit({ type: 'step', record });
+    return record;
+  }
+
+  /**
+   * Resolve the pending effect without moving the cursor.
+   * A response obtained from an executor is appended to the log at once, so
+   * a later failure never makes the runtime ask the provider twice for the
+   * same effect: a retry or a restore finds it in the log and replays it,
+   * after the request-hash check.
+   */
+  private async fulfil(pending: PendingEffect): Promise<ConsumedEffect> {
+    const seq = this.cursor;
+    const logged = this.log.get(seq);
+    if (logged) {
+      if (logged.requestHash !== pending.requestHash) {
+        throw new NonDeterminismDetectedError(seq, logged.requestHash, pending.requestHash);
+      }
+      return { ...this.consumedFrom(logged), source: 'log' };
+    }
+
+    const result = await this.router.execute({ prompt: pending.prompt, hash: pending.requestHash, seq });
+    const entry: LogEntry = { seq, kind: 'llm', requestHash: pending.requestHash, ...result };
+    this.log.append(entry);
+    return { ...this.consumedFrom(entry), source: 'executor' };
+  }
+
+  private consumedFrom(entry: LogEntry): Omit<ConsumedEffect, 'source'> {
+    return {
+      seq: entry.seq,
+      origin: entry.origin,
+      model: entry.model,
+      usage: { ...entry.usage },
+      latencyMs: entry.latencyMs,
+      response: entry.response,
+    };
+  }
+
+  private async pendingFrom(length: number, seq: number, guest: Guest = this.guest): Promise<PendingEffect> {
+    const prompt = guest.readPrompt(length);
+    return { prompt, requestHash: await requestHash(prompt), seq };
+  }
+
+  private async readPending(guest: Guest, cursor: number): Promise<PendingEffect | null> {
+    const last = guest.lastResult();
+    if (!last) throw new GuestError('Restored guest has no step result in memory');
+    if (last.status === 'fail') throw new GuestError(`Restored guest is in failed state ${last.code}`);
+    if (last.status === 'done') return null;
+    return this.pendingFrom(last.length, cursor, guest);
+  }
+
+  private fail(error: unknown, status: 'blocked' | 'failed'): void {
+    this.lastError = {
+      name: error instanceof Error ? error.name : 'Error',
+      message: error instanceof Error ? error.message : String(error),
+    };
+    this.setStatus(status);
+  }
+
+  private setStatus(status: RunStatus): void {
+    const isError = status === 'failed' || status === 'blocked';
+    if (status === this.currentStatus && !isError) return;
+    this.currentStatus = status;
+    const event: RuntimeEvent = isError && this.lastError
+      ? { type: 'status', status, error: { ...this.lastError } }
+      : { type: 'status', status };
+    this.emit(event);
+  }
+
+  private emit(event: RuntimeEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}
+
+/** SHA-256 (hex) of the module bytes; images are only restorable into the same module. */
+export function moduleHash(bytes: Uint8Array): Promise<string> {
+  return sha256Hex(bytes);
+}

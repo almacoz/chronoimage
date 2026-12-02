@@ -121,7 +121,13 @@ interface LogEntry {
 ```
 
 - **Replay**: entries with seq below the cursor are served from the log after verifying the request hash.
-- **After the cursor**: Recorded fixtures keyed by request hash by default; the Live executor (POST `/api/llm`) only when the user toggles Live, with automatic fallback to Recorded. A miss with no live access raises `LiveRequired`.
+- **After the cursor**: Recorded fixtures keyed by `(seq, request hash)` by default; the Live executor (POST `/api/llm`) only when the user toggles Live, with automatic fallback to Recorded. A miss with no live access raises `LiveRequired`.
+  - *Why seq is part of the key (Task 6):* at work factor 1 the guest asks the identical question at steps 8 and 9 (measured), so a hash-only key would serve one recorded answer, with its usage and latency, for both. Each occurrence keeps its own recorded answer.
+- **Runtime step model (Task 6)**: `advance()` (1) resolves the pending effect: from the log if one exists at the cursor (request hash verified, else `NonDeterminismDetected`), otherwise from the router, appending to the log immediately so a response is never requested twice; (2) writes it and calls `step()`; (3) captures the safepoint. The cursor moves only after the capture. A snapshot therefore contains the guest with its pending request, and the guest's `last_result()` export (kept in linear memory) tells a restored runtime the prompt length.
+- **Run status**: `blocked` = an error before the guest ran (`LiveRequired`, `NonDeterminismDetected`, oversized response); guest memory is unchanged and `advance()` can be retried, for example after turning Live on. `failed` = an error during or after `step()`; only a restore leaves it.
+- **Run label**: Live only if every consumed effect came from the live provider; one recorded effect (for example after a fallback) labels the run Recorded.
+- **Proxy contract** (implemented in Task 7): `POST /api/llm { prompt }` → `200 { text, model, usage: { input_tokens, output_tokens } }`. Any other status, a network error or a malformed body counts as live unavailable and triggers the fallback. The browser sends only the prompt.
+- **Deployed fixtures**: `web/public/fixtures/recorded.json` (`{ formatVersion: 1, entries: [{ seq, requestHash, prompt, response, usage, latencyMs, model, capturedAt }] }`). It ships empty until Task 8 records real responses; the loader rejects a non-JSON reply so an SPA fallback page is never mistaken for an empty set.
 - **Why Recorded is the default**: the Official Rules require the app to stay available free and unrestricted through January 29, 2027, so it must never depend on a paid key or a spend cap. Fixtures are real captured responses, labeled as such.
 - **Fixtures**: produced once by the author through the Live path: base run (12 steps), plus the strategy-0 and strategy-1 suffixes from the default fork point. Stored in `fixtures/` with capture date and model id.
 - **Proxy**: provider messages API, model from env (default a small, cheap model), fixed small `max_tokens`, request size cap, `LLM_DISABLED` kill switch. Set the provider-side monthly spend limit; that, not code, is the real cap.
@@ -166,6 +172,7 @@ Sweep over configurable N; per point: fresh instance, warm-up runs discarded, st
 | `IntegrityError` | chunk, table or module hash check failed |
 | `NonDeterminismDetected` | replayed request hash differs from the log |
 | `LiveRequired` | no live access and no matching fixture |
+| `RuntimeBusy` | a step or restore is already running in the Runtime |
 
 All typed, all surfaced in the UI, none leaves partial state.
 
