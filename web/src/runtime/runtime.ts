@@ -14,7 +14,7 @@
  * Requirements: 2.1, 3.1, 3.4, 8.3, 8.5, 8.7
  */
 
-import { ChunkStore, sha256Hex } from '../engine/chunk.js';
+import { CHUNK_SIZE, ChunkStore, sha256Hex } from '../engine/chunk.js';
 import { DEFAULT_BRANCH, Engine, type CaptureTelemetry, type RestoreTelemetry, type Snapshot } from '../engine/engine.js';
 import {
   EffectLog,
@@ -28,6 +28,7 @@ import {
 } from './effects.js';
 import { DEFAULT_STRATEGY, DEFAULT_WORK_FACTOR } from './defaults.js';
 import { Guest, GuestError } from './guest.js';
+import { parseStateBlock, type GuestState } from './state.js';
 
 /**
  * blocked: stopped by an error raised before the guest ran (LiveRequired,
@@ -35,8 +36,10 @@ import { Guest, GuestError } from './guest.js';
  *          intact; advance() may be retried (e.g. after turning Live on).
  * failed:  the error happened during or after guest.step(); the instance is
  *          not trusted. Only restore() leaves this state.
+ * crashed: crash() discarded the live guest instance on purpose; the chunk
+ *          store, snapshots and effect log survive. restore() leaves it.
  */
-export type RunStatus = 'ready' | 'running' | 'blocked' | 'done' | 'failed';
+export type RunStatus = 'ready' | 'running' | 'blocked' | 'done' | 'failed' | 'crashed';
 
 export interface PendingEffect {
   prompt: string;
@@ -81,7 +84,8 @@ export type RuntimeEvent =
   | { type: 'step'; record: StepRecord }
   | { type: 'mode'; change: ModeChange }
   | { type: 'status'; status: RunStatus; error?: RuntimeErrorInfo }
-  | { type: 'restore'; step: number; cursor: number; fresh: boolean; telemetry: RestoreTelemetry };
+  | { type: 'restore'; step: number; cursor: number; fresh: boolean; telemetry: RestoreTelemetry }
+  | { type: 'crash'; step: number };
 
 export interface RunLabel {
   /** Live only if every effect consumed so far came from the live provider. */
@@ -109,13 +113,22 @@ export class RuntimeBusyError extends Error {
   }
 }
 
+export interface ForkOrigin {
+  parentBranch: string;
+  step: number;
+}
+
 export class Runtime {
   private readonly module: WebAssembly.Module;
   private readonly router: EffectRouter;
   private readonly store: ChunkStore;
   private readonly engine: Engine;
   private readonly branchId: string;
-  private guest: Guest;
+  private readonly strategyValue: number;
+  private readonly workFactorValue: number;
+  private readonly stateRegion: { ptr: number; cap: number };
+  private forkOrigin: ForkOrigin | null = null;
+  private guest: Guest | null;
   private log: EffectLog;
   private cursor = 0;
   private stepCount = 0;
@@ -130,26 +143,33 @@ export class Runtime {
   private readonly consumedOrigins: Origin[] = [];
   private readonly listeners = new Set<(event: RuntimeEvent) => void>();
 
-  private constructor(options: Required<Omit<RuntimeOptions, 'strategy' | 'workFactor'>>, guest: Guest) {
+  private constructor(options: Required<RuntimeOptions>, guest: Guest) {
     this.module = options.module;
     this.router = options.router;
     this.store = options.store;
     this.engine = options.engine;
     this.branchId = options.branchId;
+    this.strategyValue = options.strategy;
+    this.workFactorValue = options.workFactor;
     this.log = options.log;
     this.guest = guest;
+    this.stateRegion = guest.stateRegion();
     this.router.onModeChange(change => this.emit({ type: 'mode', change }));
   }
 
   static async create(options: RuntimeOptions): Promise<Runtime> {
+    const strategy = options.strategy ?? DEFAULT_STRATEGY;
+    const workFactor = options.workFactor ?? DEFAULT_WORK_FACTOR;
     const guest = await Guest.instantiate(options.module);
-    guest.configure(options.strategy ?? DEFAULT_STRATEGY, options.workFactor ?? DEFAULT_WORK_FACTOR);
+    guest.configure(strategy, workFactor);
     guest.init();
     const store = options.store ?? new ChunkStore();
     const runtime = new Runtime(
       {
         module: options.module,
         router: options.router,
+        strategy,
+        workFactor,
         store,
         engine: options.engine ?? new Engine(store),
         log: options.log ?? new EffectLog(),
@@ -158,6 +178,50 @@ export class Runtime {
       guest,
     );
     return runtime;
+  }
+
+  /**
+   * Fork at the snapshot taken after `step` (Requirement 5.1): a new branch
+   * on a fresh guest instance, restored from that snapshot, with its own
+   * config block written into guest memory before it resumes. The branch
+   * shares the chunk store (no chunk is copied), references the parent's
+   * snapshots up to the fork point and owns a copy of the effect-log prefix,
+   * so nothing it does can reach the parent or a sibling.
+   */
+  async fork(step: number, options: { strategy: number; branchId: string }): Promise<Runtime> {
+    if (this.busy) throw new RuntimeBusyError();
+    const snapshot = this.snapshots.get(step);
+    if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
+    if (options.branchId === this.branchId) throw new RangeError('A fork needs its own branch id');
+    const guest = await Guest.instantiate(this.module);
+    const engine = new Engine(this.store);
+    await engine.restore(snapshot, guest.bytes(), true, options.branchId);
+    guest.configure(options.strategy, this.workFactorValue);
+    const child = new Runtime(
+      {
+        module: this.module,
+        router: this.router,
+        strategy: options.strategy,
+        workFactor: this.workFactorValue,
+        store: this.store,
+        engine,
+        log: this.log.prefix(snapshot.effectLogCursor),
+        branchId: options.branchId,
+      },
+      guest,
+    );
+    child.forkOrigin = { parentBranch: this.branchId, step };
+    child.stepCount = snapshot.step;
+    child.cursor = snapshot.effectLogCursor;
+    child.pending = await child.readPending(guest, snapshot.effectLogCursor);
+    for (const [s, snap] of this.snapshots) if (s <= step) child.snapshots.set(s, snap);
+    for (const record of this.records) if (record.step <= step) child.records.push(record);
+    for (let seq = 0; seq < child.cursor; seq++) {
+      const entry = child.log.get(seq);
+      if (entry) child.consumedOrigins.push(entry.origin);
+    }
+    child.currentStatus = child.pending ? 'ready' : 'done';
+    return child;
   }
 
   // -------------------------------------------------------------------------
@@ -195,6 +259,72 @@ export class Runtime {
     return this.store;
   }
 
+  get branch(): string {
+    return this.branchId;
+  }
+
+  get strategy(): number {
+    return this.strategyValue;
+  }
+
+  get workFactor(): number {
+    return this.workFactorValue;
+  }
+
+  get forkedFrom(): ForkOrigin | null {
+    return this.forkOrigin ? { ...this.forkOrigin } : null;
+  }
+
+  get wasmModule(): WebAssembly.Module {
+    return this.module;
+  }
+
+  /** Bytes of the whole memory as captured in the snapshot after `step`. */
+  snapshotMemory(step: number): Uint8Array {
+    const snapshot = this.snapshots.get(step);
+    if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
+    return this.readSnapshotRange(snapshot, 0, snapshot.chunkHashes.length * CHUNK_SIZE);
+  }
+
+  /** SHA-256 of the memory captured after `step` (the uninterrupted run's state). */
+  snapshotMemoryHash(step: number): Promise<string> {
+    return sha256Hex(this.snapshotMemory(step));
+  }
+
+  /** Guest state block as captured in the snapshot after `step` (Requirement 6.4). */
+  stateAt(step: number): GuestState {
+    const snapshot = this.snapshots.get(step);
+    if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
+    return parseStateBlock(this.readSnapshotRange(snapshot, this.stateRegion.ptr, this.stateRegion.cap));
+  }
+
+  /** Chunk indices whose hash differs from the previous snapshot (all chunks for the first). */
+  changedChunks(step: number): number[] {
+    const current = this.snapshots.get(step);
+    if (!current) throw new RangeError(`No snapshot for step ${step}`);
+    const previous = this.snapshots.get(step - 1);
+    const changed: number[] = [];
+    for (let i = 0; i < current.chunkHashes.length; i++) {
+      if (!previous || previous.chunkHashes[i] !== current.chunkHashes[i]) changed.push(i);
+    }
+    return changed;
+  }
+
+  private readSnapshotRange(snapshot: Snapshot, offset: number, length: number): Uint8Array {
+    const out = new Uint8Array(length);
+    const first = Math.floor(offset / CHUNK_SIZE);
+    const last = Math.floor((offset + length - 1) / CHUNK_SIZE);
+    for (let index = first; index <= last; index++) {
+      const chunk = this.store.get(snapshot.chunkHashes[index]);
+      if (!chunk) continue; // zero chunk (never stored) or absent: zeros
+      const chunkStart = index * CHUNK_SIZE;
+      const from = Math.max(offset, chunkStart);
+      const to = Math.min(offset + length, chunkStart + CHUNK_SIZE);
+      out.set(chunk.subarray(from - chunkStart, to - chunkStart), from - offset);
+    }
+    return out;
+  }
+
   stepRecords(): StepRecord[] {
     return this.records.slice();
   }
@@ -218,7 +348,12 @@ export class Runtime {
 
   /** SHA-256 of the guest's whole linear memory, for state-hash checks. */
   memoryHash(): Promise<string> {
-    return sha256Hex(this.guest.bytes());
+    return sha256Hex(this.requireGuest().bytes());
+  }
+
+  /** Parsed state block of the live guest. */
+  liveState(): GuestState {
+    return this.requireGuest().state();
   }
 
   onEvent(listener: (event: RuntimeEvent) => void): () => void {
@@ -238,10 +373,35 @@ export class Runtime {
     this.pauseRequested = true;
   }
 
+  /**
+   * Discard the live guest instance (Requirement 4.1). The chunk store,
+   * snapshots and effect log survive; restore() brings the run back.
+   */
+  crash(): void {
+    if (this.busy) throw new RuntimeBusyError();
+    this.guest = null;
+    this.pending = null;
+    this.lastError = null;
+    this.setStatus('crashed');
+    this.emit({ type: 'crash', step: this.stepCount });
+  }
+
+  /** Advance until `step` steps have run (or the run ends). */
+  async runTo(step: number): Promise<StepRecord[]> {
+    const produced: StepRecord[] = [];
+    while (this.stepCount < step && this.currentStatus !== 'done') {
+      const record = await this.advance();
+      if (!record) break;
+      produced.push(record);
+    }
+    return produced;
+  }
+
   /** Execute one step. Returns null if the run is already done. */
   async advance(): Promise<StepRecord | null> {
     if (this.busy) throw new RuntimeBusyError();
     if (this.currentStatus === 'done') return null;
+    if (this.currentStatus === 'crashed') throw new GuestError('The guest instance was discarded (crash); restore a snapshot first');
     if (this.currentStatus === 'failed') {
       throw new GuestError(`Runtime is failed: ${this.lastError?.message ?? 'unknown error'}`);
     }
@@ -261,6 +421,7 @@ export class Runtime {
   async run(): Promise<StepRecord[]> {
     this.pauseRequested = false;
     const produced: StepRecord[] = [];
+    if (this.currentStatus === 'done') return produced;
     this.setStatus('running');
     while (!this.pauseRequested) {
       const record = await this.advance();
@@ -286,9 +447,12 @@ export class Runtime {
     if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
     this.busy = true;
     try {
-      const target = options.fresh ? await Guest.instantiate(this.module) : this.guest;
+      if (!options.fresh && !this.guest) throw new GuestError('No live instance to diff-write into; use a fresh restore');
+      const target = options.fresh || !this.guest ? await Guest.instantiate(this.module) : this.guest;
       // Engine.restore is atomic: on failure the target is untouched.
       const telemetry = await this.engine.restore(snapshot, target.bytes(), options.fresh, this.branchId);
+      // The config block is part of memory, so the snapshot's own config is
+      // now in effect; no rewrite needed.
       let pending: PendingEffect | null;
       try {
         pending = await this.readPending(target, snapshot.effectLogCursor);
@@ -321,12 +485,18 @@ export class Runtime {
   // -------------------------------------------------------------------------
   // Internals
 
+  private requireGuest(): Guest {
+    if (!this.guest) throw new GuestError('The guest instance was discarded (crash)');
+    return this.guest;
+  }
+
   private async advanceLocked(): Promise<StepRecord> {
+    const guest = this.requireGuest();
     let consumed: ConsumedEffect | null = null;
     let inputLength = 0;
     if (this.pending) {
       consumed = await this.fulfil(this.pending);
-      inputLength = this.guest.writeResponse(consumed.response);
+      inputLength = guest.writeResponse(consumed.response);
     } else if (this.stepCount > 0) {
       throw new GuestError('Guest has no pending effect but the run is not done');
     }
@@ -335,15 +505,15 @@ export class Runtime {
     this.stepStarted = true;
     this.engine.markExecuting();
     const start = performance.now();
-    const result = this.guest.step(inputLength);
+    const result = guest.step(inputLength);
     const computeMs = performance.now() - start;
     this.engine.markSafepoint();
     if (result.status === 'fail') throw new GuestError(`Guest step failed with status ${result.code}`);
 
     const step = this.stepCount + 1;
-    const { snapshot, telemetry } = await this.engine.capture(this.guest.bytes(), step, nextCursor, this.branchId);
+    const { snapshot, telemetry } = await this.engine.capture(guest.bytes(), step, nextCursor, this.branchId);
 
-    const requested = result.status === 'effect' ? await this.pendingFrom(result.length, nextCursor) : null;
+    const requested = result.status === 'effect' ? await this.pendingFrom(result.length, nextCursor, guest) : null;
 
     // Commit. The cursor only moves once the guest has consumed the effect
     // and the safepoint is captured.
@@ -406,7 +576,7 @@ export class Runtime {
     };
   }
 
-  private async pendingFrom(length: number, seq: number, guest: Guest = this.guest): Promise<PendingEffect> {
+  private async pendingFrom(length: number, seq: number, guest: Guest): Promise<PendingEffect> {
     const prompt = guest.readPrompt(length);
     return { prompt, requestHash: await requestHash(prompt), seq };
   }

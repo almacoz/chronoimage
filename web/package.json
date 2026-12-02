@@ -11,6 +11,7 @@
     "gate1": "GATE1=1 vitest run src/engine/capture-gate.test.ts",
     "gate2": "GATE2=1 vitest run src/bench/compute-gate.test.ts",
     "gate2:browser": "node scripts/gate2-browser.mjs",
+    "record:fixtures": "RECORD_FIXTURES=1 vitest run src/fixtures/record.live.test.ts --reporter=verbose --silent=false",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",

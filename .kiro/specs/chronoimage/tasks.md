@@ -49,10 +49,11 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
   - Then **freeze** the guest module and the default `work_factor`: record the module SHA-256 and the value in design.md. Any later guest change invalidates the fixtures.
   - Done Dec 2: three guest defects found and fixed first; default `work_factor` 500 (approved); fresh restore re-measured in Chrome; module `8bc4dab7…7be7` frozen, tag `guest-frozen`.
 
-- [ ] 8. Record fixtures through the Live path
+- [x] 8. Record fixtures through the Live path
   - Only after Gate 2 (Task 14) has frozen the guest (tag `guest-frozen`) and the default `work_factor`; record the module hash and work factor with the fixtures
   - Validate every response before writing anything: non-empty content, `finishReason === "stop"`, `reasoningTokens` 0 or null. Abort the whole recording with a clear error on the first failure; never record a bad response and never write a partial fixture file
   - Base 12-step run, plus strategy-0 and strategy-1 suffixes from the default fork point; store model id and date
+  - Done Dec 2: 18 entries (12 base + 6 strategy-1); the strategy-0 branch reuses the base answers (same questions). Offline test covers base, crash/restore at every step, cold restart, journal replay and both branches
   - _Requirements: 8.4_
 
 - [ ] 9. UI: header (mode, work factor), timeline, Run/Pause/Step, state inspector

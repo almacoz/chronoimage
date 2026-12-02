@@ -77,8 +77,25 @@ export interface FixtureEntry {
   reasoningTokens: number | null;
 }
 
+export interface FixtureRun {
+  /** 'base', 'fork-s0', 'fork-s1'. */
+  id: string;
+  strategy: number;
+  /** Snapshot step the run was forked from; absent for the base run. */
+  forkStep?: number;
+  /** Provider calls this run needed (answers shared with an earlier run are reused). */
+  liveCalls: number;
+}
+
 export interface FixtureSet {
   formatVersion: 1;
+  /** Guest module the fixtures were recorded against (prompts depend on it). */
+  moduleSha256?: string;
+  /** Work factor of the recording (prompts depend on it). */
+  workFactor?: number;
+  recordedAt?: string;
+  forkStep?: number;
+  runs?: FixtureRun[];
   entries: FixtureEntry[];
 }
 

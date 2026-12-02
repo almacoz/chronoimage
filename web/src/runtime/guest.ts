@@ -3,6 +3,8 @@
  * Pure: no DOM, no Worker APIs, so it runs in Node tests.
  */
 
+import { parseStateBlock, STATE_LAYOUT_VERSION, type GuestState } from './state.js';
+
 const STATUS_EFFECT = 0;
 const STATUS_DONE = 1;
 const NO_RESULT = 0xffff_ffff;
@@ -30,11 +32,12 @@ interface GuestExports {
   config_cap: () => number;
   state_ptr: () => number;
   state_cap: () => number;
+  state_layout_version: () => number;
 }
 
 const REQUIRED_EXPORTS: ReadonlyArray<keyof GuestExports> = [
   'memory', 'init', 'step', 'last_result', 'io_ptr', 'io_cap',
-  'config_ptr', 'config_cap', 'state_ptr', 'state_cap',
+  'config_ptr', 'config_cap', 'state_ptr', 'state_cap', 'state_layout_version',
 ];
 
 export function decodeResult(word: number): StepResult {
@@ -62,7 +65,23 @@ export class Guest {
     for (const name of REQUIRED_EXPORTS) {
       if (!(name in raw)) throw new GuestError(`Guest module is missing export "${name}"`);
     }
-    return new Guest(raw as unknown as GuestExports);
+    const exports = raw as unknown as GuestExports;
+    const version = exports.state_layout_version();
+    if (version !== STATE_LAYOUT_VERSION) {
+      throw new GuestError(`Guest state layout v${version}, this host reads v${STATE_LAYOUT_VERSION}`);
+    }
+    return new Guest(exports);
+  }
+
+  /** Address and size of the state block (static: identical in every instance of a module). */
+  stateRegion(): { ptr: number; cap: number } {
+    return { ptr: this.exports.state_ptr(), cap: this.exports.state_cap() };
+  }
+
+  /** Parsed state block from live memory. */
+  state(): GuestState {
+    const { ptr, cap } = this.stateRegion();
+    return parseStateBlock(new Uint8Array(this.exports.memory.buffer, ptr, cap));
   }
 
   /** Live view of the guest's linear memory (not a copy). */

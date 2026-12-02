@@ -1,4 +1,334 @@
 {
   "formatVersion": 1,
-  "entries": []
+  "moduleSha256": "8bc4dab7ee6c4eff183ad987e426d4f0e24a8c6b8689dcf27a5714d35e4e7be7",
+  "workFactor": 500,
+  "recordedAt": "2026-12-02T05:40:42.900Z",
+  "forkStep": 6,
+  "runs": [
+    {
+      "id": "base",
+      "strategy": 0,
+      "liveCalls": 12
+    },
+    {
+      "id": "fork-s1",
+      "strategy": 1,
+      "forkStep": 6,
+      "liveCalls": 6
+    },
+    {
+      "id": "fork-s0",
+      "strategy": 0,
+      "forkStep": 6,
+      "liveCalls": 0
+    }
+  ],
+  "entries": [
+    {
+      "seq": 0,
+      "requestHash": "b9a1d9da0805c957f8325bf43dfd1a9e7a36b802b5d0e3dbc61a641a67066675",
+      "prompt": "Segment analysis. Key terms: found, father, light, became, fire, day, man, mother, thy, eyes. Describe theme in max 25 words.",
+      "response": "Divine creation narrative: light, fire, and family origins evoke themes of genesis, parental authority, and the emergence of humanity through sacred illumination.",
+      "usage": {
+        "inputTokens": 60,
+        "outputTokens": 29
+      },
+      "latencyMs": 2110.975625,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:19.953Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002263,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 1,
+      "requestHash": "3585f0fbf1e9ae360f53280855a3b7cc633c16f10ab8e44bf2b12579c908973c",
+      "prompt": "Segment analysis. Key terms: found, felix, man, father, day, eyes, cottage, first, time, became. Describe theme in max 25 words.",
+      "response": "Felix’s first sight of his father in the cottage marked a pivotal day, transforming him and reshaping their relationship.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 24
+      },
+      "latencyMs": 1219.817666,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:21.212Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002043,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 2,
+      "requestHash": "c9cbb74bbb910ed5d7bddd510b5f6a87543a7bac6f587b9d49db1f55b7c37c55",
+      "prompt": "Segment analysis. Key terms: felix, cottage, found, man, father, day, myself, towards, first, eyes. Describe theme in max 25 words.",
+      "response": "Felix finds a cottage, encountering a man he mistakes for his father, marking a pivotal first day of discovery and emotional revelation.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 26
+      },
+      "latencyMs": 1105.3279590000002,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:22.349Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002137,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 3,
+      "requestHash": "3b47eca658090275f83008be1c630b2691e2974f5a9d15156b9d5d3f2cbb54e8",
+      "prompt": "Segment analysis. Key terms: man, father, felix, myself, found, cottage, towards, saw, every, day. Describe theme in max 25 words.",
+      "response": "Daily routine of a man and father named Felix, who finds solace in visiting a cottage towards the woods.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 22
+      },
+      "latencyMs": 1796.3958750000002,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:24.175Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00001949,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 4,
+      "requestHash": "2514937abe53152a75166bc52980a965f1f1ccd4a738c51ac2a614dcb617a259",
+      "prompt": "Segment analysis. Key terms: man, myself, father, might, found, felix, cottage, towards, saw, shall. Describe theme in max 25 words.",
+      "response": "A man searches for his father, Felix, heading towards a cottage where he expects to find him.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 20
+      },
+      "latencyMs": 1088.180625,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:25.308Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00001855,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 5,
+      "requestHash": "523d4ef66e1cebe6315cf6343b2444dcf0d40a01814be2a1afc6353c9e4108d7",
+      "prompt": "Segment analysis. Key terms: father, man, myself, found, might, towards, saw, eyes, time, felix. Describe theme in max 25 words.",
+      "response": "A man’s gaze, Felix’s presence, and the passage of time converge in a moment of discovery, blending memory with paternal connection.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 27
+      },
+      "latencyMs": 1164.7956670000003,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:26.516Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002184,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 6,
+      "requestHash": "6e37a10a081f527bed8f7a81570d63c67056f89e6db5b7e9d421884e0c26f384",
+      "prompt": "Segment analysis. Key terms: father, myself, man, might, found, saw, life, our, every, eyes. Describe theme in max 25 words.",
+      "response": "The segment explores paternal legacy and identity, reflecting on how a father’s presence shapes the speaker’s life, perception, and shared human experience through memory and observation.",
+      "usage": {
+        "inputTokens": 60,
+        "outputTokens": 32
+      },
+      "latencyMs": 1225.3711669999993,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:27.796Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002404,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 6,
+      "requestHash": "ed0343a71b0fcf8a44f5267f1ffde47f9d856ef7b214fbb3789300f7ca19e8cc",
+      "prompt": "Thematic focus. Central concepts: man, father, found, myself, felix, might, cottage, saw, towards, day. Describe theme in max 25 words.",
+      "response": "A father finds himself in a cottage, seeing towards day, embracing might and felix.",
+      "usage": {
+        "inputTokens": 62,
+        "outputTokens": 18
+      },
+      "latencyMs": 1337.4345839999987,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:36.028Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00001776,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 7,
+      "requestHash": "5db0a5f9942cc2662c9a0c00744b80cf29a329f5c07e1b531d79752678a46000",
+      "prompt": "Thematic focus. Central concepts: man, father, myself, found, might, towards, saw, felix, eyes, cottage. Describe theme in max 25 words.",
+      "response": "A man finds his father, Felix, in a cottage, seeing him through eyes that might reveal truths towards the self.",
+      "usage": {
+        "inputTokens": 62,
+        "outputTokens": 24
+      },
+      "latencyMs": 1211.6867500000008,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:37.293Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002058,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 7,
+      "requestHash": "e3195644a5e334616e573add4c9a789071ce7b2da0fa87098b826a3746d0dd9b",
+      "prompt": "Segment analysis. Key terms: myself, father, man, might, found, our, life, eyes, towards, saw. Describe theme in max 25 words.",
+      "response": "A father observes his son, recognizing shared traits and contemplating their intertwined lives through a reflective, intergenerational gaze.",
+      "usage": {
+        "inputTokens": 60,
+        "outputTokens": 23
+      },
+      "latencyMs": 1430.9056250000012,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:29.278Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00001981,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 8,
+      "requestHash": "37940b93b9fbaa4480eef02636109357680f6c1b2f7f57335d5f8493049df7ab",
+      "prompt": "Segment analysis. Key terms: myself, father, man, might, life, first, found, eyes, our, shall. Describe theme in max 25 words.",
+      "response": "A man discovers his father’s eyes in himself, reflecting on life’s origins and the enduring bond between generations.",
+      "usage": {
+        "inputTokens": 60,
+        "outputTokens": 22
+      },
+      "latencyMs": 1404.8782499999998,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:30.734Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00001934,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 8,
+      "requestHash": "3f7afe29906b9c10eb2714c62a7e89ab6bd392454f288a21724596ee28d05736",
+      "prompt": "Thematic focus. Central concepts: father, man, myself, found, might, eyes, saw, towards, every, life. Describe theme in max 25 words.",
+      "response": "A man finds himself through his father's eyes, seeing every life with new might and clarity.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 19
+      },
+      "latencyMs": 1044.6516249999986,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:38.387Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00001808,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 9,
+      "requestHash": "11179ffcbda490a12c0d2e9cc495e2cec7d4d5e16f5954156b57d51fb86b3fc4",
+      "prompt": "Segment analysis. Key terms: myself, father, man, life, might, our, first, eyes, found, every. Describe theme in max 25 words.",
+      "response": "A man’s life and self-discovery, intertwined with his father’s presence, observed through eyes that find meaning in every first moment.",
+      "usage": {
+        "inputTokens": 60,
+        "outputTokens": 27
+      },
+      "latencyMs": 1274.2516660000001,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:32.063Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002169,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 9,
+      "requestHash": "5192f2c5b74240212d83763ed637c53b79008dd94863093e798b7e82b97646b5",
+      "prompt": "Thematic focus. Central concepts: father, man, myself, found, might, eyes, life, saw, first, towards. Describe theme in max 25 words.",
+      "response": "A man discovers his father’s life through eyes, seeing himself and the path towards what might be found.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 21
+      },
+      "latencyMs": 1294.460291000003,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:39.734Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00001902,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 10,
+      "requestHash": "1495342f32c5ac41ce6a9916bc486bc2c4bf0c925aed3866fdd9a58d844fb0ea",
+      "prompt": "Segment analysis. Key terms: father, myself, might, our, life, first, man, eyes, shall, elizabeth. Describe theme in max 25 words.",
+      "response": "Generational continuity and paternal influence shape the narrator’s identity, linking past, present, and future lives through shared human experience.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 25
+      },
+      "latencyMs": 1139.8372500000005,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:33.271Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.0000209,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 10,
+      "requestHash": "688444f511a5f7adc620788aa94a4430ecb941fc610e2c62dfe5aeb6fbb6137d",
+      "prompt": "Thematic focus. Central concepts: father, myself, man, found, might, life, eyes, first, saw, towards. Describe theme in max 25 words.",
+      "response": "First sight of father, finding manhood within life’s gaze; eyes meet towards a future shaped by might and self-discovery.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 26
+      },
+      "latencyMs": 1370.6474999999991,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:41.162Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002137,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 11,
+      "requestHash": "c31c9d15e57c8f4df75b39b43a99ce2d90a1cc05bb4e80340eebdde48c53f3cc",
+      "prompt": "Thematic focus. Central concepts: father, myself, man, might, found, life, first, eyes, saw, our. Describe theme in max 25 words.",
+      "response": "First life, found through father’s eyes; might emerges in man, shaping our shared journey from initial sight to enduring strength.",
+      "usage": {
+        "inputTokens": 61,
+        "outputTokens": 25
+      },
+      "latencyMs": 1323.2383750000008,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:42.552Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.0000209,
+      "reasoningTokens": 0
+    },
+    {
+      "seq": 11,
+      "requestHash": "f61fcd6e17507b3926d8306de203544c1ee0c9e917fbb9245a13b912f5640504",
+      "prompt": "Segment analysis. Key terms: myself, father, our, man, might, life, first, shall, eyes, every. Describe theme in max 25 words.",
+      "response": "Themes of paternal legacy, identity, and observation intertwine as the speaker reflects on life’s origins and shared human experience through a father’s eyes.",
+      "usage": {
+        "inputTokens": 60,
+        "outputTokens": 29
+      },
+      "latencyMs": 1288.1687500000007,
+      "model": "qwen/qwen3.8-flash",
+      "capturedAt": "2026-12-02T05:40:34.619Z",
+      "provider": "Alibaba",
+      "finishReason": "stop",
+      "cost": 0.00002263,
+      "reasoningTokens": 0
+    }
+  ]
 }

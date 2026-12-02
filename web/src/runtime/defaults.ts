@@ -7,6 +7,13 @@
  */
 export const DEFAULT_WORK_FACTOR = 500;
 
+/**
+ * SHA-256 of the frozen guest (web/public/agent.wasm, tag guest-frozen).
+ * Recorded fixtures are valid only for this module; defaults.test.ts fails
+ * if the committed module changes.
+ */
+export const FROZEN_MODULE_SHA256 = '8bc4dab7ee6c4eff183ad987e426d4f0e24a8c6b8689dcf27a5714d35e4e7be7';
+
 /** Default strategy of the base run. */
 export const DEFAULT_STRATEGY = 0;
 

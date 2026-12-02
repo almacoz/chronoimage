@@ -217,6 +217,8 @@ describe('Runtime against the real guest', () => {
     expect(runtime.status).toBe('done');
     expect(runtime.pendingEffect).toBeNull();
     expect(await runtime.advance()).toBeNull();
+    expect(await runtime.run()).toEqual([]); // regression: run() after a restore of the final snapshot
+    expect(runtime.status).toBe('done');
   });
 
   it('falls back to Recorded mid-run and labels the run Recorded', async () => {
