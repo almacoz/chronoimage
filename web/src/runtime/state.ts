@@ -69,3 +69,15 @@ export function parseStateBlock(bytes: Uint8Array): GuestState {
     },
   };
 }
+
+export interface GuestConfig {
+  strategy: number;
+  workFactor: number;
+}
+
+/** Config block: two little-endian u32 (strategy, work_factor). */
+export function parseConfigBlock(bytes: Uint8Array): GuestConfig {
+  if (bytes.byteLength < 8) throw new RangeError(`Config block is ${bytes.byteLength} bytes, expected 8`);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, 8);
+  return { strategy: view.getUint32(0, true), workFactor: view.getUint32(4, true) };
+}

@@ -78,6 +78,11 @@ export class Guest {
     return { ptr: this.exports.state_ptr(), cap: this.exports.state_cap() };
   }
 
+  /** Address and size of the config block (strategy, work factor). */
+  configRegion(): { ptr: number; cap: number } {
+    return { ptr: this.exports.config_ptr(), cap: this.exports.config_cap() };
+  }
+
   /** Parsed state block from live memory. */
   state(): GuestState {
     const { ptr, cap } = this.stateRegion();

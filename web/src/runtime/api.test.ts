@@ -95,19 +95,19 @@ describe('Runtime API', () => {
     // Fork at the default point into strategy 0 and 1, run both.
     state = await api.fork();
     expect(state.branches.map(b => [b.id, b.strategy, b.step])).toEqual([
-      ['main', 0, 13], ['fork-s0', 0, DEFAULT_FORK_STEP], ['fork-s1', 1, DEFAULT_FORK_STEP],
+      ['main', 0, 13], ['fork-a', 0, DEFAULT_FORK_STEP], ['fork-b', 1, DEFAULT_FORK_STEP],
     ]);
     state = await api.runBranches();
     expect(state.branches.slice(1).map(b => b.status)).toEqual(['done', 'done']);
-    expect(await api.memoryHash('fork-s0')).toBe(await api.memoryHash('main'));
-    expect(await api.memoryHash('fork-s1')).not.toBe(await api.memoryHash('main'));
+    expect(await api.memoryHash('fork-a')).toBe(await api.memoryHash('main'));
+    expect(await api.memoryHash('fork-b')).not.toBe(await api.memoryHash('main'));
 
     // Inspector and heatmap come from snapshots.
-    const inspect = await api.inspect('fork-s1', 10);
+    const inspect = await api.inspect('fork-b', 10);
     expect(inspect.state.step).toBe(10);
     expect(inspect.state.topTerms).toHaveLength(10);
     expect(inspect.record?.requested?.prompt.startsWith('Thematic focus.')).toBe(true);
-    const heat = await api.heatmap('fork-s1', 10);
+    const heat = await api.heatmap('fork-b', 10);
     expect(heat.chunkCount).toBe(2048);
     expect(heat.changed.length).toBe(inspect.record!.capture.dirtyChunkCount);
     expect(heat.comparison).not.toBeNull();
@@ -169,6 +169,39 @@ describe('Runtime API', () => {
     const state = await api.advanceBranches();
     expect(state.branches.slice(1).map(b => b.step)).toEqual([DEFAULT_FORK_STEP + 1, DEFAULT_FORK_STEP + 1]);
   }, 60_000);
+
+  it('fork summary, edited config and the transcript', async () => {
+    const api = createRuntimeApi(loaders());
+    await api.boot();
+    await api.run();
+
+    // Default: branch A keeps the snapshot's strategy (0), branch B gets 1.
+    await api.fork();
+    await api.runBranches();
+    const summary = await api.forkSummary();
+    expect(summary.branches.map(b => [b.id, b.strategy, b.step])).toEqual([['fork-a', 0, 13], ['fork-b', 1, 13]]);
+    expect(summary.shared + summary.diverged).toBe(summary.chunkCount);
+    expect(summary.diverged).toBeGreaterThan(0);
+    expect(summary.branches[0].state.topTerms).toHaveLength(10);
+    expect(summary.branches[1].answers.map(a => a.seq)).toEqual([5, 6, 7, 8, 9, 10, 11]);
+    expect((await api.inspect('fork-b', 13)).config).toEqual({ strategy: 1, workFactor: DEFAULT_WORK_FACTOR });
+    expect((await api.inspect('main', 6)).config).toEqual({ strategy: 0, workFactor: DEFAULT_WORK_FACTOR });
+
+    // Editing B's strategy to the snapshot's own value: identical continuations give identical results.
+    await api.fork(DEFAULT_FORK_STEP, 0);
+    const state = await api.runBranches();
+    expect(state.branches.slice(1).map(b => b.strategy)).toEqual([0, 0]);
+    expect(await api.memoryHash('fork-a')).toBe(await api.memoryHash('fork-b'));
+    expect((await api.forkSummary()).diverged).toBe(0);
+    await expect(api.fork(DEFAULT_FORK_STEP, 2)).rejects.toMatchObject({ name: 'InvalidAction' });
+
+    const kinds = state.transcript.map(e => e.kind);
+    expect(kinds[0]).toBe('boot');
+    expect(kinds.filter(k => k === 'fork')).toHaveLength(2);
+    const final = state.transcript.find(e => e.kind === 'step' && e.branch === 'main' && e.final);
+    expect(final).toMatchObject({ step: 13 });
+    expect(state.transcript.every((e, i, all) => i === 0 || e.seq > all[i - 1].seq)).toBe(true);
+  }, 120_000);
 
   it('refuses to race before a crash and to fork before reaching the fork point', async () => {
     const api = createRuntimeApi(loaders());

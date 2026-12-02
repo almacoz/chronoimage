@@ -28,7 +28,7 @@ import {
 } from './effects.js';
 import { DEFAULT_STRATEGY, DEFAULT_WORK_FACTOR } from './defaults.js';
 import { Guest, GuestError } from './guest.js';
-import { parseStateBlock, type GuestState } from './state.js';
+import { parseConfigBlock, parseStateBlock, type GuestConfig, type GuestState } from './state.js';
 
 /**
  * blocked: stopped by an error raised before the guest ran (LiveRequired,
@@ -127,6 +127,7 @@ export class Runtime {
   private readonly strategyValue: number;
   private readonly workFactorValue: number;
   private readonly stateRegion: { ptr: number; cap: number };
+  private readonly configRegion: { ptr: number; cap: number };
   private readonly memoryLength: number;
   private forkOrigin: ForkOrigin | null = null;
   private guest: Guest | null;
@@ -155,6 +156,7 @@ export class Runtime {
     this.log = options.log;
     this.guest = guest;
     this.stateRegion = guest.stateRegion();
+    this.configRegion = guest.configRegion();
     this.memoryLength = guest.bytes().byteLength;
     this.router.onModeChange(change => this.emit({ type: 'mode', change }));
   }
@@ -180,6 +182,52 @@ export class Runtime {
       guest,
     );
     return runtime;
+  }
+
+  /**
+   * A run that starts from a snapshot it did not take itself (an imported
+   * image): fresh instance, full write, pending effect read from memory.
+   * Steps before the snapshot are not available; the run continues from it.
+   */
+  static async fromSnapshot(options: {
+    module: WebAssembly.Module;
+    router: EffectRouter;
+    store: ChunkStore;
+    snapshot: Snapshot;
+    log: EffectLog;
+    strategy: number;
+    workFactor: number;
+    branchId?: string;
+  }): Promise<{ runtime: Runtime; telemetry: RestoreTelemetry; restoreMs: number }> {
+    const t0 = performance.now();
+    const guest = await Guest.instantiate(options.module);
+    const engine = new Engine(options.store);
+    const branchId = options.branchId ?? DEFAULT_BRANCH;
+    const telemetry = await engine.restore(options.snapshot, guest.bytes(), true, branchId);
+    const restoreMs = performance.now() - t0;
+    const runtime = new Runtime(
+      {
+        module: options.module,
+        router: options.router,
+        strategy: options.strategy,
+        workFactor: options.workFactor,
+        store: options.store,
+        engine,
+        log: options.log,
+        branchId,
+      },
+      guest,
+    );
+    runtime.stepCount = options.snapshot.step;
+    runtime.cursor = options.snapshot.effectLogCursor;
+    runtime.pending = await runtime.readPending(guest, options.snapshot.effectLogCursor);
+    runtime.snapshots.set(options.snapshot.step, options.snapshot);
+    for (let seq = 0; seq < runtime.cursor; seq++) {
+      const entry = runtime.log.get(seq);
+      if (entry) runtime.consumedOrigins.push(entry.origin);
+    }
+    runtime.currentStatus = runtime.pending ? 'ready' : 'done';
+    return { runtime, telemetry, restoreMs };
   }
 
   /**
@@ -303,6 +351,13 @@ export class Runtime {
     const snapshot = this.snapshots.get(step);
     if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
     return parseStateBlock(this.readSnapshotRange(snapshot, this.stateRegion.ptr, this.stateRegion.cap));
+  }
+
+  /** Config block (strategy, work factor) as captured in the snapshot after `step`. */
+  configAt(step: number): GuestConfig {
+    const snapshot = this.snapshots.get(step);
+    if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
+    return parseConfigBlock(this.readSnapshotRange(snapshot, this.configRegion.ptr, this.configRegion.cap));
   }
 
   /** Chunk indices whose hash differs from the previous snapshot (all chunks for the first). */

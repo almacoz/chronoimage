@@ -17,6 +17,7 @@ import {
   type FixtureSet,
   type Mode,
 } from './effects.js';
+import { exportImage, IMAGE_EXTENSION, importImage, type ImageTelemetry } from './image.js';
 import { runRace, type RaceResult } from './race.js';
 import {
   moduleHash,
@@ -28,7 +29,7 @@ import {
   type RuntimeErrorInfo,
   type StepRecord,
 } from './runtime.js';
-import type { GuestState } from './state.js';
+import type { GuestConfig, GuestState } from './state.js';
 
 export interface Loaders {
   /** Bytes of agent.wasm. */
@@ -49,7 +50,23 @@ export interface BootOptions {
   workFactor?: number;
 }
 
-export type BranchId = 'main' | 'fork-s0' | 'fork-s1';
+export type BranchId = 'main' | 'fork-a' | 'fork-b';
+
+/** Session events in order, for the Transcript. Values are measured or as reported. */
+export type TranscriptEntry = { seq: number; at: number } & (
+  | { kind: 'boot'; workFactor: number; mode: Mode }
+  | { kind: 'step'; branch: BranchId; step: number; final: boolean; computeMs: number; captureMs: number; changedChunks: number; changedBytes: number; effect: { seq: number; origin: string; source: string } | null }
+  | { kind: 'crash'; step: number }
+  | { kind: 'race'; step: number; repetitions: number; medians: Record<string, number>; hashFailures: number }
+  | { kind: 'restore'; step: number; restoreMs: number }
+  | { kind: 'fork'; step: number; strategies: [number, number] }
+  | { kind: 'export'; branch: BranchId; step: number; imageBytes: number; timeMs: number }
+  | { kind: 'import'; step: number; imageBytes: number; restoreMs: number }
+  | { kind: 'mode'; mode: Mode; reason: string | null }
+  | { kind: 'error'; name: string; message: string }
+);
+type TranscriptInput = TranscriptEntry extends infer E ? (E extends TranscriptEntry ? Omit<E, 'seq' | 'at'> : never) : never;
+const TRANSCRIPT_LIMIT = 300;
 
 export interface BranchView {
   id: BranchId;
@@ -107,16 +124,31 @@ export interface AppState {
   forkStep: number | null;
   crash: { step: number } | null;
   coverage: RecordedCoverage | null;
+  /** Set when the main run was resumed from an imported image. */
+  imported: { step: number; createdAt: string; imageBytes: number; restoreMs: number } | null;
   /** Chunk store size: every distinct non-zero chunk kept (surviving storage). */
   store: { chunks: number; bytes: number };
   branches: BranchView[];
+  transcript: TranscriptEntry[];
 }
 
 export interface InspectView {
   branch: BranchId;
   step: number;
   state: GuestState;
+  /** Config block as captured in this snapshot. */
+  config: GuestConfig;
   record: StepRecord | null;
+}
+
+export interface ForkSummary {
+  step: number;
+  branches: Array<{ id: BranchId; strategy: number; step: number; state: GuestState; answers: Array<{ seq: number; response: string; origin: string }> }>;
+  chunkCount: number;
+  chunkSize: number;
+  /** Latest snapshots of the two branches compared chunk by chunk. */
+  shared: number;
+  diverged: number;
 }
 
 export interface HeatmapView {
@@ -127,6 +159,22 @@ export interface HeatmapView {
   changed: number[];
   /** With two branches: chunks that differ between their latest snapshots. */
   comparison: { leftStep: number; rightStep: number; diverged: number[]; shared: number } | null;
+}
+
+export interface ExportedImage {
+  bytes: Uint8Array;
+  fileName: string;
+  step: number;
+  telemetry: ImageTelemetry;
+}
+
+export interface ImportResult {
+  state: AppState;
+  step: number;
+  createdAt: string;
+  image: ImageTelemetry;
+  /** Fresh instance + full write of the imported snapshot, measured here. */
+  restoreMs: number;
 }
 
 export type ApiEvent =
@@ -143,13 +191,18 @@ export interface RuntimeApi {
   runToAndCrash(step: number): Promise<AppState>;
   race(repetitions?: number): Promise<RaceResult>;
   resumeFromSnapshot(): Promise<{ state: AppState; telemetry: RestoreTelemetry }>;
-  fork(step?: number): Promise<AppState>;
+  /** Branch A keeps the snapshot's config; branch B gets `strategyB` written into its config block. */
+  fork(step?: number, strategyB?: number): Promise<AppState>;
+  forkSummary(): Promise<ForkSummary>;
   runBranches(): Promise<AppState>;
   /** One step on every branch that is not finished, concurrently. */
   advanceBranches(): Promise<AppState>;
   inspect(branch: BranchId, step: number): Promise<InspectView>;
   heatmap(branch: BranchId, step: number): Promise<HeatmapView>;
   memoryHash(branch: BranchId): Promise<string>;
+  exportImage(branch: BranchId, step: number): Promise<ExportedImage>;
+  /** Verifies the whole image first; on any failure nothing changes. */
+  importImage(bytes: Uint8Array): Promise<ImportResult>;
   subscribe(listener: (event: ApiEvent) => void): Promise<void>;
 }
 
@@ -179,6 +232,14 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   let crash: { step: number } | null = null;
   let workFactor = DEFAULT_WORK_FACTOR;
   let coverage: RecordedCoverage | null = null;
+  let imported: AppState['imported'] = null;
+  let transcript: TranscriptEntry[] = [];
+  let transcriptSeq = 0;
+  const t0 = performance.now();
+  const note = (entry: TranscriptInput) => {
+    transcript.push({ ...entry, seq: transcriptSeq++, at: performance.now() - t0 } as TranscriptEntry);
+    if (transcript.length > TRANSCRIPT_LIMIT) transcript = transcript.slice(-TRANSCRIPT_LIMIT);
+  };
   const listeners = new Set<(event: ApiEvent) => void>();
 
   const requireMain = (): Runtime => {
@@ -277,8 +338,10 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       forkStep,
       crash,
       coverage,
+      imported,
       store: { chunks: rt.chunkStore.size(), bytes: rt.chunkStore.byteSize() },
       branches: [view(rt, 'main'), ...branches.map(b => view(b, b.branch as BranchId))],
+      transcript: transcript.slice(),
     };
   };
 
@@ -288,17 +351,30 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     return snapshot;
   };
 
-  /** Run an action; publish state afterwards even if it throws. */
+  /** Run an action; note a failure in the transcript; publish state afterwards. */
   const act = async <T>(action: () => Promise<T>): Promise<T> => {
     try {
       return await action();
+    } catch (error) {
+      note({ kind: 'error', name: error instanceof Error ? error.name : 'Error', message: error instanceof Error ? error.message : String(error) });
+      throw error;
     } finally {
       if (main) publish();
     }
   };
 
   const watch = (runtime: Runtime) => {
+    const id = runtime.branch as BranchId;
     runtime.onEvent(event => {
+      if (event.type === 'step') {
+        const r = event.record;
+        note({
+          kind: 'step', branch: id, step: r.step, final: r.done, computeMs: r.computeMs, captureMs: r.capture.captureTimeMs,
+          changedChunks: r.capture.dirtyChunkCount, changedBytes: r.capture.dirtyChunkCount * CHUNK_SIZE,
+          effect: r.consumed ? { seq: r.consumed.seq, origin: r.consumed.origin, source: r.consumed.source } : null,
+        });
+      }
+      if (event.type === 'mode') note({ kind: 'mode', mode: event.change.mode, reason: event.change.fallbackReason ?? null });
       if (event.type === 'step' || event.type === 'status' || event.type === 'mode') publish();
     });
   };
@@ -335,8 +411,10 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       branches = [];
       forkStep = null;
       crash = null;
+      imported = null;
       const info = fixtureInfo();
       coverage = info.entries > 0 && info.moduleMatches && info.workFactor !== workFactor ? await checkCoverage() : null;
+      note({ kind: 'boot', workFactor, mode: router!.mode });
       return publish();
     },
     async getState() {
@@ -373,43 +451,79 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         if (!rt.snapshot(step)) throw new InvalidActionError(`No snapshot for step ${step}`);
         rt.crash();
         crash = { step };
+        note({ kind: 'crash', step });
         return state();
       });
     },
     async race(repetitions) {
       const rt = requireMain();
       if (!crash) throw new InvalidActionError('Crash the run first');
-      return runRace(rt, {
+      const result = await runRace(rt, {
         step: crash.step,
         repetitions,
         onProgress: (done, total) => {
           for (const listener of listeners) listener({ type: 'progress', task: 'race', done, total });
         },
       });
+      note({
+        kind: 'race', step: result.step, repetitions: result.repetitions,
+        medians: Object.fromEntries(result.summaries.map(s => [s.strategy, s.medianMs])),
+        hashFailures: result.summaries.reduce((n, s) => n + s.hashFailed, 0),
+      });
+      publish();
+      return result;
     },
     resumeFromSnapshot() {
       return act(async () => {
         const rt = requireMain();
         if (!crash) throw new InvalidActionError('Nothing to resume: the run has not crashed');
+        const t = performance.now();
         const telemetry = await rt.restore(crash.step, { fresh: true });
+        note({ kind: 'restore', step: rt.step, restoreMs: performance.now() - t });
         crash = null;
         return { state: state(), telemetry };
       });
     },
-    fork(step = DEFAULT_FORK_STEP) {
+    fork(step = DEFAULT_FORK_STEP, strategyB) {
       return act(async () => {
         const rt = requireMain();
         if (!rt.snapshot(step)) throw new InvalidActionError(`Run the agent to step ${step} before forking there`);
-        for (const b of branches) b.pause();
-        const [s0, s1] = await Promise.all([
-          rt.fork(step, { strategy: 0, branchId: 'fork-s0' }),
-          rt.fork(step, { strategy: 1, branchId: 'fork-s1' }),
+        const strategyA = rt.configAt(step).strategy;
+        const b = strategyB ?? (strategyA === 0 ? 1 : 0);
+        if (b !== 0 && b !== 1) throw new InvalidActionError('Strategy must be 0 or 1');
+        for (const branch of branches) branch.pause();
+        const [forkA, forkB] = await Promise.all([
+          rt.fork(step, { strategy: strategyA, branchId: 'fork-a' }),
+          rt.fork(step, { strategy: b, branchId: 'fork-b' }),
         ]);
-        branches = [s0, s1];
+        branches = [forkA, forkB];
         branches.forEach(watch);
         forkStep = step;
+        note({ kind: 'fork', step, strategies: [strategyA, b] });
         return state();
       });
+    },
+    async forkSummary() {
+      if (branches.length !== 2 || forkStep === null) throw new InvalidActionError('Fork first');
+      const [left, right] = branches;
+      const a = left.snapshot(left.step)!;
+      const b = right.snapshot(right.step)!;
+      let diverged = 0;
+      for (let i = 0; i < a.chunkHashes.length; i++) if (a.chunkHashes[i] !== b.chunkHashes[i]) diverged++;
+      return {
+        step: forkStep,
+        chunkCount: a.chunkHashes.length,
+        chunkSize: CHUNK_SIZE,
+        shared: a.chunkHashes.length - diverged,
+        diverged,
+        branches: branches.map(rt => ({
+          id: rt.branch as BranchId,
+          strategy: rt.strategy,
+          step: rt.step,
+          state: rt.stateAt(rt.step),
+          answers: rt.effectLog.toArray().filter(e => e.seq >= rt.snapshot(forkStep!)!.effectLogCursor).map(e => ({ seq: e.seq, response: e.response, origin: e.origin })),
+        })),
+      };
     },
     runBranches() {
       return act(async () => {
@@ -434,7 +548,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     },
     async inspect(branch, step) {
       const rt = runtimeFor(branch);
-      return { branch, step, state: rt.stateAt(step), record: rt.stepRecords().filter(r => r.step === step).at(-1) ?? null };
+      return { branch, step, state: rt.stateAt(step), config: rt.configAt(step), record: rt.stepRecords().filter(r => r.step === step).at(-1) ?? null };
     },
     async heatmap(branch, step) {
       const rt = runtimeFor(branch);
@@ -457,6 +571,45 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     },
     async memoryHash(branch) {
       return runtimeFor(branch).memoryHash();
+    },
+    async exportImage(branch, step) {
+      const rt = runtimeFor(branch);
+      const snapshot = rt.snapshot(step);
+      if (!snapshot) throw new InvalidActionError(`No snapshot for step ${step} on ${branch}`);
+      const { bytes, telemetry } = await exportImage({
+        store: rt.chunkStore, snapshot, log: rt.effectLog, moduleSha256: hash, strategy: rt.strategy, workFactor: rt.workFactor,
+      });
+      note({ kind: 'export', branch, step, imageBytes: telemetry.imageBytes, timeMs: telemetry.timeMs });
+      publish();
+      return { bytes, telemetry, step, fileName: `chronoimage-${branch}-step${step}${IMAGE_EXTENSION}` };
+    },
+    async importImage(bytes) {
+      if (!module || !router) throw new NotBootedError();
+      // Everything is verified before any state below is replaced.
+      let image: Awaited<ReturnType<typeof importImage>>;
+      try {
+        image = await importImage(bytes, hash);
+      } catch (error) {
+        note({ kind: 'error', name: error instanceof Error ? error.name : 'Error', message: `Image rejected, nothing changed: ${error instanceof Error ? error.message : String(error)}` });
+        if (main) publish();
+        throw error;
+      }
+      const { runtime, restoreMs } = await Runtime.fromSnapshot({
+        module, router, store: image.store, snapshot: image.snapshot, log: image.log,
+        strategy: image.header.strategy, workFactor: image.header.workFactor, branchId: 'main',
+      });
+      main?.pause();
+      for (const b of branches) b.pause();
+      main = runtime;
+      watch(main);
+      branches = [];
+      forkStep = null;
+      crash = null;
+      workFactor = image.header.workFactor;
+      coverage = null;
+      imported = { step: image.header.step, createdAt: image.header.createdAt, imageBytes: image.telemetry.imageBytes, restoreMs };
+      note({ kind: 'import', step: image.header.step, imageBytes: image.telemetry.imageBytes, restoreMs });
+      return { state: publish(), step: image.header.step, createdAt: image.header.createdAt, image: image.telemetry, restoreMs };
     },
     async subscribe(listener) {
       listeners.add(listener);
