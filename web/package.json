@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "build:guest": "cd ../guest && cargo build --target wasm32-unknown-unknown --release && cp target/wasm32-unknown-unknown/release/guest.wasm ../web/public/agent.wasm",
     "smoke:guest": "node smoke-guest.mjs",
+    "gate1": "GATE1=1 vitest run src/engine/capture-gate.test.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",

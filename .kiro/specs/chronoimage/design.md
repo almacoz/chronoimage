@@ -48,11 +48,63 @@ interface Snapshot {
 ```
 
 - **ChunkStore**: `put(bytes) -> {id, isNew}` dedups by SHA-256; `get(id)`; all-zero chunk is a distinguished id with no payload. In-memory (`Map`), explicitly labeled "surviving storage" in the crash demo.
-- **capture(memory)**: for each 4 KiB chunk compute SHA-256, `put`, record id; dirty = id differs from the parent's id. Telemetry: time, dirty count, new payload bytes, manifest bytes (4 B per chunk).
+- **capture(memory, branch)**: incremental after Gate 1 (see the decision below). Each branch has a shadow baseline `{ bytes: 8 MiB owned copy, hashes: one SHA-256 per chunk }` with the invariant `SHA-256(bytes[i]) === hashes[i]`. With a valid shadow: compare memory to `bytes` word by word, copy and hash only the chunks that differ, reuse `hashes[i]` for the rest. Without one (first capture, evicted, shape mismatch): copy all memory and hash every chunk. Dirty = hash differs from the branch's previous snapshot. Telemetry: time, dirty count, new payload bytes, manifest bytes, plus mode (`full`/`incremental`), hashed chunk count, scan time, hash time.
+  - **Snapshot = memory at call time.** Everything that is hashed or kept is copied synchronously before the first `await`; later mutation of the live memory cannot reach the snapshot, the store or the shadow.
+  - **Commit order (fixed):** (1) scan and copy, synchronous; (2) SHA-256 + `ChunkStore.put` of the copies (idempotent; on failure only orphan chunks remain and the next capture retries); (3) build the manifest and record it as the branch's last snapshot (the logical commit); (4) write the copies into the shadow. If (4) fails, the shadow is dropped and the next capture on that branch is full.
+  - **Manifest is mode-independent:** same fields and same bytes in full and incremental mode. Incremental is an Engine implementation detail, never visible in a snapshot or an image.
+  - **Shadows are an evictable LRU cache** (`maxBaselines`, default 4: main run, two fork branches, one spare). A miss costs one full capture, never correctness. The per-branch hash list is kept outside the cache, so dirty counts (and the heatmap) stay correct after an eviction. `maxBaselines: 0` disables incremental capture (used by the differential tests).
+  - **Restore with a branch id** makes the restored memory that branch's baseline (it is byte-identical to the snapshot), so the first capture after a restore is incremental too.
+  - **One operation per branch at a time:** a concurrent capture or restore on the same branch throws `CaptureInProgress`.
 - **restore(snapshot, target)**: if target is the live instance with a known current snapshot, write only chunks whose ids differ; otherwise instantiate a fresh module and write every chunk. Set step and cursor. Failure discards the instance.
 - **fork(snapshot, n)**: n branches, each pointing at the same snapshot id; branches own their own instance, snapshots and log suffix. No chunk copying (the store is shared).
 - **Image (.chrono)**: header JSON (version, module SHA-256, step, cursor, chunk table with hashes) + chunk payloads (non-zero only) + effect-log prefix, gzip-compressed with `CompressionStream`. Import recomputes every chunk hash and the module hash before touching any instance.
 - **Capture cost gate**: hashing 8 MiB per step must stay small relative to step compute. If measured capture time is too high, switch to a retained previous-memory copy for dirty detection (compare words, hash only changed chunks) or reduce the heap to 4 MiB. Decide by measurement, record the decision here.
+
+### Gate 1 decision (Dec 1, 2026)
+
+**Decision: keep Rust and 8 MiB; adopt the retained-copy incremental capture; hash with Web Crypto SHA-256 issued concurrently (`Promise.all`).** No AssemblyScript fallback: the Rust guest builds, has no imports, and Properties 1 and 2 pass against it. The 4 MiB option was rejected because Requirement 1.4 fixes the memory at 8 MiB.
+
+Measured in Node v24.18.0 (V8) with `npm run gate1` against the real `agent.wasm`, work factor 10. These are not browser numbers; the browser figures come from the benchmark view (tasks 14 and 16). Raw samples are printed by the gate as JSON.
+
+Phase 0, the previous implementation (sequential `await` per chunk), 2 runs × 12 safepoints (n = 24):
+
+| Measurement | min | p50 | p95 | max (ms) |
+|---|---|---|---|---|
+| Engine capture, full 8 MiB | 33.52 | 41.07 | 84.28 | 172.49 |
+| Guest step compute | 5.14 | 18.95 | 37.65 | 89.94 |
+| SHA-256, 2048 sequential Web Crypto calls | 34.18 | 39.53 | 56.87 | 70.48 |
+| SHA-256, 2048 concurrent Web Crypto calls | 15.63 | 19.40 | 24.68 | 41.13 |
+| SHA-256, one 8 MiB Web Crypto call (reference only) | 4.00 | 4.30 | 5.05 | 5.16 |
+| SHA-256, 2048 synchronous `@noble/hashes` calls | 49.55 | 51.02 | 58.80 | 118.11 |
+| Compare 8 MiB, byte loop | 64.27 | 64.94 | 67.90 | 76.48 |
+| Compare 8 MiB, 32-bit word loop | 2.08 | 2.12 | 3.94 | 4.06 |
+| Copy 8 MiB (`slice`) | 0.26 | 0.29 | 0.35 | 0.55 |
+| Dedup lookups, 2048 | 0.30 | 0.35 | 0.42 | 0.46 |
+| Manifest JSON + UTF-8 encode | 0.25 | 0.26 | 0.34 | 0.37 |
+
+Dirty chunks per step: 203–205 of 2048 (p50 204, p95 205). Manifest: 137,262 bytes.
+
+What phase 0 showed: SHA-256 was the cost, and most of it was per-call overhead (one 8 MiB call takes about a ninth of 2048 sequential 4 KiB calls), which is why concurrent calls halve it. A single large call cannot be used, because Web Crypto returns one digest per call and the store needs one per chunk. Synchronous `@noble/hashes` was slower than Web Crypto here, so it was not adopted. A byte-by-byte comparison would cost more than the hashing it saves; the word loop does not.
+
+Phase 1, the new implementation, interleaved with a full-mode engine on the same memory, 2 runs × 2 strategies × safepoints 2–12 (n = 44):
+
+| Measurement | min | p50 | p95 | max (ms) |
+|---|---|---|---|---|
+| Full capture (concurrent hashing) | 17.74 | 21.04 | 28.81 | 31.30 |
+| Incremental capture | 4.47 | 6.09 | 10.16 | 17.15 |
+| ↳ scan (compare + copy dirty) | 2.12 | 2.28 | 4.28 | 4.76 |
+| ↳ SHA-256 + store, dirty only | 1.96 | 2.41 | 6.08 | 11.98 |
+| Guest step compute | 5.09 | 18.63 | 37.29 | 38.12 |
+
+- Incremental was faster than full on the same step in 44 of 44 samples (ratio p50 0.25, max 0.74), and cheaper than the step's compute in 39 of 44.
+- Chunks hashed per incremental capture: 204–205, equal to the dirty count in every sample.
+- First capture of a run is still full: 19.89–55.49 ms (n = 4). With a capture at every step (Requirement 2.1), that is 1 full and 11 incremental captures per 12-step run.
+- First capture after a restore with a branch id is incremental: 4.70–6.54 ms, 204 chunks hashed (n = 4).
+- **Worst case, bounded regression.** Synthetic 8 MiB with every chunk changed in its last byte, n = 20: incremental p50 27.19 ms, full p50 24.06 ms; incremental was slower in 16 of 20 rounds (scan 3.26–9.30 ms). Incremental pays the scan on top of the same hashing, so it is never better than full when everything changes. The real guest dirties about 10% per step, far from this case.
+
+**Memory cost:** one 8 MiB shadow per cached branch, at most `maxBaselines` (default 4, so 32 MiB), plus the per-branch hash list. Not yet measured on mobile Safari; if it is a problem there, lower `maxBaselines`, since a miss only costs a full capture.
+
+**Open, not decided here:** the manifest stores hex SHA-256 strings in JSON (137,262 bytes for 2048 chunks) instead of the 4 B per chunk `Uint32Array` of chunk ids sketched above. This affects the delta-size figure of Requirement 7.4 and is left for Task 15 (image format).
 
 ## Effects
 
@@ -109,6 +161,7 @@ Sweep over configurable N; per point: fresh instance, warm-up runs discarded, st
 | Error | Meaning |
 |---|---|
 | `NotAtSafepoint` | capture requested mid-step |
+| `CaptureInProgress` | a capture or restore is already running on the same branch |
 | `ModuleMismatch` / `VersionMismatch` | image does not match the running module or format |
 | `IntegrityError` | chunk, table or module hash check failed |
 | `NonDeterminismDetected` | replayed request hash differs from the log |

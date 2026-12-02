@@ -30,7 +30,7 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
   - [x]* 4.2 Property 2: Fork isolation
     - **Validates: Requirements 5.1, 5.2**
 
-- [ ] 5. Gate 1: measure capture time on 8 MiB, record the decision in design.md; decide Rust versus AssemblyScript fallback
+- [x] 5. Gate 1: measure capture time on 8 MiB, record the decision in design.md; decide Rust versus AssemblyScript fallback
 
 ## Milestone 2: Product (end of Wed Dec 2)
 

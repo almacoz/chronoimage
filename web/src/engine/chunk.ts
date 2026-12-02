@@ -16,6 +16,69 @@ export async function hashChunk(data: Uint8Array): Promise<string> {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+function wordView(bytes: Uint8Array, offset: number, length: number): Uint32Array | null {
+  const start = bytes.byteOffset + offset;
+  if (start % 4 !== 0 || length % 4 !== 0) return null;
+  return new Uint32Array(bytes.buffer, start, length / 4);
+}
+
+/**
+ * Byte-exact equality of two equal-length arrays.
+ * Compares 32-bit words when both are 4-byte aligned (measured in Gate 1:
+ * a byte loop over 8 MiB is far slower than a word loop), bytes otherwise.
+ */
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  const wa = wordView(a, 0, a.byteLength);
+  const wb = wordView(b, 0, b.byteLength);
+  if (wa && wb) {
+    for (let i = 0; i < wa.length; i++) {
+      if (wa[i] !== wb[i]) return false;
+    }
+    return true;
+  }
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Indices of the CHUNK_SIZE chunks whose bytes differ between two
+ * equal-length memories. Byte-exact; word loop when aligned.
+ */
+export function dirtyChunkIndices(current: Uint8Array, previous: Uint8Array): number[] {
+  if (current.byteLength !== previous.byteLength) {
+    throw new RangeError(`Length mismatch: ${current.byteLength} vs ${previous.byteLength}`);
+  }
+  const dirty: number[] = [];
+  const wc = wordView(current, 0, current.byteLength);
+  const wp = wordView(previous, 0, previous.byteLength);
+  if (wc && wp) {
+    const wordsPerChunk = CHUNK_SIZE / 4;
+    for (let start = 0; start < wc.length; start += wordsPerChunk) {
+      const end = Math.min(start + wordsPerChunk, wc.length);
+      for (let i = start; i < end; i++) {
+        if (wc[i] !== wp[i]) {
+          dirty.push(start / wordsPerChunk);
+          break;
+        }
+      }
+    }
+    return dirty;
+  }
+  for (let start = 0; start < current.byteLength; start += CHUNK_SIZE) {
+    const end = Math.min(start + CHUNK_SIZE, current.byteLength);
+    for (let i = start; i < end; i++) {
+      if (current[i] !== previous[i]) {
+        dirty.push(start / CHUNK_SIZE);
+        break;
+      }
+    }
+  }
+  return dirty;
+}
+
 /**
  * Check if a chunk is all zeros.
  */
@@ -45,17 +108,17 @@ export function chunkMemory(memory: Uint8Array): Uint8Array[] {
  */
 export class ChunkStore {
   private chunks = new Map<string, Uint8Array>();
-  private zeroChunkHash: string | null = null;
+  // Promise is cached (not the value) so concurrent put() calls share one digest.
+  private zeroChunkHash: Promise<string> | null = null;
 
   constructor() {}
 
   /**
    * Get the hash for the zero chunk (lazy compute).
    */
-  async getZeroChunkHash(): Promise<string> {
+  getZeroChunkHash(): Promise<string> {
     if (!this.zeroChunkHash) {
-      const zeroChunk = new Uint8Array(CHUNK_SIZE);
-      this.zeroChunkHash = await hashChunk(zeroChunk);
+      this.zeroChunkHash = hashChunk(new Uint8Array(CHUNK_SIZE));
     }
     return this.zeroChunkHash;
   }
@@ -63,9 +126,14 @@ export class ChunkStore {
   /**
    * Store a chunk. Returns (hash, is_new).
    * Zero chunks are not stored (always return existing).
+   *
+   * `data` is copied synchronously before the first await, so a caller that
+   * passes a view into live memory cannot make the stored bytes differ from
+   * the hashed bytes.
    */
   async put(data: Uint8Array): Promise<{ hash: string; isNew: boolean }> {
-    const hash = await hashChunk(data);
+    const owned = new Uint8Array(data);
+    const hash = await hashChunk(owned);
     const zeroHash = await this.getZeroChunkHash();
 
     if (hash === zeroHash) {
@@ -77,8 +145,8 @@ export class ChunkStore {
       return { hash, isNew: false };
     }
 
-    // Clone the chunk to avoid holding a view into a larger buffer
-    this.chunks.set(hash, new Uint8Array(data));
+    // Store the copy that was hashed, never the caller's view.
+    this.chunks.set(hash, owned);
     return { hash, isNew: true };
   }
 

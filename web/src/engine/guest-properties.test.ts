@@ -218,6 +218,54 @@ describe('real WASM engine properties', () => {
     );
   }, 30_000);
 
+  it('incremental capture equals full capture on every real safepoint, including after restore', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: STEP_COUNT - 2 }),
+        fc.constantFrom(0, 1),
+        async (cut, strategy) => {
+          const guest = await loadGuest();
+          configureGuest(guest, strategy);
+          const memory = new Uint8Array(guest.exports.memory.buffer);
+          const incremental = new Engine(new ChunkStore());
+          const full = new Engine(new ChunkStore(), { maxBaselines: 0 });
+          incremental.markSafepoint();
+          full.markSafepoint();
+
+          let cutSnapshot: Snapshot | null = null;
+          for (let index = 0; index < STEP_COUNT; index++) {
+            runEffectStep(guest, index);
+            const a = await incremental.capture(memory, index + 1, index + 1);
+            const b = await full.capture(memory, index + 1, index + 1);
+            expect(a.telemetry.mode).toBe(index === 0 ? 'full' : 'incremental');
+            expect(a.snapshot).toEqual(b.snapshot);
+            expect(a.telemetry.dirtyChunkCount).toBe(b.telemetry.dirtyChunkCount);
+            if (index === cut) cutSnapshot = a.snapshot;
+          }
+
+          // Restore the cut into a fresh guest on a new branch and keep going:
+          // the first capture after restore is incremental and still exact.
+          const resumed = await loadGuest();
+          configureGuest(resumed, strategy);
+          const resumedMemory = new Uint8Array(resumed.exports.memory.buffer);
+          await incremental.restore(cutSnapshot!, resumedMemory, true, 'resumed');
+          await full.restore(cutSnapshot!, resumedMemory.slice(), true);
+          for (let index = cut + 1; index < STEP_COUNT; index++) {
+            runEffectStep(resumed, index);
+            const a = await incremental.capture(resumedMemory, index + 1, index + 1, 'resumed');
+            const b = await full.capture(resumedMemory, index + 1, index + 1, 'resumed');
+            expect(a.telemetry.mode).toBe('incremental');
+            expect(a.snapshot).toEqual(b.snapshot);
+          }
+          runFinalStep(resumed);
+          runFinalStep(guest);
+          expect(await hashMemory(resumed.exports.memory)).toBe(await hashMemory(guest.exports.memory));
+        },
+      ),
+      { numRuns: 3, endOnFailure: true },
+    );
+  }, 60_000);
+
   it('uses the real fixed-size guest memory for every property case', async () => {
     const guest = await loadGuest();
     configureGuest(guest, 0);
