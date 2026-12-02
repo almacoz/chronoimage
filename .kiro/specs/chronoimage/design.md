@@ -108,6 +108,47 @@ Phase 1, the new implementation, interleaved with a full-mode engine on the same
 
 **Open, not decided here:** the manifest stores hex SHA-256 strings in JSON (137,262 bytes for 2048 chunks) instead of the 4 B per chunk `Uint32Array` of chunk ids sketched above. This affects the delta-size figure of Requirement 7.4 and is left for Task 15 (image format).
 
+### Gate 2 decision (Dec 2, 2026)
+
+**Decision (approved by the author): default `work_factor` = 500.** A design choice, not a performance claim: it makes the work clearly larger than the snapshot overhead, makes replay-versus-restore a meaningful comparison, and keeps a full 12-step replay watchable.
+
+Before choosing, Gate 2 found three defects in the guest (quadratic duplicate-edge scan, top 10 over 256 slots, identical strategies); they were fixed in one guest commit and everything below is measured on the fixed guest.
+
+Per-step compute, headless Chrome 158, production build, module Worker, 10 cores, observed timer resolution 0.1 ms; n = 5 per work factor, one warm-up pass discarded, work factors interleaved. Raw samples come from `npm run gate2:browser` (and `npm run gate2` for Node).
+
+| wf | step 1 | step 6 | step 12 | step p50 (2–12) | 12-step total p50 [min–max] | incremental capture p50 [min–max] | first capture p50 |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.6 | 0.9 | 1.1 | 0.9 | 10.1 [10.0–10.7] | 4.4 [3.8–9.8] | 19.2 |
+| 10 | 0.9 | 1.7 | 2.3 | 1.7 | 19.8 [19.3–21.5] | 4.5 [3.9–8.2] | 18.0 |
+| 50 | 2.3 | 4.8 | 7.1 | 5.3 | 59.4 [58.0–59.9] | 4.5 [3.8–9.1] | 17.1 |
+| 100 | 3.4 | 8.9 | 14.1 | 9.7 | 107.0 [104.7–108.1] | 4.5 [3.9–7.2] | 16.4 |
+| 250 | 7.3 | 20.3 | 32.2 | 22.5 | 249.7 [246.9–271.6] | 4.5 [4.0–8.8] | 17.0 |
+| **500** | **13.5** | **38.9** | **62.9** | **44.0** | **479.0 [468.0–486.1]** | **4.4 [3.9–8.5]** | **17.5** |
+| 1000 | 26.3 | 74.7 | 124.1 | 78.6 | 904.3 [888.0–926.7] | 4.4 [3.9–8.8] | 17.6 |
+
+(ms; step columns are medians.) Node v24.18.0, same grid: 12-step totals p50 10.5 / 19.0 / 51.0 / 94.1 / 213.6 / 414.5 / 767.3 ms, incremental capture p50 5.4–5.7 ms.
+
+- The 12-step total fits `16.4 ms + 897 ms per 1000 rounds per step` in Chrome (least squares on the medians, r = 0.9997; Node `16.5 + 761`, r = 0.9994): a small fixed base plus a cost proportional to `work_factor`. Within a run, the cost per step grows with the accumulated edges (step 12 ≈ 4.7× step 1 at wf 500).
+- Dirty chunks per step: 267–268 of 2048 (the 256 KiB edge set is touched every step), so the incremental capture costs about the same at every work factor.
+- Capture / compute (medians, steps 2–12, Chrome): 4.89 at wf 1, 0.85 at wf 50, 0.46 at wf 100, 0.20 at wf 250, **0.10 at wf 500**, 0.06 at wf 1000. Below about wf 50 a snapshot costs as much as or more than the step it protects.
+- Strategies at wf 500: top-10 lists differ on 12 of 12 steps, term sets on 10 of 12; 12 distinct prompts per run for both strategies.
+
+Fresh-instance restore on the fixed guest (instantiate on the compiled module, then `Engine.restore` full write of all 2048 chunks plus the branch baseline copy, as the Runtime does), headless Chrome 158, production build, module Worker, wf 500, n = 5 per snapshot for all 12 snapshots, one warm-up pass discarded, interleaved; every restored memory hash matched:
+
+| | p50 | min–max (ms) |
+|---|---|---|
+| instantiate | 0.10 | 0.00–0.30 |
+| write (resolve + 2048 chunks + baseline) | 2.20 | 1.70–8.10 |
+| **total** | **2.35** | **1.80–8.30** |
+
+(n = 60. Timer resolution 0.1 ms, so the instantiate figure is at the resolution limit.) Replaying to the default crash point at step 6 sums to about 160 ms of compute (derived from the per-step medians above), so restore and journal replay differ by about two orders of magnitude in this environment.
+
+### Freeze (Dec 2, 2026)
+
+- **Guest module SHA-256:** `8bc4dab7ee6c4eff183ad987e426d4f0e24a8c6b8689dcf27a5714d35e4e7be7` (`web/public/agent.wasm`, 428,716 bytes, state layout v2), git tag `guest-frozen`.
+- **Default `work_factor`:** 500 (`web/src/runtime/defaults.ts`).
+- Fixtures are recorded only against this module and this work factor and store both. Any change to the guest, or a different work factor, invalidates them; Recorded mode must then say it needs Live.
+
 ## Effects
 
 ```ts

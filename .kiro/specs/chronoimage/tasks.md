@@ -43,10 +43,11 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
   - [ ] 7.2 Account actions (author): OpenRouter key with a per-key credit limit; `.env.local` with `LLM_API_KEY` and `LLM_MODEL=qwen/qwen3.8-flash` (done); one manual real call through the local proxy (author); privacy setting (no training on prompts); the same variables in Vercel at deploy time (Task 13)
   - _Requirements: 8.1, 8.2, 8.6_
 
-- [ ] 14. Gate 2: measure per-step compute; adjust work factor honestly
+- [x] 14. Gate 2: measure per-step compute; adjust work factor honestly
   - **Moved before Task 8 (Dec 1).** Fixture keys contain the request hash, which is the hash of the prompt, which the guest computes from state that depends on the guest build and on `work_factor`.
   - Measure per-step compute (in the browser as well as Node) and choose the default `work_factor` so that a step costs a visible amount of time
   - Then **freeze** the guest module and the default `work_factor`: record the module SHA-256 and the value in design.md. Any later guest change invalidates the fixtures.
+  - Done Dec 2: three guest defects found and fixed first; default `work_factor` 500 (approved); fresh restore re-measured in Chrome; module `8bc4dab7…7be7` frozen, tag `guest-frozen`.
 
 - [ ] 8. Record fixtures through the Live path
   - Only after Gate 2 (Task 14) has frozen the guest (tag `guest-frozen`) and the default `work_factor`; record the module hash and work factor with the fixtures
@@ -61,6 +62,8 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
 
 - [ ] 10. Crash at N and the three-way recovery race
   - Cold, replay, restore, state-hash check, derived tokens and LLM wait labeled
+  - Repetitions (default 5, strategies interleaved), median and min–max shown (replaces the cancelled Task 16)
+  - Per-step delta shown as measured: dirty chunk count and bytes; never described as "kilobyte-scale"
   - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5_
 
 - [ ] 11. Fork into two branches with side-by-side outputs
@@ -81,9 +84,8 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
     - **Validates: Requirements 7.1, 7.2, 7.3**
   - _Requirements: 7.1, 7.2, 7.3, 7.4_
 
-- [ ] 16. Benchmark view and JSON export
-  - Interleaving, warm-up, batching, p50/p95/min/max/n, hash check, timer resolution
-  - _Requirements: 9.1, 9.2, 9.3, 9.4, 9.5, 9.6_
+- [-] 16. ~~Benchmark view and JSON export~~ **Cancelled (author scope cut, Dec 2).** Replaced by repetitions in the recovery race (Task 10): default 5 runs per strategy, median and range shown, cold-restart LLM wait and tokens labeled as derived from recorded values. Requirement 9 (benchmark page) is not met by design; the README says so.
+  - _Requirements: 9.1, 9.2, 9.3, 9.4, 9.5, 9.6 (not delivered)_
 
 - [ ]* 17. Property 4: Replay divergence is detected
   - **Validates: Requirements 8.5**

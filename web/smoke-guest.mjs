@@ -5,7 +5,8 @@ import { performance } from 'perf_hooks';
 
 const EXPECTED_LAYOUT_VERSION = 2;
 const STEPS = 12;
-const WORK_FACTOR = 10;
+// Must equal DEFAULT_WORK_FACTOR in src/runtime/defaults.ts (checked by defaults.test.ts).
+const WORK_FACTOR = 500;
 const OFF = {
   step: 0, vocab: 4, topTerms: 8, summaryCount: 408, tokens: 412, newTerms: 416, probes: 420,
   edgesAdded: 424, rounds: 428, stopwordDrops: 432, tableFullDrops: 436, edgeListFullDrops: 440,

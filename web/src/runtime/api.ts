@@ -22,6 +22,7 @@ import {
   type StepRecord,
 } from './runtime.js';
 import type { RestoreTelemetry } from '../engine/engine.js';
+import { DEFAULT_STRATEGY, DEFAULT_WORK_FACTOR } from './defaults.js';
 
 export interface Loaders {
   /** Bytes of agent.wasm. */
@@ -81,7 +82,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   let module: WebAssembly.Module | null = null;
   let hash = '';
   let fixtureCount = 0;
-  let config = { strategy: 0, workFactor: 10 };
+  let config = { strategy: DEFAULT_STRATEGY, workFactor: DEFAULT_WORK_FACTOR };
   const listeners = new Set<(event: RuntimeEvent) => void>();
 
   const require = (): Runtime => {
@@ -123,7 +124,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         ? new LiveExecutor({ fetch: loaders.liveFetch, endpoint: loaders.liveEndpoint })
         : null;
       router = new EffectRouter(recorded, live);
-      config = { strategy: options.strategy ?? 0, workFactor: options.workFactor ?? 10 };
+      config = { strategy: options.strategy ?? DEFAULT_STRATEGY, workFactor: options.workFactor ?? DEFAULT_WORK_FACTOR };
       runtime = await Runtime.create({ module, router, ...config });
       runtime.onEvent(event => {
         for (const listener of listeners) listener(event);

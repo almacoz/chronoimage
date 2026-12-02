@@ -26,6 +26,7 @@ import {
   type ModeChange,
   type Origin,
 } from './effects.js';
+import { DEFAULT_STRATEGY, DEFAULT_WORK_FACTOR } from './defaults.js';
 import { Guest, GuestError } from './guest.js';
 
 /**
@@ -142,7 +143,7 @@ export class Runtime {
 
   static async create(options: RuntimeOptions): Promise<Runtime> {
     const guest = await Guest.instantiate(options.module);
-    guest.configure(options.strategy ?? 0, options.workFactor ?? 10);
+    guest.configure(options.strategy ?? DEFAULT_STRATEGY, options.workFactor ?? DEFAULT_WORK_FACTOR);
     guest.init();
     const store = options.store ?? new ChunkStore();
     const runtime = new Runtime(
