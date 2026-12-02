@@ -264,6 +264,8 @@ try {
     if (!config.includes('strategy (in snapshot)') || !config.includes('500')) throw new Error(`config block: ${config}`);
     if (await h.evaluate("!!document.querySelector('#inspector select, #inspector input')")) throw new Error('the Inspector has an editable control');
     if (!(await h.text('#config-read-only'))?.includes('edit it in the Fork panel')) throw new Error('read-only note missing');
+    if (await h.evaluate("!!document.getElementById('live-editor')")) throw new Error('a finished run offers a live edit');
+    if (!(await h.text('#live-unavailable-note'))?.includes('history')) throw new Error('history note missing');
     await h.click('button[data-step="13"]');
     await h.waitFor('final answer', "/final answer delivered/i.test(document.getElementById('inspector')?.textContent ?? '')");
     const info = await h.text('#inspector');
@@ -304,6 +306,26 @@ try {
     const b = await h.text('#fork [data-branch="fork-b"]');
     if (!b.includes('Thematic focus.')) throw new Error('branch B prompts missing');
     return `work factors for strategy 1: ${gated}; top 10 differ in ${e.differ} steps, ${e.chunks} chunks differ, ${e.only} terms marked as only in one list`;
+  });
+
+  await step('live edit (Smalltalk-style): write a score into branch B\'s running memory, it continues from there', async () => {
+    await h.waitFor('fork enabled', "!document.getElementById('fork-button').disabled", 60_000);
+    await h.click('#fork-button');
+    await h.waitFor('forked, B selected', "document.querySelectorAll('#fork [data-branch]').length === 2 && !document.getElementById('run-branches').disabled");
+    await h.evaluate("document.querySelector('#inspector-panel > details').open = true");
+    await h.waitFor('live editor on B', "!!document.getElementById('live-editor') && document.getElementById('inspector-panel').textContent.includes('Branch B, snapshot after step 6')");
+    const term = await h.evaluate("(() => { const s = document.getElementById('live-term'); s.value = s.options[9].value; s.dispatchEvent(new Event('change', { bubbles: true })); return s.options[9].textContent; })()");
+    await h.evaluate(`(() => { const el = document.getElementById('live-score'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '1000000000'); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await screenshotOf(page, '#inspector-panel', `ui-${CHECK_THEME}-live-edit`);
+    await h.click('#live-apply');
+    await h.waitFor('edit in the transcript', `[...document.querySelectorAll('#transcript li')].some(li => li.textContent.includes('live edit on B at step 6: "${term}" score'))`);
+    await h.click('#run-branches');
+    await h.waitFor('effect panel after B stops', "!!document.getElementById('fork-effect') && !!document.getElementById('fork-stopped')", 120_000);
+    const edit = await h.text('#fork-edit');
+    if (!edit.includes(`score of "${term}"`)) throw new Error(`effect edit: ${edit}`);
+    const stopped = (await h.text('#fork-stopped')).trim();
+    if (!stopped.includes('LiveRequired')) throw new Error(`B stopped: ${stopped}`);
+    return `"${term}" score → 1,000,000,000; ${stopped.slice(0, 90)}…`;
   });
 
   await step('heatmap distinguishes shared and diverged chunks', async () => {

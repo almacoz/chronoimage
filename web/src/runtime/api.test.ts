@@ -213,8 +213,8 @@ describe('Runtime API', () => {
     await api.fork(DEFAULT_FORK_STEP, { strategy: 1 });
     await api.runBranches();
     let effect = (await api.forkSummary()).effect!;
-    expect(effect.control).toEqual({ aHash: mainHash, mainHash, matches: true });
-    expect(effect.changes).toEqual([{ field: 'strategy', from: 0, to: 1 }]);
+    expect(effect.control).toEqual({ aHash: mainHash, mainHash, matches: true, aEdited: false });
+    expect(effect.changes).toEqual([{ field: 'strategy', step: DEFAULT_FORK_STEP, from: 0, to: 1 }]);
     expect(effect.steps.map(s => s.step)).toEqual([7, 8, 9, 10, 11, 12, 13]);
     expect(effect.topDifferSteps).toBeGreaterThan(0);
     expect(effect.entered.length).toBe(effect.left.length);
@@ -242,7 +242,7 @@ describe('Runtime API', () => {
         await api.fork(step, { strategy: 0 });
         await api.runBranches();
         const { effect } = await api.forkSummary();
-        expect(effect!.control).toEqual({ aHash: mainHash, mainHash, matches: true });
+        expect(effect!.control).toEqual({ aHash: mainHash, mainHash, matches: true, aEdited: false });
         expect(effect!.divergedChunks).toBe(0);
       }),
       { numRuns: 4 },

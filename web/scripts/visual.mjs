@@ -171,6 +171,12 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir }
   await h.waitFor('fork enabled', "!document.getElementById('fork-button').disabled", 60_000);
   await h.click('#fork-button');
   await h.waitFor('forked', "document.querySelectorAll('#fork [data-branch]').length === 2");
+  // Contrast only: the Inspector's live editor, on branch B before it runs.
+  await h.evaluate(`(() => { document.querySelectorAll('details').forEach(d => { d.open = true; }); return true; })()`);
+  await h.waitFor('live editor', "!!document.getElementById('live-editor')");
+  await sleep(150);
+  contrast.push({ state: 'live-edit', ...(await h.evaluate(`(${CONTRAST})('#inspector-panel')`)) });
+  await h.waitFor('run enabled', "!document.getElementById('run-branches').disabled");
   await h.click('#run-branches');
   await h.waitFor('branches done', "[...document.querySelectorAll('#fork [data-branch]')].every(c => c.textContent.includes('· done ·'))", 120_000);
   await h.waitFor('effect panel', "!!document.getElementById('fork-effect')");

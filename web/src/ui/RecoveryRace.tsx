@@ -27,6 +27,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
   const main = state.branches[0];
   const crashed = state.crash !== null;
   const maxMedian = race ? Math.max(...race.summaries.map(s => s.medianMs)) : 0;
+  const editedBefore = race ? main.edits.filter(e => e.step <= race.step) : [];
 
   return (
     <div className="space-y-4" id="recovery">
@@ -101,7 +102,9 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
                   <td className="py-2 font-mono text-strong">{ms(s.medianMs, 2)}</td>
                   <td className="py-2 font-mono text-muted">{range(s.minMs, s.maxMs, v => ms(v, 2))}</td>
                   <td className="py-2 font-mono text-muted">{s.computeMedianMs === null ? '—' : ms(s.computeMedianMs, 1)}</td>
-                  <td className={`py-2 font-mono ${s.hashFailed ? 'ci-mark-danger text-danger-300' : 'text-ok-300'}`}>{s.hashOk}/{s.n} match</td>
+                  <td className={`py-2 font-mono ${s.hashFailed ? 'ci-mark-danger text-danger-300' : 'text-ok-300'}`}>
+                    {s.stopped ? <>stopped {s.stopped}/{s.n}<div className="text-[11px]">{s.stoppedBy}</div></> : `${s.hashOk}/${s.n} match`}
+                  </td>
                   <td className="py-2">
                     <div className="h-2 rounded-bar bg-raised">
                       <div className={`h-2 rounded-bar ${s.strategy === 'restore' ? 'bg-ok-400' : 'bg-meter'}`} style={{ width: `${maxMedian ? Math.max(0.5, (s.medianMs / maxMedian) * 100) : 0}%` }} />
@@ -111,6 +114,12 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
               ))}
             </tbody>
           </table>
+          {editedBefore.length > 0 && race.summaries.some(s => s.stopped > 0 || s.hashFailed > 0) && (
+            <p className="ci-tone ci-tone-warn rounded-md border border-warn-600/50 bg-warn-950/40 px-3 py-2 text-sm text-warn-200" id="race-edited">
+              This run was edited live at step {[...new Set(editedBefore.map(e => e.step))].join(', ')}. Only its snapshots hold the edit: cold restart and journal replay rebuild the run from
+              the beginning and its log, without it. Where the edit changed a question they stop; otherwise their memory ends up different. Restore brings the edited state back.
+            </p>
+          )}
           <div className="rounded-md border border-line bg-inset/50 p-3" id="derived-cold">
             <div className="mb-2 text-xs font-semibold text-muted uppercase">A real cold restart would also re-spend (derived from recorded values)<Help term="derived" label="derived from recorded values" /></div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

@@ -17,19 +17,22 @@ import {
   type FixtureSet,
   type Mode,
 } from './effects.js';
+import { Guest } from './guest.js';
 import { exportImage, IMAGE_EXTENSION, importImage, type ImageTelemetry } from './image.js';
 import { runRace, type RaceResult } from './race.js';
 import {
   moduleHash,
   Runtime,
   type ForkOrigin,
+  type LiveEdit,
   type PendingEffect,
   type RunLabel,
   type RunStatus,
   type RuntimeErrorInfo,
   type StepRecord,
 } from './runtime.js';
-import type { GuestConfig, GuestState } from './state.js';
+import { parseStateBlock, type GuestConfig, type GuestState } from './state.js';
+import { readTerms, SCORE_MAX, TERM_PATTERN, TERM_TABLE, TERM_TABLE_BYTES, topTen, type TermPatch, type TermSlot } from './termTable.js';
 
 export interface Loaders {
   /** Bytes of agent.wasm. */
@@ -63,6 +66,7 @@ export type TranscriptEntry = { seq: number; at: number } & (
   | { kind: 'export'; branch: BranchId; step: number; imageBytes: number; timeMs: number }
   | { kind: 'import'; step: number; imageBytes: number; restoreMs: number }
   | { kind: 'mode'; mode: Mode; reason: string | null }
+  | { kind: 'edit'; branch: BranchId; step: number; term: string; field: 'name' | 'score'; from: string | number; to: string | number; changedChunks: number; captureMs: number }
   | { kind: 'error'; name: string; message: string }
 );
 type TranscriptInput = TranscriptEntry extends infer E ? (E extends TranscriptEntry ? Omit<E, 'seq' | 'at'> : never) : never;
@@ -83,6 +87,8 @@ export interface BranchView {
   forkedFrom: ForkOrigin | null;
   snapshotSteps: number[];
   records: StepRecord[];
+  /** Live edits in this branch's memory (inherited ones included). */
+  edits: LiveEdit[];
 }
 
 /**
@@ -118,9 +124,12 @@ export interface ForkCoverage {
 export interface ForkEffect {
   forkStep: number;
   finalStep: number;
-  changes: Array<{ field: 'strategy' | 'work_factor'; from: number; to: number }>;
-  /** Branch A (unedited) against the main run at the same step. */
-  control: { aHash: string; mainHash: string | null; matches: boolean | null };
+  /** Config edits at the fork, then live edits made in B's memory after it. */
+  changes: Array<{ field: 'strategy' | 'work_factor' | 'name' | 'score'; term?: string; step: number; from: string | number; to: string | number }>;
+  /** Branch A against the main run at the same step. `aEdited`: A was edited live, so it is no longer a pure control. */
+  control: { aHash: string; mainHash: string | null; matches: boolean | null; aEdited: boolean };
+  /** Status of each branch when the effect was computed (compared up to finalStep). */
+  stopped: { a: RunStatus; b: RunStatus; bError: RuntimeErrorInfo | null };
   /** Per step after the fork: top 10 of each branch, in rank order. */
   steps: Array<{ step: number; topA: string[]; topB: string[]; topDiffers: boolean; answerDiffers: boolean }>;
   topDifferSteps: number;
@@ -145,6 +154,8 @@ export interface FixtureInfo {
 
 export interface AppState {
   moduleHash: string;
+  /** Whether the Inspector can edit live memory, and why not. */
+  liveEdit: { available: boolean; reason: string | null };
   chunkCount: number;
   chunkSize: number;
   workFactor: number;
@@ -178,6 +189,14 @@ export interface InspectView {
   /** Config block as captured in this snapshot. */
   config: GuestConfig;
   record: StepRecord | null;
+  /**
+   * Top 10 read from the term table itself (slot = term id), ranked as the
+   * guest ranks. Equal to the state block's top 10 until a live edit; then it
+   * shows the edited values. Null if live editing is unavailable.
+   */
+  terms: TermSlot[] | null;
+  /** True if this is the branch's live instance at its latest step, editable now. */
+  live: boolean;
 }
 
 export interface ForkSummary {
@@ -188,7 +207,7 @@ export interface ForkSummary {
   /** Latest snapshots of the two branches compared chunk by chunk. */
   shared: number;
   diverged: number;
-  /** Set once both branches have finished. */
+  /** Set once both branches have stopped (finished, or blocked e.g. needing Live). */
   effect: ForkEffect | null;
 }
 
@@ -244,6 +263,12 @@ export interface RuntimeApi {
   /** One step on every branch that is not finished, concurrently. */
   advanceBranches(): Promise<AppState>;
   inspect(branch: BranchId, step: number): Promise<InspectView>;
+  /**
+   * Smalltalk-style live edit: write a term's new name and/or score into the
+   * branch's running instance at the next safepoint and re-capture the
+   * current snapshot. The agent continues from the edited memory.
+   */
+  editTerm(branch: BranchId, slot: number, patch: TermPatch): Promise<AppState>;
   heatmap(branch: BranchId, step: number): Promise<HeatmapView>;
   memoryHash(branch: BranchId): Promise<string>;
   exportImage(branch: BranchId, step: number): Promise<ExportedImage>;
@@ -266,6 +291,34 @@ export class InvalidActionError extends Error {
   }
 }
 
+const STOPPED = new Set<RunStatus>(['done', 'blocked', 'failed', 'crashed']);
+
+/**
+ * Check the term-table layout against the guest itself: one real step on a
+ * fresh instance, then the top 10 read from the table must equal the top 10
+ * the guest wrote into its state block (terms, scores and degrees), and the
+ * occupied slots must equal its vocabulary size.
+ */
+async function verifyTermLayout(module: WebAssembly.Module, moduleSha256: string): Promise<AppState['liveEdit']> {
+  if (moduleSha256 !== TERM_TABLE.moduleSha256) return { available: false, reason: 'the term-table layout is known only for the frozen agent module' };
+  try {
+    const guest = await Guest.instantiate(module);
+    guest.configure(DEFAULT_STRATEGY, 1);
+    guest.init();
+    guest.step(0);
+    const memory = guest.bytes();
+    const region = guest.stateRegion();
+    const state = parseStateBlock(memory.subarray(region.ptr, region.ptr + region.cap));
+    const terms = readTerms(memory.subarray(TERM_TABLE.offset, TERM_TABLE.offset + TERM_TABLE_BYTES));
+    const top = topTen(terms, DEFAULT_STRATEGY);
+    const same = terms.length === state.vocabularySize && top.length === state.topTerms.length
+      && top.every((t, i) => t.term === state.topTerms[i].term && t.score === state.topTerms[i].score && t.degree === state.topTerms[i].degree);
+    return same ? { available: true, reason: null } : { available: false, reason: 'the term table read from memory does not match the guest\'s own state block' };
+  } catch (error) {
+    return { available: false, reason: `layout check failed: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
 export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   let module: WebAssembly.Module | null = null;
   let hash = '';
@@ -284,6 +337,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   // Offline coverage checks, cached per run; measuring actions wait for a
   // running check so it never overlaps a measured time.
   let coverageCache = new Map<number, Promise<ForkCoverage>>();
+  let liveEdit: AppState['liveEdit'] = { available: false, reason: 'Not checked yet' };
   let checking: Promise<unknown> = Promise.resolve();
   const t0 = performance.now();
   const note = (entry: TranscriptInput) => {
@@ -344,6 +398,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     forkedFrom: runtime.forkedFrom,
     snapshotSteps: runtime.snapshotSteps(),
     records: runtime.stepRecords(),
+    edits: runtime.liveEdits(),
   });
 
   /** Run the demo path offline at the current work factor and see where it stops. */
@@ -417,8 +472,10 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     const ca = a.configAt(a.step);
     const cb = b.configAt(b.step);
     const changes: ForkEffect['changes'] = [];
-    if (ca.strategy !== cb.strategy) changes.push({ field: 'strategy', from: ca.strategy, to: cb.strategy });
-    if (ca.workFactor !== cb.workFactor) changes.push({ field: 'work_factor', from: ca.workFactor, to: cb.workFactor });
+    if (ca.strategy !== cb.strategy) changes.push({ field: 'strategy', step, from: ca.strategy, to: cb.strategy });
+    if (ca.workFactor !== cb.workFactor) changes.push({ field: 'work_factor', step, from: ca.workFactor, to: cb.workFactor });
+    for (const e of b.liveEdits()) if (e.branch === b.branch) changes.push({ field: e.field, term: e.term, step: e.step, from: e.from, to: e.to });
+    const aEdited = a.liveEdits().some(e => e.branch === a.branch);
     const aHash = await sha256Hex(a.snapshotMemory(a.step));
     const mainHash = rt.snapshot(a.step) ? await sha256Hex(rt.snapshotMemory(a.step)) : null;
     const answer = (r: Runtime, s: number) => r.stepRecords().filter(x => x.step === s).at(-1)?.consumed?.response ?? null;
@@ -438,7 +495,8 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       forkStep: step,
       finalStep,
       changes,
-      control: { aHash, mainHash, matches: mainHash === null ? null : aHash === mainHash },
+      control: { aHash, mainHash, matches: mainHash === null ? null : aHash === mainHash, aEdited },
+      stopped: { a: a.status, b: b.status, bError: b.error },
       steps,
       topDifferSteps: steps.filter(x => x.topDiffers).length,
       entered: last ? last.topB.filter(t => !last.topA.includes(t)) : [],
@@ -454,6 +512,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     const rt = requireMain();
     return {
       moduleHash: hash,
+      liveEdit,
       chunkCount: Math.ceil(rt.memoryByteLength / CHUNK_SIZE),
       chunkSize: CHUNK_SIZE,
       workFactor,
@@ -504,7 +563,12 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         });
       }
       if (event.type === 'mode') note({ kind: 'mode', mode: event.change.mode, reason: event.change.fallbackReason ?? null });
-      if (event.type === 'step' || event.type === 'status' || event.type === 'mode') publish();
+      if (event.type === 'edit') {
+        const e = event.edit;
+        note({ kind: 'edit', branch: id, step: e.step, term: e.term, field: e.field, from: e.from, to: e.to, changedChunks: e.changedChunks, captureMs: e.captureMs });
+        if (id === 'main') coverageCache = new Map();
+      }
+      if (event.type === 'step' || event.type === 'status' || event.type === 'mode' || event.type === 'edit') publish();
     });
   };
 
@@ -518,6 +582,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         recorded = fixtureSet ? await RecordedExecutor.fromFixtureSet(fixtureSet) : RecordedExecutor.empty();
         const live = loaders.liveFetch ? new LiveExecutor({ fetch: loaders.liveFetch, endpoint: loaders.liveEndpoint }) : null;
         router = new EffectRouter(recorded, live);
+        liveEdit = await verifyTermLayout(module, hash);
         if (live && loaders.probeLive) {
           let reason: string | null;
           try {
@@ -660,7 +725,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         chunkSize: CHUNK_SIZE,
         shared: a.chunkHashes.length - diverged,
         diverged,
-        effect: left.status === 'done' && right.status === 'done' ? await forkEffect(left, right, forkStep) : null,
+        effect: STOPPED.has(left.status) && STOPPED.has(right.status) ? await forkEffect(left, right, forkStep) : null,
         branches: branches.map(rt => ({
           id: rt.branch as BranchId,
           strategy: rt.strategy,
@@ -685,16 +750,52 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     advanceBranches() {
       return act(async () => {
         if (branches.length === 0) throw new InvalidActionError('Fork first');
-        const active = branches.filter(b => b.status === 'ready' || b.status === 'running' || b.status === 'blocked');
+        // A blocked branch (e.g. needing Live) does not hold the other back; it
+        // is retried only when no branch can step (Run again, e.g. after Live on).
+        const ready = branches.filter(b => b.status === 'ready' || b.status === 'running');
+        const active = ready.length > 0 ? ready : branches.filter(b => b.status === 'blocked');
         const results = await Promise.allSettled(active.map(b => b.advance()));
-        const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-        if (failure) throw failure.reason;
+        const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (failures.length === results.length && failures.length > 0) throw failures[0].reason;
+        for (const f of failures) {
+          const error = f.reason instanceof Error ? f.reason : new Error(String(f.reason));
+          note({ kind: 'error', name: error.name, message: error.message });
+        }
         return state();
       });
     },
     async inspect(branch, step) {
       const rt = runtimeFor(branch);
-      return { branch, step, state: rt.stateAt(step), config: rt.configAt(step), record: rt.stepRecords().filter(r => r.step === step).at(-1) ?? null };
+      const config = rt.configAt(step);
+      return {
+        branch, step, state: rt.stateAt(step), config, record: rt.stepRecords().filter(r => r.step === step).at(-1) ?? null,
+        terms: liveEdit.available ? topTen(rt.termsAt(step), config.strategy) : null,
+        live: liveEdit.available && step === rt.step && (rt.status === 'ready' || rt.status === 'blocked' || rt.status === 'running'),
+      };
+    },
+    async editTerm(branch, slot, patch) {
+      const rt = runtimeFor(branch);
+      if (!liveEdit.available) throw new InvalidActionError(`Live editing is unavailable: ${liveEdit.reason}`);
+      if (patch.name === undefined && patch.score === undefined) throw new InvalidActionError('Nothing to change');
+      const terms = rt.termsAt(rt.step);
+      const target = terms.find(t => t.slot === slot);
+      if (!target) throw new InvalidActionError(`No term in slot ${slot} at step ${rt.step}`);
+      if (patch.name !== undefined) {
+        if (!TERM_PATTERN.test(patch.name)) throw new InvalidActionError('A term is 3 to 31 lowercase letters a-z, as the agent stores them');
+        if (patch.name !== target.term && terms.some(t => t.term === patch.name)) {
+          throw new InvalidActionError(`"${patch.name}" is already a term in this memory; pick a word the agent has not seen`);
+        }
+      }
+      if (patch.score !== undefined && (!Number.isInteger(patch.score) || patch.score < 0 || patch.score > SCORE_MAX)) {
+        throw new InvalidActionError(`Score must be an integer from 0 to ${SCORE_MAX}`);
+      }
+      try {
+        await rt.editTerm(slot, patch);
+      } catch (error) {
+        if (error instanceof Error && error.name === 'GuestError') throw new InvalidActionError(error.message);
+        throw error;
+      }
+      return publish();
     },
     async heatmap(branch, step) {
       const rt = runtimeFor(branch);

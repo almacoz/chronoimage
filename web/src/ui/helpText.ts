@@ -22,6 +22,7 @@ export const HELP = {
   mode: 'Recorded serves real LLM answers captured once from the provider, with no network. Live asks the provider via /api/llm and spends credit.',
   image: 'One gzip file with a snapshot, its chunks, the effect log and the module hash, sealed by a SHA-256. A changed byte is rejected.',
   module: 'SHA-256 of agent.wasm. A snapshot or a .chrono image restores only into a module with exactly this hash.',
+  liveEdit: "As in Smalltalk-80's Inspector: write a new value into the running agent's memory between steps. It continues from there, no restart.",
   derived: 'Computed from values stored with each recorded answer (latency, tokens, cost), not measured in this browser now.',
 } as const;
 

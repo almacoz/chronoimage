@@ -34,6 +34,13 @@ export interface RaceSample {
   /** Sum of per-step snapshot capture time (cold and replay only). */
   captureMs: number | null;
   hashOk: boolean;
+  /**
+   * Why the recovery could not reach step N, or null. A run edited live
+   * cannot be rebuilt from the effect log: its questions after the edit are
+   * ones only the edited memory asks (journal replay stops with
+   * NonDeterminismDetected; cold restart finds no answer for them).
+   */
+  stoppedBy: string | null;
 }
 
 export interface RaceSummary {
@@ -46,6 +53,9 @@ export interface RaceSummary {
   captureMedianMs: number | null;
   hashOk: number;
   hashFailed: number;
+  /** Samples that stopped before step N, and the first reason. */
+  stopped: number;
+  stoppedBy: string | null;
 }
 
 /** What a real cold restart would re-spend, from recorded per-effect values. */
@@ -97,6 +107,8 @@ export function summarizeRace(samples: RaceSample[]): RaceSummary[] {
       captureMedianMs: capture.length ? median(capture) : null,
       hashOk: group.filter(s => s.hashOk).length,
       hashFailed: group.filter(s => !s.hashOk).length,
+      stopped: group.filter(s => s.stoppedBy !== null).length,
+      stoppedBy: group.find(s => s.stoppedBy !== null)?.stoppedBy ?? null,
     };
   });
 }
@@ -167,21 +179,28 @@ export async function runRace(
       const guest = await Guest.instantiate(module);
       await new Engine(source.chunkStore).restore(snapshot, guest.bytes(), true, branchId);
       const totalMs = performance.now() - t0;
-      return { strategy: kind, totalMs, computeMs: null, captureMs: null, hashOk: (await sha256Hex(guest.bytes())) === referenceHash };
+      return { strategy: kind, totalMs, computeMs: null, captureMs: null, hashOk: (await sha256Hex(guest.bytes())) === referenceHash, stoppedBy: null };
     }
     const router = kind === 'cold' ? new EffectRouter(coldExecutor, null) : new EffectRouter(RecordedExecutor.empty(), null);
     const log = kind === 'replay' ? source.effectLog.prefix(cursor) : undefined;
     const t0 = performance.now();
     const runtime = await Runtime.create({ module, router, strategy, workFactor, log, store: new ChunkStore(), branchId });
-    const records = await runtime.runTo(step);
+    let stoppedBy: string | null = null;
+    try {
+      await runtime.runTo(step);
+    } catch (error) {
+      stoppedBy = `${error instanceof Error ? error.name : 'Error'} at step ${runtime.step + 1}`;
+    }
     const totalMs = performance.now() - t0;
-    if (runtime.step !== step) throw new Error(`${kind} stopped at step ${runtime.step}, expected ${step}`);
+    if (stoppedBy === null && runtime.step !== step) throw new Error(`${kind} stopped at step ${runtime.step}, expected ${step}`);
+    const records = runtime.stepRecords();
     return {
       strategy: kind,
       totalMs,
       computeMs: records.reduce((sum, r) => sum + r.computeMs, 0),
       captureMs: records.reduce((sum, r) => sum + r.capture.captureTimeMs, 0),
-      hashOk: (await runtime.memoryHash()) === referenceHash,
+      hashOk: stoppedBy === null && (await runtime.memoryHash()) === referenceHash,
+      stoppedBy,
     };
   };
 

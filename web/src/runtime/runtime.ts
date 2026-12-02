@@ -29,6 +29,7 @@ import {
 import { DEFAULT_STRATEGY, DEFAULT_WORK_FACTOR } from './defaults.js';
 import { Guest, GuestError } from './guest.js';
 import { parseConfigBlock, parseStateBlock, type GuestConfig, type GuestState } from './state.js';
+import { readTerms, TERM_TABLE, TERM_TABLE_BYTES, writeTerm, type TermPatch, type TermSlot } from './termTable.js';
 
 /**
  * blocked: stopped by an error raised before the guest ran (LiveRequired,
@@ -80,8 +81,28 @@ export interface RuntimeErrorInfo {
   message: string;
 }
 
+/**
+ * One change written into a live instance's memory at a safepoint (the
+ * Inspector's live edit). The snapshot of `step` is replaced by one taken
+ * right after the write, so the image carries the edit.
+ */
+export interface LiveEdit {
+  /** Branch whose live instance was edited. */
+  branch: string;
+  step: number;
+  slot: number;
+  /** The term's name before this edit. */
+  term: string;
+  field: 'name' | 'score';
+  from: string | number;
+  to: string | number;
+  captureMs: number;
+  changedChunks: number;
+}
+
 export type RuntimeEvent =
   | { type: 'step'; record: StepRecord }
+  | { type: 'edit'; edit: LiveEdit }
   | { type: 'mode'; change: ModeChange }
   | { type: 'status'; status: RunStatus; error?: RuntimeErrorInfo }
   | { type: 'restore'; step: number; cursor: number; fresh: boolean; telemetry: RestoreTelemetry }
@@ -138,6 +159,10 @@ export class Runtime {
   private currentStatus: RunStatus = 'ready';
   private lastError: RuntimeErrorInfo | null = null;
   private busy = false;
+  /** Resolved whenever busy goes back to false (an edit waits for the safepoint). */
+  private idleWaiters: Array<() => void> = [];
+  private editing: Promise<unknown> | null = null;
+  private readonly edits: LiveEdit[] = [];
   private stepStarted = false;
   private pauseRequested = false;
   private readonly snapshots = new Map<number, Snapshot>();
@@ -268,6 +293,7 @@ export class Runtime {
     child.pending = await child.readPending(guest, snapshot.effectLogCursor);
     for (const [s, snap] of this.snapshots) if (s <= step) child.snapshots.set(s, snap);
     for (const record of this.records) if (record.step <= step) child.records.push(record);
+    for (const edit of this.edits) if (edit.step <= step) child.edits.push({ ...edit });
     for (let seq = 0; seq < child.cursor; seq++) {
       const entry = child.log.get(seq);
       if (entry) child.consumedOrigins.push(entry.origin);
@@ -463,6 +489,7 @@ export class Runtime {
 
   /** Execute one step. Returns null if the run is already done. */
   async advance(): Promise<StepRecord | null> {
+    if (this.editing) await this.editing.catch(() => undefined);
     if (this.busy) throw new RuntimeBusyError();
     if (this.currentStatus === 'done') return null;
     if (this.currentStatus === 'crashed') throw new GuestError('The guest instance was discarded (crash); restore a snapshot first');
@@ -477,7 +504,7 @@ export class Runtime {
       this.fail(error, this.stepStarted ? 'failed' : 'blocked');
       throw error;
     } finally {
-      this.busy = false;
+      this.release();
     }
   }
 
@@ -542,12 +569,76 @@ export class Runtime {
       this.emit({ type: 'restore', step: snapshot.step, cursor: this.cursor, fresh: options.fresh, telemetry });
       return telemetry;
     } finally {
-      this.busy = false;
+      this.release();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Live editing (Smalltalk-style: change the running image, then continue)
+
+  /** Occupied term-table slots of the snapshot after `step`. */
+  termsAt(step: number): TermSlot[] {
+    const snapshot = this.snapshots.get(step);
+    if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
+    return readTerms(this.readSnapshotRange(snapshot, TERM_TABLE.offset, TERM_TABLE_BYTES));
+  }
+
+  /** Live edits made on this branch or inherited from its parent up to the fork point. */
+  liveEdits(): LiveEdit[] {
+    return this.edits.map(e => ({ ...e }));
+  }
+
+  /**
+   * Write `patch` into the term at `slot` of the live instance, at the next
+   * safepoint: if a step is running, this waits for it to finish, and no step
+   * starts until the edit is captured. The snapshot of the current step is
+   * replaced by one taken right after the write; the pending question (asked
+   * before the edit) is unchanged, and the next step continues from the
+   * edited memory. Values are validated by the caller.
+   */
+  async editTerm(slot: number, patch: TermPatch): Promise<LiveEdit[]> {
+    while (this.busy) await new Promise<void>(resolve => this.idleWaiters.push(resolve));
+    if (this.currentStatus === 'done') throw new GuestError('The run has finished; there is no next step to use the edit');
+    if (this.currentStatus === 'crashed' || this.currentStatus === 'failed') throw new GuestError(`The run is ${this.currentStatus}; restore a snapshot first`);
+    const guest = this.requireGuest();
+    this.busy = true;
+    const work = (async () => {
+      const memory = guest.bytes();
+      const table = memory.subarray(TERM_TABLE.offset, TERM_TABLE.offset + TERM_TABLE_BYTES);
+      const before = readTerms(table).find(t => t.slot === slot);
+      if (!before) throw new RangeError(`Slot ${slot} is empty`);
+      writeTerm(table, slot, patch);
+      // Not busy and the guest is not executing: by definition a safepoint
+      // (a restored branch has not stepped yet, so the Engine was not told).
+      this.engine.markSafepoint();
+      const { snapshot, telemetry } = await this.engine.capture(memory, this.stepCount, this.cursor, this.branchId);
+      this.snapshots.set(this.stepCount, snapshot);
+      const made: LiveEdit[] = [];
+      const base = { branch: this.branchId, step: this.stepCount, slot, term: before.term, captureMs: telemetry.captureTimeMs, changedChunks: telemetry.dirtyChunkCount };
+      if (patch.name !== undefined && patch.name !== before.term) made.push({ ...base, field: 'name', from: before.term, to: patch.name });
+      if (patch.score !== undefined && patch.score !== before.score) made.push({ ...base, field: 'score', from: before.score, to: patch.score });
+      this.edits.push(...made);
+      for (const edit of made) this.emit({ type: 'edit', edit });
+      return made;
+    })();
+    this.editing = work;
+    try {
+      return await work;
+    } finally {
+      this.editing = null;
+      this.release();
     }
   }
 
   // -------------------------------------------------------------------------
   // Internals
+
+  private release(): void {
+    this.busy = false;
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
 
   private requireGuest(): Guest {
     if (!this.guest) throw new GuestError('The guest instance was discarded (crash)');

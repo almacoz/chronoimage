@@ -80,13 +80,24 @@ function BranchColumn({ branch, summary, other, forkStep, modified }: {
 function EffectPanel({ effect, chunkCount }: { effect: ForkEffect; chunkCount: number }) {
   const remaining = effect.steps.length;
   const noEffect = effect.topDifferSteps === 0 && effect.firstAnswerDiffStep === null && effect.divergedChunks === 0;
-  const field = (f: ForkEffect['changes'][number]) => (f.field === 'strategy' ? `strategy ${f.from} → ${f.to}` : `work_factor ${int(f.from)} → ${int(f.to)}`);
+  const field = (f: ForkEffect['changes'][number]) =>
+    f.field === 'strategy' ? `strategy ${f.from} → ${f.to} at the fork`
+    : f.field === 'work_factor' ? `work_factor ${f.from} → ${f.to} at the fork`
+    : f.field === 'name' ? `live edit at step ${f.step}: renamed "${f.from}" → "${f.to}"`
+    : `live edit at step ${f.step}: score of "${f.term}" ${f.from} → ${f.to}`;
+  const bStopped = effect.stopped.b !== 'done';
   return (
     <section id="fork-effect" className="ci-panel scroll-mt-4 rounded-lg border border-accent-500/40 bg-inset/50 p-4" aria-labelledby="fork-effect-title">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h3 id="fork-effect-title" className="text-sm font-semibold tracking-wide text-strong uppercase">Effect of your edit</h3>
         <span className="text-xs text-faint">computed from both branches' snapshots after step {effect.forkStep}</span>
       </div>
+      {bStopped && (
+        <p id="fork-stopped" className="ci-tone ci-tone-warn mb-3 rounded-md border border-warn-600/50 bg-warn-950/40 px-3 py-2 text-sm text-warn-200">
+          Branch B stopped at step {effect.finalStep}{effect.stopped.bError ? ` (${effect.stopped.bError.name}: ${effect.stopped.bError.message})` : ''}; compared up to there.
+          {effect.stopped.bError?.name === 'LiveRequired' && ' Its edited memory asks a question nobody recorded: turn Live on to see the rest.'}
+        </p>
+      )}
       {noEffect && (
         <p id="fork-no-effect" className="ci-tone ci-tone-ok mb-3 rounded-md border border-ok-700/50 bg-ok-950/30 px-3 py-2 text-sm text-ok-300">
           No effect: {effect.changes.length === 0 ? "B's config equals A's, and" : 'after this edit'} both branches stayed identical in every step.
@@ -98,13 +109,13 @@ function EffectPanel({ effect, chunkCount }: { effect: ForkEffect; chunkCount: n
           {effect.control.matches === null
             ? `Not checked: the main run has no snapshot at step ${effect.finalStep} yet; run it to the end.`
             : effect.control.matches
-              ? <>Yes. Branch A's final memory equals the main run's (SHA-256 <span className="font-mono">{shortHash(effect.control.aHash, 12)}</span> on both).</>
-              : <>No. Branch A's final memory differs from the main run's (A <span className="font-mono">{shortHash(effect.control.aHash, 12)}</span>, main <span className="font-mono">{shortHash(effect.control.mainHash!, 12)}</span>).</>}
+              ? <>Yes. Branch A's final memory equals the main run's (SHA-256 <span className="font-mono">{shortHash(effect.control.aHash, 12)}</span> on both).{effect.control.aEdited && ' Branch A was edited live too.'}</>
+              : <>No. Branch A's final memory differs from the main run's (A <span className="font-mono">{shortHash(effect.control.aHash, 12)}</span>, main <span className="font-mono">{shortHash(effect.control.mainHash!, 12)}</span>).{effect.control.aEdited && ' Branch A was edited live, so it is no longer an unedited control.'}</>}
         </dd>
 
         <dt className="text-faint">Your edit</dt>
         <dd id="fork-edit" className="text-body">
-          {effect.changes.length === 0 ? `None: B was forked at step ${effect.forkStep} with A's config.` : `Branch B, at step ${effect.forkStep}: ${effect.changes.map(field).join(', ')}.`}
+          {effect.changes.length === 0 ? `None: B was forked at step ${effect.forkStep} with A's config.` : `Branch B: ${effect.changes.map(field).join('; ')}.`}
         </dd>
 
         <dt className="text-faint">Top 10 lists</dt>

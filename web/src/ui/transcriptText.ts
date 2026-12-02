@@ -34,6 +34,11 @@ export function describeEntry(entry: TranscriptEntry): { text: string; tone: 'pl
       return { text: `resumed from image at step ${entry.step}: ${bytes(entry.imageBytes)}, verified and restored in ${ms(entry.restoreMs, 2)}`, tone: 'event' };
     case 'mode':
       return { text: `mode ${entry.mode}${entry.reason ? `: ${entry.reason}` : ''}`, tone: entry.reason ? 'error' : 'event' };
+    case 'edit':
+      return {
+        text: `live edit on ${BRANCH[entry.branch]} at step ${entry.step}: "${entry.term}" ${entry.field} ${entry.from} → ${entry.to} · re-captured in ${ms(entry.captureMs)}, ${entry.changedChunks} chunk${entry.changedChunks === 1 ? '' : 's'} changed`,
+        tone: 'event',
+      };
     case 'error':
       return { text: `${entry.name}: ${entry.message}`, tone: 'error' };
   }

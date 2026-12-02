@@ -18,7 +18,7 @@ import { RecoveryRace } from './ui/RecoveryRace.js';
 import { reveal } from './ui/reveal.js';
 import { Timeline } from './ui/Timeline.js';
 import { Transcript } from './ui/Transcript.js';
-import { useRuntime } from './ui/useRuntime.js';
+import { toUiError, useRuntime } from './ui/useRuntime.js';
 
 const BRANCH_LABEL: Record<BranchId, string> = { main: 'Main run', 'fork-a': 'Branch A', 'fork-b': 'Branch B' };
 const STOPPED = new Set(['done', 'crashed', 'blocked', 'failed']);
@@ -337,7 +337,28 @@ export default function App() {
 
             <div className="grid items-start gap-6 xl:grid-cols-2">
                 <Panel collapsible id="inspector-panel" title="Inspector" subtitle={`${BRANCH_LABEL[branch.id]}, snapshot after ${step === TOTAL_STEPS ? 'the final answer' : `step ${step ?? '—'}`}`}>
-                  <Inspector view={shownInspect} chunkSize={state.chunkSize} chunkCount={state.chunkCount} />
+                  <Inspector
+                    view={shownInspect}
+                    chunkSize={state.chunkSize}
+                    chunkCount={state.chunkCount}
+                    recorded={state.mode === 'recorded'}
+                    edits={branch.edits}
+                    liveEditReason={state.liveEdit.available ? null : state.liveEdit.reason}
+                    // Not a busy-gated call: the edit may be made while the run is going;
+                    // the Worker writes it at the next safepoint.
+                    onEditTerm={async (slot, patch) => {
+                      const id = branch.id;
+                      const result = await query(async api => {
+                        try {
+                          await api.editTerm(id, slot, patch);
+                          return null;
+                        } catch (error) {
+                          return toUiError(error);
+                        }
+                      });
+                      return result;
+                    }}
+                  />
                 </Panel>
                 <Panel collapsible id="memory-panel" title="Memory" subtitle={`${state.chunkCount} cells, one per ${state.chunkSize / 1024} KiB chunk, from snapshot manifests`}>
                   <p className="mb-2 text-xs text-faint">Memory heatmap<Help term="heatmap" label="the memory heatmap" /> · one cell per chunk<Help term="chunk" label="a chunk" /></p>
