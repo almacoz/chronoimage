@@ -4,7 +4,7 @@
  * Requirements: 2.1, 2.2, 2.3, 2.4, 3.1, 3.2, 3.3, 3.4, 5.1
  */
 
-import { CHUNK_SIZE, ChunkStore, chunkMemory, hashChunk, isZeroChunk } from './chunk.js';
+import { CHUNK_SIZE, ChunkStore, chunkMemory, isZeroChunk } from './chunk.js';
 
 /**
  * Snapshot manifest: chunk hashes + metadata.

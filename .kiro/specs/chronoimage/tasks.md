@@ -6,28 +6,28 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
 
 - [ ] 0. Confirm Kiro credits: the request deadline was Tue Dec 1, 12:00 PM PT (3:00 PM Colombia) and review can take 48 business hours; credits must be redeemed by Dec 4. If you do not have them, build on your existing Kiro plan and trim scope
 
-- [ ] 1. Scaffold and compliance
+- [x] 1. Scaffold and compliance
   - Public GitHub repo, MIT LICENSE, README skeleton, `.kiro/` committed and not ignored
   - Vite + React + TS + Tailwind in `web/`, Vitest + fast-check, Comlink
   - Write `docs/kiro-usage.md` skeleton (specs, steering, hooks, MCP, PBT, agents, surprises) and keep adding to it
   - _Requirements: 11.1, 11.2, 11.4_
 
-- [ ] 2. Guest agent (Rust no_std)
+- [x] 2. Guest agent (Rust no_std)
   - Corpus (12 segments, public domain, headers stripped), term table, propagation, effect protocol, config block, state block
   - Build flags: fixed 8 MiB, no growth, no imports; `npm run build:guest` writes `web/public/agent.wasm`
   - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5_
 
-- [ ] 3. Engine core
-  - [ ] 3.1 Chunker, SHA-256, ChunkStore with dedup and zero chunk
-  - [ ] 3.2 capture with telemetry (time, dirty chunks, payload bytes, manifest bytes)
-  - [ ] 3.3 restore (live diff-write and fresh-instance full write), failure discards instance
-  - [ ] 3.4 fork and snapshot graph
+- [x] 3. Engine core
+  - [x] 3.1 Chunker, SHA-256, ChunkStore with dedup and zero chunk
+  - [x] 3.2 capture with telemetry (time, dirty chunks, payload bytes, manifest bytes)
+  - [x] 3.3 restore (live diff-write and fresh-instance full write), failure discards instance
+  - [x] 3.4 fork and snapshot graph
   - _Requirements: 2.1, 2.2, 2.3, 2.4, 3.1, 3.3, 3.4, 5.1_
 
-- [ ] 4. Property tests 1 and 2 against the real wasm
-  - [ ]* 4.1 Property 1: Restore equivalence
+- [x] 4. Property tests 1 and 2 against the real wasm
+  - [x]* 4.1 Property 1: Restore equivalence
     - **Validates: Requirements 2.1, 3.1, 3.2**
-  - [ ]* 4.2 Property 2: Fork isolation
+  - [x]* 4.2 Property 2: Fork isolation
     - **Validates: Requirements 5.1, 5.2**
 
 - [ ] 5. Gate 1: measure capture time on 8 MiB, record the decision in design.md; decide Rust versus AssemblyScript fallback
