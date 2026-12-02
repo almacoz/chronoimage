@@ -9,3 +9,13 @@
 body {
   margin: 0;
 }
+
+/* Changed chunks flash once when a step's snapshot arrives. */
+@keyframes chrono-flash {
+  from { background-color: #f5f3ff; box-shadow: 0 0 6px 1px rgba(196, 181, 253, 0.9); }
+  to { box-shadow: none; }
+}
+.cell-flash { animation: chrono-flash 700ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .cell-flash { animation: none; }
+}

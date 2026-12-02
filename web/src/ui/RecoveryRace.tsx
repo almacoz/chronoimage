@@ -2,8 +2,8 @@ import { useState } from 'react';
 import type { AppState } from '../runtime/api.js';
 import type { RaceResult, RaceSummary, RecoveryStrategy } from '../runtime/race.js';
 import { DEFAULT_CRASH_STEP, TOTAL_STEPS } from './constants.js';
-import { bytes, int, ms, NA, range, usd } from './format.js';
-import { Button, Notice, Stat } from './Panel.js';
+import { int, ms, NA, range, usd } from './format.js';
+import { Button, Stat } from './Panel.js';
 
 const NAMES: Record<RecoveryStrategy, { title: string; what: string }> = {
   cold: { title: 'Cold restart', what: 'steps 1..N from scratch; answers served from the recording' },
@@ -11,14 +11,13 @@ const NAMES: Record<RecoveryStrategy, { title: string; what: string }> = {
   restore: { title: 'ChronoImage restore', what: 'new instance + write all chunks of snapshot N' },
 };
 
-export function RecoveryRace({ state, busy, progress, race, onCrash, onRace, onResume }: {
+export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
   state: AppState;
   busy: boolean;
   progress: { done: number; total: number } | null;
   race: RaceResult | null;
   onCrash: (step: number) => void;
   onRace: (repetitions: number) => void;
-  onResume: () => void;
 }) {
   const [crashStep, setCrashStep] = useState(DEFAULT_CRASH_STEP);
   const [repetitions, setRepetitions] = useState(5);
@@ -59,15 +58,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace, onR
           />
         </label>
         <Button id="race" variant="primary" disabled={busy || !crashed} onClick={() => onRace(repetitions)}>Race all three</Button>
-        <Button id="resume" disabled={busy || !crashed} onClick={onResume}>Resume from snapshot</Button>
       </div>
-
-      {crashed && (
-        <Notice tone="error" id="crashed">
-          The guest instance was discarded at step {state.crash!.step}. Surviving storage: chunk store with {int(state.store.chunks)} chunks ({bytes(state.store.bytes)}),
-          {' '}{main.snapshotSteps.length} snapshots, effect log with {int(main.effectLogLength)} entries. All of it is in-memory and is lost on page reload.
-        </Notice>
-      )}
       {busy && progress && <p className="text-sm text-zinc-400">Racing… {progress.done}/{progress.total} runs</p>}
 
       {race && (

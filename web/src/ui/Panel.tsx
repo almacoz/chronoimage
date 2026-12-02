@@ -61,7 +61,7 @@ export function Stat({ label, value, hint }: { label: string; value: ReactNode; 
   return (
     <div className="min-w-0">
       <div className="text-xs text-zinc-500" title={hint}>{label}</div>
-      <div className="truncate font-mono text-sm text-zinc-100" title={typeof value === 'string' ? value : undefined}>{value}</div>
+      <div className="font-mono text-sm text-zinc-100 [overflow-wrap:anywhere]">{value}</div>
     </div>
   );
 }

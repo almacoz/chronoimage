@@ -29,10 +29,10 @@ export function Timeline({ branch, chunkSize, selected, forkStep, crashStep, onS
                 className={`relative w-full rounded-md border px-1 py-2 text-left transition-colors disabled:cursor-default ${
                   isSelected ? 'border-violet-400 bg-violet-950/60' : captured ? 'border-zinc-700 bg-zinc-800/70 hover:border-zinc-500' : 'border-zinc-800 bg-zinc-900/40'
                 }`}
-                title={record ? `Step ${step}: compute ${ms(record.computeMs)}, capture ${ms(record.capture.captureTimeMs)}, ${record.capture.dirtyChunkCount} chunks changed` : `Step ${step}: not run yet`}
+                title={(step === TOTAL_STEPS ? 'Final answer stored. ' : '') + (record ? `Step ${step}: compute ${ms(record.computeMs)}, capture ${ms(record.capture.captureTimeMs)}, ${record.capture.dirtyChunkCount} chunks changed` : `Step ${step}: not run yet`)}
               >
                 <div className="flex items-center justify-between">
-                  <span className={`font-mono text-xs ${captured ? 'text-zinc-200' : 'text-zinc-600'}`}>{step}</span>
+                  <span className={`font-mono text-xs ${captured ? 'text-zinc-200' : 'text-zinc-600'}`}>{step === TOTAL_STEPS ? 'final' : step}</span>
                   {forkStep === step && <span className="text-[10px] text-violet-300" title="Fork point">⑂</span>}
                   {crashStep === step && <span className="text-[10px] text-rose-300" title="Crash point">✕</span>}
                 </div>

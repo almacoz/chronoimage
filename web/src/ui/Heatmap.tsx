@@ -36,7 +36,13 @@ export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSi
         aria-label={`${view.chunkCount} chunks; ${view.changed.length} changed in step ${view.step}${diverged ? `; ${diverged.length} differ between branches` : ''}`}
       >
         {cells.map((kind, i) => (
-          <div key={i} data-kind={kind} className={`aspect-square ${CELL_STYLE[kind]} ${kind === 'diverged-changed' ? 'ring-1 ring-violet-300' : ''}`} title={`chunk ${i} (offset ${i * chunkSize}): ${kind}`} />
+          <div
+            // Keyed by step so changed cells re-mount and flash once per step.
+            key={kind === 'changed' || kind === 'diverged-changed' ? `${view.branch}:${view.step}:${i}` : i}
+            data-kind={kind}
+            className={`aspect-square ${CELL_STYLE[kind]} ${kind === 'diverged-changed' ? 'ring-1 ring-violet-300' : ''} ${kind === 'changed' || kind === 'diverged-changed' ? 'cell-flash' : ''}`}
+            title={`chunk ${i} (offset ${i * chunkSize}): ${kind}`}
+          />
         ))}
       </div>
       <ul className="mt-3 flex flex-wrap gap-4 text-xs text-zinc-400">

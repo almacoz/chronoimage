@@ -1,0 +1,26 @@
+import { useEffect, useRef } from 'react';
+import type { TranscriptEntry } from '../runtime/api.js';
+import { describeEntry } from './transcriptText.js';
+
+/** Session log in the spirit of the Smalltalk Transcript: what happened, in order, as measured. */
+export function Transcript({ entries }: { entries: TranscriptEntry[] }) {
+  const end = useRef<HTMLLIElement | null>(null);
+  const last = entries.at(-1)?.seq;
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'nearest' });
+  }, [last]);
+  return (
+    <ol id="transcript" className="max-h-72 space-y-0.5 overflow-y-auto rounded-md bg-zinc-950/70 p-2 font-mono text-[11px] leading-relaxed">
+      {entries.length === 0 && <li className="text-zinc-600">Nothing yet.</li>}
+      {entries.map(entry => {
+        const { text, tone } = describeEntry(entry);
+        return (
+          <li key={entry.seq} className={tone === 'error' ? 'text-rose-300' : tone === 'event' ? 'text-violet-200' : 'text-zinc-400'}>
+            <span className="text-zinc-600">{(entry.at / 1000).toFixed(1).padStart(6)}s </span>{text}
+          </li>
+        );
+      })}
+      <li ref={end} aria-hidden="true" />
+    </ol>
+  );
+}

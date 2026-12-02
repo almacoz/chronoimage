@@ -81,23 +81,24 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
 
 ## Milestone 3: Polish, proof, video (Thu Dec 3)
 
-- [ ] 15. `.chrono` export, drag-drop import, tamper checks
-  - [ ]* 15.1 Property 3: Image round trip and tamper detection
+- [x] 15. `.chrono` export, drag-drop import, tamper checks
+  - [x]* 15.1 Property 3: Image round trip and tamper detection
     - **Validates: Requirements 7.1, 7.2, 7.3**
   - _Requirements: 7.1, 7.2, 7.3, 7.4_
 
 - [-] 16. ~~Benchmark view and JSON export~~ **Cancelled (author scope cut, Dec 2).** Replaced by repetitions in the recovery race (Task 10): default 5 runs per strategy, median and range shown, cold-restart LLM wait and tokens labeled as derived from recorded values. Requirement 9 (benchmark page) is not met by design; the README says so.
   - _Requirements: 9.1, 9.2, 9.3, 9.4, 9.5, 9.6 (not delivered)_
 
-- [ ]* 17. Property 4: Replay divergence is detected
+- [x]* 17. Property 4: Replay divergence is detected
   - **Validates: Requirements 8.5**
 
-- [ ] 18. Design pass: dark theme, spacing, empty and error states, limits note, Live/Recorded badge
+- [x] 18. Design pass: dark theme, spacing, empty and error states, limits note, Live/Recorded badge
+  - Dec 2 (author brief): Smalltalk-80 vocabulary (Inspector, Transcript, Image, notifier on crash), Smalltalk-80 credit in the footer; story column (Run, Crash and recover, Fork) beside Inspector / Memory / Image / Transcript; inspector defaults to step 6; changed cells flash; fork shows both top-10 lists, answers and measured shared/diverged chunks; last step labelled final answer; branch B strategy editable in the Inspector, marked modified
   - _Requirements: 8.7, 10.2_
 
-- [ ] 19. Guided demo path that performs the real operations in order (for the video)
+- [x] 19. Guided demo path that performs the real operations in order (for the video)
 
-- [ ] 20. README: what and why, run and test instructions, limits, dependencies, corpus attribution, no-prior-code statement
+- [x] 20. README: what and why, run and test instructions, limits, dependencies, corpus attribution, no-prior-code statement
   - _Requirements: 10.2, 11.3, 11.4_
 
 - [ ] 21. Record the video (under 3 minutes, English narration or English subtitles, no music or trademarks), upload to YouTube as unlisted, check it plays, then make it public

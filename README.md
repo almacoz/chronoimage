@@ -1,122 +1,149 @@
 # ChronoImage
 
-**Persistent memory snapshots for WebAssembly AI agents**
+**A WebAssembly agent whose whole memory is an image you can snapshot, crash, restore, fork and carry to another window.**
 
-ChronoImage brings Smalltalk-80's persistent image concept to AI agents: capture complete agent state at every step boundary, restore after a crash, fork strategies from a single moment, and move a running agent to a different browser window.
+Smalltalk-80 kept an entire running system in one image file that you could save and resume. ChronoImage applies that idea to an AI agent: a small Rust agent compiled to WebAssembly runs in the browser, and after every step its complete 8 MiB memory is captured. When it crashes you restore it instead of starting over; when you want to try another strategy you fork it; when you want to move it you save a `.chrono` file and drop it into a clean window, where it resumes.
 
-Built for the Kiroween 2026 Hackathon (Resurrection category).
-
----
-
-## What it does
-
-- **Runs a real agent** (Rust compiled to WebAssembly, fixed 8 MiB memory) that reads *Frankenstein* in 12 segments into one cumulative term graph and, after each segment, asks an LLM for a one-sentence theme from the agent's current top 10 terms (ranked over everything read so far, with integer arithmetic)
-- **Snapshots its whole memory after every step**: 2,048 chunks of 4 KiB, SHA-256, deduplicated; only chunks whose bytes changed are hashed again
-- **Crash and recover**: discard the live instance at any step and race cold restart, journal replay and restore, with repetitions, median and range, and a state-hash check against the uninterrupted run
-- **Fork**: two strategies from the same snapshot, side by side, without copying chunks
-- **Memory heatmap**: one cell per chunk, changed chunks per step, shared versus diverged chunks between branches
-- **Portable `.chrono` images**: planned (Task 15), not built yet
-
-### Measured, not claimed
-
-Numbers come from the app itself or from the gates recorded in `.kiro/specs/chronoimage/design.md` (headless Chrome 158, production build, 10-core laptop). At the default work factor (500):
-
-- Per-step snapshot delta: 267–268 of 2,048 chunks change per step, about 1.04–1.05 MiB of chunk data. The UI shows the exact count and bytes for every step. Snapshots are not small; they are cheap to take (incremental capture p50 4.4 ms) and to restore (fresh instance + full write p50 2.35 ms).
-- Guest compute per step: p50 44.0 ms; 12 steps: p50 479.0 ms.
-- Recovering step 9 in the UI's race (one example run, n = 5 each): cold restart and journal replay about 325–330 ms each, restore about 2.5 ms. A real cold restart would also wait for 8 LLM calls; the UI shows that wait, the tokens and the cost as derived from the recorded values (11.14 s, 485 input and 203 output tokens).
+Built for the Kiroween 2026 Hackathon (Resurrection category). Deployment instructions: [DEPLOY.md](DEPLOY.md).
 
 ---
 
-## Run locally
+## What you can do on the page
+
+1. **Run.** The agent reads *Frankenstein* in 12 segments into one cumulative term graph. After each segment it asks an LLM for a one-sentence theme from its current top 10 terms, ranked with integer arithmetic over everything read so far. A snapshot is taken after every step; the timeline shows each step's compute time and how many chunks changed.
+2. **Crash and recover.** Discard the live instance at any step. A notifier lists what survived (chunk store, snapshots, effect log). Race three recoveries, 5 repetitions each by default, with median, range and a state-hash check against the uninterrupted run: cold restart, journal replay, and ChronoImage restore.
+3. **Fork.** From the snapshot at step 6, branch A keeps its strategy and branch B gets another one written into its config block (editable in the Inspector). Both run side by side; the page shows each branch's top 10 terms and answers, and how many chunks they still share.
+4. **Inspect.** The Inspector reads the agent's state block and config block from any snapshot. The memory heatmap shows all 2,048 chunks, the ones that changed in the selected step, and shared versus diverged chunks between branches. The Transcript logs every step, crash, race, fork and image, as measured.
+5. **Move it.** Save any snapshot as a `.chrono` image, open a private window, drop the file: the agent resumes at that step and the page shows the measured restore time.
+
+A **Guided demo** strip at the top performs these operations in order; every button runs the real operation.
+
+---
+
+## Measured, not claimed
+
+All figures are measured by the app or by the gates recorded in [design.md](.kiro/specs/chronoimage/design.md). Unless stated, headless Chrome 158, production build, 10-core laptop, default work factor 500.
+
+| What | Measured |
+|---|---|
+| Guest compute per step | p50 44.0 ms; whole 12-step run p50 479.0 ms (n = 5) |
+| Snapshot after a step (incremental capture) | p50 4.4 ms (n = 5 runs × 11 steps) |
+| Per-step delta (chunks whose bytes changed) | 267–268 of 2,048 chunks, 1.04–1.05 MiB per step |
+| In-memory store after the full run | 3,311 distinct chunks, 12.93 MiB (Node) |
+| Fresh-instance restore (instantiate + write all chunks) | p50 2.35 ms, range 1.80–8.30 ms (n = 60) |
+| Portable `.chrono` image of one snapshot | 224.0 KiB (step 1) to 469.9 KiB (final answer); step 9: 409.6 KiB |
+| Recovering step 9, one UI race (n = 5) | cold restart 314.0 ms, journal replay 312.7 ms, restore 2.4 ms; all 15 state hashes matched |
+| What a real cold restart would also re-spend at step 9 | 11.14 s of LLM wait, 485 input + 203 output tokens, derived from the recorded values |
+
+Two of these are worth reading carefully:
+
+- **Snapshots are not small.** Each step changes about 1 MiB of the agent's memory, and the page says so step by step. What makes them practical is that capturing and restoring are cheap, not that they are tiny.
+- **The image is not the delta.** A `.chrono` file holds one snapshot's distinct non-zero chunks, gzip-compressed (the memory is mostly sparse tables), plus the effect log; the per-step delta counts changed 4 KiB chunks in the in-memory store, uncompressed. The page shows both, separately.
+
+Cold restart and journal replay take about the same compute time; the difference is the LLM wait and tokens a real cold restart pays for, which the page shows as derived from recorded values. After a fork the branches share most of their memory (2,044 of 2,048 chunks at the final answer): both read the same text into the same term graph, and only ranking, questions, answers and the config block differ.
+
+---
+
+## Run and test
 
 ```bash
 cd web
 npm install
-npm run dev
+npm run dev           # http://localhost:5173
 ```
 
-Open http://localhost:5173 in Chrome, Edge, or Firefox (latest). The app needs a secure context (https or localhost) for Web Crypto.
-
-Live mode is optional. To use it locally, copy `.env.example` to `.env.local` at the repository root (it is gitignored) and set `LLM_API_KEY` and `LLM_MODEL`; `npm run dev` serves `/api/llm` from the same handler that runs on Vercel.
-
-**Note:** The snapshot store and the effect log live in the tab's memory and are lost on page reload.
-
----
-
-## Test
+Use the latest Chrome, Edge or Firefox. The app needs a secure context (https or localhost) for Web Crypto.
 
 ```bash
-cd web
-npm test              # unit + property tests against the real agent.wasm, offline demo path
+npm test              # unit + property tests against the real agent.wasm; the demo path offline
 npm run smoke:guest   # guest ABI, counters per step, strategies, determinism
-npm run check:ui      # production build in headless Chrome: run, pause, crash, race, fork, heatmap (needs Chrome)
+npm run check:ui      # production build in headless Chrome: run, pause, crash, race, fork,
+                      # heatmap, image save, resume in a fresh browser context, guided demo
 npm run gate1         # capture-cost measurement (Node)
 npm run gate2         # per-step compute vs work factor (Node); gate2:browser for Chrome
+npm run build         # web app → web/dist
+npm run build:guest   # Rust agent → web/public/agent.wasm (needs the wasm32-unknown-unknown target)
 ```
 
-Property-based tests (fast-check + Vitest) check restore equivalence, fork isolation and incremental-versus-full capture against the real `agent.wasm`. No automated test calls a real LLM.
+Property-based tests (fast-check + Vitest) check four properties against the real `agent.wasm`: restore equivalence, fork isolation, image round trip with tamper detection (a changed byte is rejected and changes nothing: checked on 300 random byte flips plus every bit of the gzip header and trailer), and replay divergence detection. No automated test calls a real LLM.
 
 ### Recorded and Live
 
-The app starts in **Recorded** mode: 18 real answers captured once from the live provider (`qwen/qwen3.8-flash` via OpenRouter, Dec 2, 2026), stored with model, provider, usage, cost, latency and date in `web/public/fixtures/recorded.json`. They cover the default path fully offline: the base run, a crash at any step, and the fork at step 6 into both strategies. They are valid only for the frozen agent module (git tag `guest-frozen`) and work factor 500; other choices may need Live, and the UI says so. `npm run record:fixtures` re-records them through the local proxy (real calls, uses `.env.local`).
+The app starts in **Recorded** mode with Live off. Recorded serves 18 real answers captured once from the live provider (`qwen/qwen3.8-flash` via OpenRouter, Dec 2, 2026), stored with model, provider, usage, cost, latency and date in `web/public/fixtures/recorded.json`. They cover the default path fully offline: the base run, a crash at any step, and the fork at step 6 into both strategies.
+
+They are valid only for the frozen agent module (git tag `guest-frozen`). At another work factor the page runs the path offline first and names the step that would need Live: work factors 100, 250 and 1000 are fully covered; at 1 and 10 the strategy-1 branch needs Live from step 8.
+
+Live is optional. Locally, copy `.env.example` to `.env.local` at the repository root (gitignored) and set `LLM_API_KEY` and `LLM_MODEL`; `npm run dev` serves `/api/llm` from the same handler that runs on Vercel. `npm run record:fixtures` re-records the fixtures through it (real calls).
 
 ---
 
-## Build
+## How it works
 
-```bash
-npm run build        # web app
-npm run build:guest  # Rust agent → web/public/agent.wasm
-```
-
-The committed `agent.wasm` is used for deployments (no Rust toolchain required). Rebuilding the guest produces a new module hash; older `.chrono` images will be rejected with `ModuleMismatch`.
-
----
-
-## Supported browsers
-
-- Chrome (latest)
-- Edge (latest)
-- Firefox (latest)
-
-Requires WebAssembly, Web Workers, CompressionStream, and performance.now.
+- **Agent** (`guest/`): Rust `#![no_std]`, compiled to `wasm32-unknown-unknown`, no host imports, fixed 8 MiB memory with growth disabled. One `step()` call reads a segment, updates an open-addressing term table and a co-occurrence edge set, runs `work_factor` rounds of integer score propagation and writes the next prompt into its I/O region. Every return from `step()` is a safepoint; everything it needs to resume, including the pending question, lives in linear memory.
+- **Engine** (`web/src/engine/`): memory as 2,048 chunks of 4 KiB, SHA-256 through Web Crypto, a content-addressed store with deduplication. Capture is incremental against a per-branch shadow copy (only changed chunks are hashed); restore checks every chunk before writing any, so a failed restore leaves nothing half-written.
+- **Runtime** (`web/src/runtime/`, one Web Worker): the agent instances, the engine, the effect log and the Recorded/Live router. Replay serves logged answers only after checking the request hash and stops with `NonDeterminismDetected` on a mismatch.
+- **Image** (`.chrono`): one gzip stream with a header (format version, agent module SHA-256, step, effect-log cursor, manifest), every distinct non-zero chunk, the effect log up to the cursor, and SHA-256 digests over the content and over the compressed stream. Import verifies everything before it changes anything.
+- **LLM proxy** (`api/llm.ts`): one OpenAI-compatible chat-completions client. It forwards only the agent's own prompt template, from the same origin, at most 2 KiB with `max_tokens` 128. Reasoning is disabled, the reply is checked, and the key never leaves the function.
 
 ---
 
-## Dependencies
+## What we revive from Smalltalk-80, and what we don't
 
-- **Rust agent:** `#![no_std]`, integer-only arithmetic, no host imports
-- **Web:** Vite, React, TypeScript, Tailwind CSS, Comlink; SHA-256 via the browser's Web Crypto API
-- **LLM (optional, Live mode only):** any OpenAI-compatible chat-completions provider through `api/llm.ts`; the deployment uses OpenRouter. The app works without it in Recorded mode.
-- **Tests:** Vitest, fast-check, @noble/hashes (reference SHA-256 in the capture-cost gate only)
-- **Corpus:** "Frankenstein; or, The Modern Prometheus" by Mary Shelley (1831 edition). Public domain. Digital edition by Standard Ebooks
+**Revived**
+
+- **The image**: a running program's complete state as data you can save, copy, move and resume elsewhere, here one agent's linear memory plus the log of what it was told.
+- **Saving at a safe point and resuming exactly**: snapshots are taken between steps and restore bit for bit; every recovery is checked by hash.
+- **Names and habits from its environment**: an *Inspector* that opens any snapshot, a *Transcript* of what happened, and a *notifier* when the agent dies, with *Proceed* restoring it.
+
+**Not revived**
+
+- The language, the object model, message sending and live editing of running code.
+- A whole system in one image. Here the image holds one agent and nothing else: no compiler, no class browser, no other processes.
+- Snapshots at any instant. Smalltalk could save mid-computation, including its process stacks; ChronoImage captures only between steps, with no call stack (no Asyncify, no threads).
+- The overlapping-window interface, mouse-driven menus and Smalltalk's visual style.
 
 ---
 
 ## Limits
 
-- Snapshots only at step boundaries (no mid-step capture)
-- Restore only into the same module (hash must match)
-- In-memory store, lost on reload (`.chrono` export is planned, not built yet)
-- 8 MiB fixed memory, no growth
-- One effect kind (`llm`)
-- Recorded answers exist only for the default work factor and the fork at step 6
-- No benchmark page: the planned benchmark sweep (Requirement 9) was cut; the recovery race reports median and range over repetitions instead
+- Snapshots only at step boundaries; nothing is captured mid-step.
+- Snapshots and images restore only into the same agent module (its SHA-256 must match).
+- The store and the effect log live in the tab's memory and are lost on reload; save a `.chrono` image to keep a snapshot.
+- Fixed 8 MiB memory, no growth; one effect kind (`llm`).
+- Recorded answers exist for the frozen module, the work factors listed above and the fork at step 6; anything else needs Live.
+- An image carries the effect log up to its step; after resuming, later answers come from the recording or from Live.
+- No benchmark page: the planned benchmark sweep (Requirement 9) was cut in favour of repetitions in the recovery race.
+- Measured on one machine; other hardware gives other numbers, which the page measures again.
 
 ---
 
-## No prior code
+## Dependencies
 
-All code, design, and assets were created between Oct 30 and Dec 4, 2026 for this hackathon. No pre-existing project code was reused. Third-party libraries and the public-domain corpus text are listed above.
+- **Agent:** Rust stable, `wasm32-unknown-unknown` target; no crates.
+- **Runtime libraries (shipped):** React 19, React DOM 19, Comlink 4.
+- **Build and test (not shipped):** Vite 8, @vitejs/plugin-react, TypeScript 6, Tailwind CSS 4 (@tailwindcss/postcss, PostCSS, Autoprefixer), Vitest 5 (@vitest/ui), fast-check 4, ESLint 10 (typescript-eslint, eslint-plugin-react-hooks, eslint-plugin-react-refresh, globals, @eslint/js), @noble/hashes (reference SHA-256 in a measurement gate only), @types/node, @types/react, @types/react-dom, @vitejs/devtools. Exact versions are in `web/package.json` and `web/package-lock.json`.
+- **Browser APIs:** WebAssembly, Web Workers, Web Crypto (SHA-256), CompressionStream / DecompressionStream, `performance.now()`.
+- **Services:** Vercel for hosting; OpenRouter for Live mode only (optional; the app runs without it).
+- **Fonts and images:** none bundled; the page uses system fonts.
+
+---
+
+## Corpus and attribution
+
+"Frankenstein; or, The Modern Prometheus" by Mary Shelley (1831 edition), public domain, from the digital edition by Standard Ebooks (https://standardebooks.org/ebooks/mary-shelley/frankenstein). The text was split into 12 segments with the distributor's front and back matter removed; it is compiled into the agent so that the module hash covers it.
+
+Smalltalk-80 was created at Xerox PARC; it is credited here as the inspiration, and no Smalltalk code, image or artwork is used.
+
+---
+
+## Originality
+
+All code, design and assets in this repository were created between Oct 30 and Dec 4, 2026 for this hackathon. No pre-existing project code was used. The pre-existing resources used are the third-party libraries listed above, the public-domain corpus, and the LLM provider for the recorded answers.
+
+How it was built with Kiro (specs, steering, property tests, what went wrong): [docs/kiro-usage.md](docs/kiro-usage.md).
 
 ---
 
 ## License
 
-MIT License - see LICENSE file
-
----
-
-## Attribution
-
-Corpus: "Frankenstein; or, The Modern Prometheus" by Mary Shelley (1831 edition). Public domain. Digital edition by Standard Ebooks (https://standardebooks.org/ebooks/mary-shelley/frankenstein).
+MIT, see [LICENSE](LICENSE).
