@@ -17,7 +17,7 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
   onEditStrategy: (value: number) => void;
   canEdit: boolean;
 }) {
-  if (!view) return <p className="text-sm text-zinc-500">Run a step and select it on the timeline to inspect its snapshot.</p>;
+  if (!view) return <p className="text-sm text-faint">Run a step and select it on the timeline to inspect its snapshot.</p>;
   const { state, record, config } = view;
   const capture = record?.capture;
   const consumed = record?.consumed ?? null;
@@ -27,7 +27,7 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
     <div className="space-y-5" id="inspector">
       <div className="grid gap-5 lg:grid-cols-2">
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-zinc-400 uppercase">State block</h3>
+          <h3 className="mb-2 text-xs font-semibold text-muted uppercase">State block</h3>
           <div className="mb-3 grid grid-cols-3 gap-3">
             <Stat label="segments read" value={int(state.step)} />
             <Stat label="vocabulary (cumulative)" value={int(state.vocabularySize)} />
@@ -35,39 +35,39 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
           </div>
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-left text-xs text-zinc-500">
+              <tr className="text-left text-xs text-faint">
                 <th className="py-1 font-normal">#</th>
                 <th className="py-1 font-normal">term</th>
-                <th className={`py-1 text-right font-normal ${rankLabel === 'degree' ? 'text-violet-300' : ''}`}>degree</th>
-                <th className={`py-1 text-right font-normal ${rankLabel === 'score' ? 'text-violet-300' : ''}`}>score</th>
+                <th className={`py-1 text-right font-normal ${rankLabel === 'degree' ? 'text-accent-300' : ''}`}>degree</th>
+                <th className={`py-1 text-right font-normal ${rankLabel === 'score' ? 'text-accent-300' : ''}`}>score</th>
               </tr>
             </thead>
             <tbody className="font-mono">
               {state.topTerms.map((t, i) => (
-                <tr key={t.term} className="border-t border-zinc-800">
-                  <td className="py-0.5 text-zinc-500">{i + 1}</td>
-                  <td className="py-0.5 text-zinc-100">{t.term}</td>
-                  <td className="py-0.5 text-right text-zinc-300">{int(t.degree)}</td>
-                  <td className="py-0.5 text-right text-zinc-300">{int(t.score)}</td>
+                <tr key={t.term} className="border-t border-line">
+                  <td className="py-0.5 text-faint">{i + 1}</td>
+                  <td className="py-0.5 text-strong">{t.term}</td>
+                  <td className="py-0.5 text-right text-label">{int(t.degree)}</td>
+                  <td className="py-0.5 text-right text-label">{int(t.score)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-zinc-500">Top 10 over everything read so far, ranked by {rankLabel}. Read from the snapshot's chunks, not from a live instance.</p>
+          <p className="mt-2 text-xs text-faint">Top 10 over everything read so far, ranked by {rankLabel}. Read from the snapshot's chunks, not from a live instance.</p>
         </div>
 
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-zinc-400 uppercase">Config block</h3>
-          <div className="grid grid-cols-2 gap-3 rounded-md border border-zinc-800 p-3" id="config-block">
+          <h3 className="mb-2 text-xs font-semibold text-muted uppercase">Config block</h3>
+          <div className="grid grid-cols-2 gap-3 rounded-md border border-line p-3" id="config-block">
             <Stat label="strategy (in snapshot)" value={`${config.strategy} · ranks by ${rankLabel}`} />
             <Stat label="work_factor (in snapshot)" value={int(config.workFactor)} />
             {canEdit && editStrategy !== null && (
               <div className="col-span-2">
-                <label className="flex flex-wrap items-center gap-2 text-sm text-zinc-300">
+                <label className="flex flex-wrap items-center gap-2 text-sm text-label">
                   Branch B strategy when forking here
                   <select
                     id="edit-strategy"
-                    className={`rounded-md border px-2 py-1 font-mono text-sm ${modified ? 'border-amber-500 bg-amber-950/40 text-amber-200' : 'border-zinc-700 bg-zinc-900 text-zinc-100'}`}
+                    className={`rounded-md border px-2 py-1 font-mono text-sm ${modified ? 'border-warn-500 bg-warn-950/40 text-warn-200' : 'border-line-strong bg-panel text-strong'}`}
                     value={editStrategy}
                     onChange={e => onEditStrategy(Number(e.target.value))}
                   >
@@ -75,7 +75,7 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
                     <option value={1}>1 · propagated score</option>
                   </select>
                 </label>
-                <p id="config-modified" className={`mt-1 text-xs ${modified ? 'text-amber-300' : 'text-zinc-500'}`}>
+                <p id="config-modified" className={`mt-1 text-xs ${modified ? 'text-warn-300' : 'text-faint'}`}>
                   {modified
                     ? `Modified: not in the snapshot. Fork writes strategy ${editStrategy} into branch B's config block before it resumes; branch A keeps ${config.strategy}.`
                     : `Same as the snapshot: both branches would continue identically (a determinism check).`}
@@ -88,7 +88,7 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
 
       {record && capture && (
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-zinc-400 uppercase">{record.done ? 'Final answer step' : `Step ${record.step}`}, measured</h3>
+          <h3 className="mb-2 text-xs font-semibold text-muted uppercase">{record.done ? 'Final answer step' : `Step ${record.step}`}, measured</h3>
           <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
             <Stat label="guest compute" value={ms(record.computeMs, 2)} />
             <Stat label={`capture (${capture.mode})`} value={ms(capture.captureTimeMs, 2)} />
@@ -103,16 +103,16 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
       )}
       {record?.requested && (
         <div>
-          <h3 className="mb-1 text-xs font-semibold text-zinc-400 uppercase">Question asked at this step (effect {record.requested.seq})</h3>
-          <p className="rounded-md bg-zinc-950/70 p-2 font-mono text-xs text-zinc-300">{record.requested.prompt}</p>
+          <h3 className="mb-1 text-xs font-semibold text-muted uppercase">Question asked at this step (effect {record.requested.seq})</h3>
+          <p className="rounded-md bg-inset/70 p-2 font-mono text-xs text-label">{record.requested.prompt}</p>
         </div>
       )}
       {consumed && (
         <div>
-          <h3 className="mb-1 text-xs font-semibold text-zinc-400 uppercase">
+          <h3 className="mb-1 text-xs font-semibold text-muted uppercase">
             {record?.done ? 'Final answer' : 'Answer'} delivered before this step (effect {consumed.seq}, {consumed.origin}{consumed.source === 'log' ? ', replayed from the log' : ''})
           </h3>
-          <p className="rounded-md bg-zinc-950/70 p-2 text-sm text-zinc-200">{consumed.response}</p>
+          <p className="rounded-md bg-inset/70 p-2 text-sm text-body">{consumed.response}</p>
           <div className="mt-2 grid grid-cols-3 gap-3 sm:grid-cols-6">
             <Stat label="model" value={consumed.model} />
             <Stat label="provider" value={consumed.provider ?? NA} />
@@ -123,7 +123,7 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
           </div>
         </div>
       )}
-      {!record && <p className="text-xs text-zinc-500">This snapshot came from an image; its step telemetry was not part of it.</p>}
+      {!record && <p className="text-xs text-faint">This snapshot came from an image; its step telemetry was not part of it.</p>}
     </div>
   );
 }

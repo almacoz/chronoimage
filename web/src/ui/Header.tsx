@@ -12,36 +12,36 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
   const main = state?.branches[0];
   const label = main?.run.label ?? state?.mode ?? 'recorded';
   return (
-    <header className="border-b border-zinc-800 bg-zinc-950/80 backdrop-blur">
+    <header className="border-b border-line bg-canvas/80 backdrop-blur">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-50">ChronoImage</h1>
-          <p className="text-sm text-zinc-400">A WebAssembly agent whose whole memory is snapshotted after every step.</p>
+          <h1 className="text-xl font-semibold tracking-tight text-title">ChronoImage</h1>
+          <p className="text-sm text-muted">A WebAssembly agent whose whole memory is snapshotted after every step.</p>
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <span
             id="run-label"
-            className={`rounded-full border px-3 py-1 font-mono text-xs font-semibold tracking-widest ${label === 'live' ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-300' : 'border-amber-500/60 bg-amber-950/50 text-amber-300'}`}
+            className={`rounded-pill border px-3 py-1 font-mono text-xs font-semibold tracking-widest ${label === 'live' ? 'border-ok-500/60 bg-ok-950/60 text-ok-300' : 'border-warn-500/60 bg-warn-950/50 text-warn-300'}`}
             title="Live only if every LLM answer in this run came from the provider; otherwise Recorded."
           >
             {label === 'live' ? 'LIVE' : 'RECORDED'}
           </span>
-          <label className="flex items-center gap-2 text-sm text-zinc-300" title={state?.liveUnavailableReason ?? 'Use the live LLM through /api/llm (spends credit)'}>
+          <label className="flex items-center gap-2 text-sm text-label" title={state?.liveUnavailableReason ?? 'Use the live LLM through /api/llm (spends credit)'}>
             <input
               id="live-toggle"
               type="checkbox"
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 accent-ok-500"
               checked={state?.mode === 'live'}
               disabled={disabled || !state?.liveAvailable}
               onChange={e => onLive(e.target.checked)}
             />
             Live LLM
           </label>
-          <label className="flex items-center gap-2 text-sm text-zinc-300">
+          <label className="flex items-center gap-2 text-sm text-label">
             Work factor
             <select
               id="work-factor"
-              className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-sm text-zinc-100"
+              className="rounded-md border border-line-strong bg-panel px-2 py-1 font-mono text-sm text-strong"
               value={state?.workFactor ?? 500}
               disabled={disabled}
               onChange={e => onWorkFactor(Number(e.target.value))}
@@ -49,7 +49,7 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
               {WORK_FACTOR_CHOICES.map(v => <option key={v} value={v}>{v}</option>)}
             </select>
           </label>
-          {state && <span className="font-mono text-xs text-zinc-500" title={`Guest module SHA-256 ${state.moduleHash}`}>module {shortHash(state.moduleHash)}</span>}
+          {state && <span className="font-mono text-xs text-faint" title={`Guest module SHA-256 ${state.moduleHash}`}>module {shortHash(state.moduleHash)}</span>}
         </div>
       </div>
       {state && (state.mode === 'recorded' && state.recordedLimitation || state.fallbackReason || state.liveUnavailableReason) && (
@@ -61,7 +61,7 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
             <Notice tone="warn" id="fallback">Switched to Recorded: {state.fallbackReason}</Notice>
           )}
           {!state.fallbackReason && state.liveUnavailableReason && (
-            <p className="text-xs text-zinc-500" id="live-unavailable">Live is off: {state.liveUnavailableReason}. Recorded mode needs no network.</p>
+            <p className="text-xs text-faint" id="live-unavailable">Live is off: {state.liveUnavailableReason}. Recorded mode needs no network.</p>
           )}
         </div>
       )}

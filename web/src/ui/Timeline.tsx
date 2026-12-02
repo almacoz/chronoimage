@@ -27,16 +27,16 @@ export function Timeline({ branch, chunkSize, selected, forkStep, crashStep, onS
                 disabled={!captured}
                 onClick={() => onSelect(step)}
                 className={`relative w-full rounded-md border px-1 py-2 text-left transition-colors disabled:cursor-default ${
-                  isSelected ? 'border-violet-400 bg-violet-950/60' : captured ? 'border-zinc-700 bg-zinc-800/70 hover:border-zinc-500' : 'border-zinc-800 bg-zinc-900/40'
+                  isSelected ? 'border-accent-400 bg-accent-950/60' : captured ? 'border-line-strong bg-raised/70 hover:border-line-hover' : 'border-line bg-panel/40'
                 }`}
                 title={(step === TOTAL_STEPS ? 'Final answer stored. ' : '') + (record ? `Step ${step}: compute ${ms(record.computeMs)}, capture ${ms(record.capture.captureTimeMs)}, ${record.capture.dirtyChunkCount} chunks changed` : `Step ${step}: not run yet`)}
               >
                 <div className="flex items-center justify-between">
-                  <span className={`font-mono text-xs ${captured ? 'text-zinc-200' : 'text-zinc-600'}`}>{step === TOTAL_STEPS ? 'final' : step}</span>
-                  {forkStep === step && <span className="text-[10px] text-violet-300" title="Fork point">⑂</span>}
-                  {crashStep === step && <span className="text-[10px] text-rose-300" title="Crash point">✕</span>}
+                  <span className={`font-mono text-xs ${captured ? 'text-body' : 'text-ghost'}`}>{step === TOTAL_STEPS ? 'final' : step}</span>
+                  {forkStep === step && <span className="text-[10px] text-accent-300" title="Fork point">⑂</span>}
+                  {crashStep === step && <span className="text-[10px] text-danger-300" title="Crash point">✕</span>}
                 </div>
-                <div className="mt-1 font-mono text-[10px] leading-tight text-zinc-400">
+                <div className="mt-1 font-mono text-[10px] leading-tight text-muted">
                   {record ? (
                     record.capture.mode === 'full' && record.step === 1 ? (
                       <>{ms(record.computeMs, 0)}<br />first, full<br />{bytes(record.capture.newPayloadBytes)} new</>
@@ -50,7 +50,7 @@ export function Timeline({ branch, chunkSize, selected, forkStep, crashStep, onS
           );
         })}
       </ol>
-      <p className="mt-2 text-xs text-zinc-500">
+      <p className="mt-2 text-xs text-faint">
         Per step: guest compute time, chunks whose content changed since the previous snapshot, and those chunks × {int(chunkSize)} B. Step 1 has no previous snapshot, so it shows the non-zero bytes it stored. All measured in this browser.
       </p>
     </div>

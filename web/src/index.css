@@ -1,9 +1,89 @@
 @import "tailwindcss";
 
+/*
+ * Role tokens. Components use only these names (text-muted, bg-panel,
+ * border-line, text-danger-300, bg-cell-changed, ...), never palette names.
+ * Default values point at the palette entries the UI used before the tokens
+ * existed, so the default theme is unchanged (checked by npm run check:visual
+ * against tests/visual/baseline). Themes override the values only.
+ */
+@theme {
+  /* Surfaces */
+  --color-canvas: var(--color-zinc-950);        /* page and header */
+  --color-inset: var(--color-zinc-950);         /* wells: code, answers, transcript */
+  --color-panel: var(--color-zinc-900);         /* panels, cards, fields */
+  --color-raised: var(--color-zinc-800);        /* buttons, captured timeline cells, tracks */
+  --color-raised-strong: var(--color-zinc-700); /* hover, active tab */
+  --color-meter: var(--color-zinc-400);         /* neutral bar fill */
+
+  /* Lines */
+  --color-line: var(--color-zinc-800);
+  --color-line-strong: var(--color-zinc-700);
+  --color-line-hover: var(--color-zinc-500);
+
+  /* Text, strongest to faintest */
+  --color-title: var(--color-zinc-50);
+  --color-strong: var(--color-zinc-100);
+  --color-body: var(--color-zinc-200);
+  --color-label: var(--color-zinc-300);
+  --color-muted: var(--color-zinc-400);
+  --color-faint: var(--color-zinc-500);
+  --color-ghost: var(--color-zinc-600);
+  --color-on-fill: var(--color-white);           /* text on a filled button or badge */
+
+  /* Tones: accent = selection and primary action, danger = crash and errors,
+     warn = needs attention, ok = success, info = neutral notice.
+     Light shades are text, mid shades lines and fills, dark shades tints. */
+  --color-accent-100: var(--color-violet-100);
+  --color-accent-200: var(--color-violet-200);
+  --color-accent-300: var(--color-violet-300);
+  --color-accent-400: var(--color-violet-400);
+  --color-accent-500: var(--color-violet-500);
+  --color-accent-600: var(--color-violet-600);
+  --color-accent-950: var(--color-violet-950);
+  --color-danger-100: var(--color-rose-100);
+  --color-danger-200: var(--color-rose-200);
+  --color-danger-300: var(--color-rose-300);
+  --color-danger-500: var(--color-rose-500);
+  --color-danger-600: var(--color-rose-600);
+  --color-danger-700: var(--color-rose-700);
+  --color-danger-900: var(--color-rose-900);
+  --color-danger-950: var(--color-rose-950);
+  --color-warn-200: var(--color-amber-200);
+  --color-warn-300: var(--color-amber-300);
+  --color-warn-500: var(--color-amber-500);
+  --color-warn-600: var(--color-amber-600);
+  --color-warn-950: var(--color-amber-950);
+  --color-ok-300: var(--color-emerald-300);
+  --color-ok-400: var(--color-emerald-400);
+  --color-ok-500: var(--color-emerald-500);
+  --color-ok-600: var(--color-emerald-600);
+  --color-ok-700: var(--color-emerald-700);
+  --color-ok-950: var(--color-emerald-950);
+  --color-info-200: var(--color-sky-200);
+  --color-info-700: var(--color-sky-700);
+  --color-info-950: var(--color-sky-950);
+
+  /* Memory heatmap cells */
+  --color-cell-grid: var(--color-zinc-950);
+  --color-cell-unchanged: var(--color-zinc-800);
+  --color-cell-changed: var(--color-violet-400);
+  --color-cell-shared: var(--color-zinc-700);
+  --color-cell-diverged: var(--color-amber-600);
+  --color-cell-diverged-changed: var(--color-amber-300);
+  --color-cell-mark: var(--color-violet-300);
+
+  /* Radii that were literal utilities (rounded-full, rounded) */
+  --radius-pill: 2147483647px;
+  --radius-bar: 0.25rem;
+}
+
 :root {
   color-scheme: dark;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   background: #09090b;
+  --chrono-flash: #f5f3ff;
+  --chrono-flash-glow: rgba(196, 181, 253, 0.9);
 }
 
 body {
@@ -12,7 +92,7 @@ body {
 
 /* Changed chunks flash once when a step's snapshot arrives. */
 @keyframes chrono-flash {
-  from { background-color: #f5f3ff; box-shadow: 0 0 6px 1px rgba(196, 181, 253, 0.9); }
+  from { background-color: var(--chrono-flash); box-shadow: 0 0 6px 1px var(--chrono-flash-glow); }
   to { box-shadow: none; }
 }
 .cell-flash { animation: chrono-flash 700ms ease-out; }

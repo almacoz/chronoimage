@@ -33,7 +33,7 @@ export function ImagePanel({ state, branch, step, busy, exported, onExport, onIm
       <div className="flex flex-wrap items-center gap-3">
         <Button id="export" variant="primary" disabled={busy || step === null} onClick={onExport}>Save image of step {step ?? '—'}</Button>
         {exported && href && (
-          <a id="download" href={href} download={exported.fileName} className="text-sm text-violet-300 underline">
+          <a id="download" href={href} download={exported.fileName} className="text-sm text-accent-300 underline">
             Download {exported.fileName}
           </a>
         )}
@@ -50,7 +50,7 @@ export function ImagePanel({ state, branch, step, busy, exported, onExport, onIm
             e.target.value = '';
           }}
         />
-        <span className="text-xs text-zinc-500">or drop a .chrono file anywhere on this page, also in a private window.</span>
+        <span className="text-xs text-faint">or drop a .chrono file anywhere on this page, also in a private window.</span>
       </div>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -66,7 +66,7 @@ export function ImagePanel({ state, branch, step, busy, exported, onExport, onIm
           {' '}a fresh instance written and resumed in <strong>{ms(state.imported.restoreMs, 2)}</strong> (measured here). Steps before {state.imported.step} are not in the image.
         </Notice>
       )}
-      <p className="text-xs text-zinc-500">
+      <p className="text-xs text-faint">
         A .chrono file is one gzip stream: header (format version, agent module SHA-256, step, cursor, manifest), every distinct non-zero 4 KiB chunk with its hash, the effect log up to the cursor,
         and a SHA-256 of all of it. Any changed byte, a different agent module or another format version is rejected and nothing changes.
       </p>

@@ -18,12 +18,12 @@ export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }
       {steps.map((step, i) => {
         const active = i === current;
         return (
-          <li key={step.id} data-demo-step={step.id} className={`rounded-lg border p-3 ${step.done ? 'border-emerald-700/50 bg-emerald-950/20' : active ? 'border-violet-500/60 bg-violet-950/30' : 'border-zinc-800 bg-zinc-900/40'}`}>
-            <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-zinc-400">
-              <span className={`flex h-5 w-5 items-center justify-center rounded-full font-mono ${step.done ? 'bg-emerald-600 text-white' : active ? 'bg-violet-600 text-white' : 'bg-zinc-800'}`}>{step.done ? '✓' : i + 1}</span>
+          <li key={step.id} data-demo-step={step.id} className={`rounded-lg border p-3 ${step.done ? 'border-ok-700/50 bg-ok-950/20' : active ? 'border-accent-500/60 bg-accent-950/30' : 'border-line bg-panel/40'}`}>
+            <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-muted">
+              <span className={`flex h-5 w-5 items-center justify-center rounded-pill font-mono ${step.done ? 'bg-ok-600 text-on-fill' : active ? 'bg-accent-600 text-on-fill' : 'bg-raised'}`}>{step.done ? '✓' : i + 1}</span>
               {step.title}
             </div>
-            <p className="mb-2 text-xs text-zinc-400">{step.detail}</p>
+            <p className="mb-2 text-xs text-muted">{step.detail}</p>
             {step.run && active && (
               <Button id={`demo-${step.id}`} variant="primary" disabled={busy} onClick={() => void step.run!()}>Do it</Button>
             )}

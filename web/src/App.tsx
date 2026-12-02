@@ -163,7 +163,7 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen bg-zinc-950 text-zinc-200"
+      className="min-h-screen bg-canvas text-body"
       onDragOver={e => { e.preventDefault(); setDragging(true); }}
       onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false); }}
       onDrop={onDrop}
@@ -175,7 +175,7 @@ export default function App() {
         onWorkFactor={value => void newRun(value)}
       />
       {dragging && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-violet-950/70 text-lg text-violet-100">Drop a .chrono image to resume it</div>
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent-950/70 text-lg text-accent-100">Drop a .chrono image to resume it</div>
       )}
 
       <main className="mx-auto max-w-[1500px] space-y-6 px-6 py-6">
@@ -187,7 +187,7 @@ export default function App() {
             </div>
           </Notice>
         )}
-        {!state && !error && <p className="text-zinc-400">{busy ?? 'Starting'}…</p>}
+        {!state && !error && <p className="text-muted">{busy ?? 'Starting'}…</p>}
 
         {state && main && branch && (
           <>
@@ -216,12 +216,12 @@ export default function App() {
                         type="button"
                         data-branch-tab={b.id}
                         onClick={() => { setSelectedBranch(b.id); setSelectedStep(null); }}
-                        className={`rounded-md px-3 py-1 text-sm ${b.id === branch.id ? 'bg-zinc-700 text-zinc-50' : 'text-zinc-400 hover:text-zinc-200'}`}
+                        className={`rounded-md px-3 py-1 text-sm ${b.id === branch.id ? 'bg-raised-strong text-title' : 'text-muted hover:text-body'}`}
                       >
-                        {BRANCH_LABEL[b.id]}{b.id !== 'main' && ` · strategy ${b.strategy}`} <span className="font-mono text-xs text-zinc-500">· {b.status}</span>
+                        {BRANCH_LABEL[b.id]}{b.id !== 'main' && ` · strategy ${b.strategy}`} <span className="font-mono text-xs text-faint">· {b.status}</span>
                       </button>
                     ))}
-                    <span className="ml-auto font-mono text-xs text-zinc-500" id="status">
+                    <span className="ml-auto font-mono text-xs text-faint" id="status">
                       {busy ? `${busy}…` : `${BRANCH_LABEL[branch.id]}: ${branch.status}, ${branch.status === 'done' ? 'final answer stored' : `step ${branch.step} of ${TOTAL_STEPS}`}`}
                     </span>
                   </div>
@@ -301,7 +301,7 @@ export default function App() {
               </div>
             </div>
 
-            <footer className="space-y-1 border-t border-zinc-800 pt-4 pb-8 text-xs text-zinc-500" id="limits">
+            <footer className="space-y-1 border-t border-line pt-4 pb-8 text-xs text-faint" id="limits">
               <p>Limits: snapshots are taken only at step boundaries; a snapshot or image restores only into the same agent module ({state.moduleHash.slice(0, 8)}…); the snapshot store and the effect log live in this tab's memory and are lost on reload unless saved as an image.</p>
               <p>
                 Recorded mode serves real answers captured once from the live provider ({state.fixtures.entries} answers{state.fixtures.recordedAt ? `, recorded ${state.fixtures.recordedAt.slice(0, 10)}` : ''}). Every number on this page is measured in this browser,

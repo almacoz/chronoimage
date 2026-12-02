@@ -9,6 +9,7 @@
 //                                  compare with the baseline; fails on any computed-style
 //                                  difference or more than VISUAL_MAX_PIXELS differing
 //                                  pixels per image (default 0)
+//   VISUAL_ONLY=1                  skip the functional pass
 //   SCREENSHOT_DIR=/path           also saves full-page screenshots
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -107,6 +108,7 @@ try {
     }
   }
 
+  if (process.env.VISUAL_ONLY !== '1') {
   const pageTarget = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()).find(t => t.type === 'page');
   const page = await connect(pageTarget.webSocketDebuggerUrl, 'page');
   const h = pageHelpers(page);
@@ -318,6 +320,7 @@ try {
   });
 
   page.ws.close();
+  }
   browser.ws.close();
   if (problems.length) {
     failed = true;

@@ -8,11 +8,11 @@ export function Panel({ title, subtitle, actions, children, id }: {
   id?: string;
 }) {
   return (
-    <section id={id} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+    <section id={id} className="rounded-xl border border-line bg-panel/60 p-5">
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold tracking-wide text-zinc-100 uppercase">{title}</h2>
-          {subtitle && <p className="mt-1 text-sm text-zinc-400">{subtitle}</p>}
+          <h2 className="text-sm font-semibold tracking-wide text-strong uppercase">{title}</h2>
+          {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </header>
@@ -30,9 +30,9 @@ export function Button({ children, onClick, disabled, variant = 'default', title
   id?: string;
 }) {
   const styles = {
-    default: 'border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700',
-    primary: 'border-violet-500/60 bg-violet-600/80 text-white hover:bg-violet-500',
-    danger: 'border-rose-500/60 bg-rose-700/70 text-white hover:bg-rose-600',
+    default: 'border-line-strong bg-raised text-strong hover:bg-raised-strong',
+    primary: 'border-accent-500/60 bg-accent-600/80 text-on-fill hover:bg-accent-500',
+    danger: 'border-danger-500/60 bg-danger-700/70 text-on-fill hover:bg-danger-600',
   }[variant];
   return (
     <button
@@ -50,9 +50,9 @@ export function Button({ children, onClick, disabled, variant = 'default', title
 
 export function Notice({ tone = 'info', children, id }: { tone?: 'info' | 'warn' | 'error'; children: ReactNode; id?: string }) {
   const styles = {
-    info: 'border-sky-700/50 bg-sky-950/40 text-sky-200',
-    warn: 'border-amber-600/50 bg-amber-950/40 text-amber-200',
-    error: 'border-rose-600/60 bg-rose-950/50 text-rose-200',
+    info: 'border-info-700/50 bg-info-950/40 text-info-200',
+    warn: 'border-warn-600/50 bg-warn-950/40 text-warn-200',
+    error: 'border-danger-600/60 bg-danger-950/50 text-danger-200',
   }[tone];
   return <div id={id} role={tone === 'error' ? 'alert' : 'status'} className={`rounded-md border px-3 py-2 text-sm ${styles}`}>{children}</div>;
 }
@@ -60,8 +60,8 @@ export function Notice({ tone = 'info', children, id }: { tone?: 'info' | 'warn'
 export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
   return (
     <div className="min-w-0">
-      <div className="text-xs text-zinc-500" title={hint}>{label}</div>
-      <div className="font-mono text-sm text-zinc-100 [overflow-wrap:anywhere]">{value}</div>
+      <div className="text-xs text-faint" title={hint}>{label}</div>
+      <div className="font-mono text-sm text-strong [overflow-wrap:anywhere]">{value}</div>
     </div>
   );
 }
