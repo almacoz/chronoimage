@@ -236,9 +236,10 @@ export class Runtime {
    * config block written into guest memory before it resumes. The branch
    * shares the chunk store (no chunk is copied), references the parent's
    * snapshots up to the fork point and owns a copy of the effect-log prefix,
-   * so nothing it does can reach the parent or a sibling.
+   * so nothing it does can reach the parent or a sibling. `workFactor`
+   * defaults to the parent's.
    */
-  async fork(step: number, options: { strategy: number; branchId: string }): Promise<Runtime> {
+  async fork(step: number, options: { strategy: number; branchId: string; workFactor?: number }): Promise<Runtime> {
     if (this.busy) throw new RuntimeBusyError();
     const snapshot = this.snapshots.get(step);
     if (!snapshot) throw new RangeError(`No snapshot for step ${step}`);
@@ -246,13 +247,14 @@ export class Runtime {
     const guest = await Guest.instantiate(this.module);
     const engine = new Engine(this.store);
     await engine.restore(snapshot, guest.bytes(), true, options.branchId);
-    guest.configure(options.strategy, this.workFactorValue);
+    const workFactor = options.workFactor ?? this.workFactorValue;
+    guest.configure(options.strategy, workFactor);
     const child = new Runtime(
       {
         module: this.module,
         router: this.router,
         strategy: options.strategy,
-        workFactor: this.workFactorValue,
+        workFactor,
         store: this.store,
         engine,
         log: this.log.prefix(snapshot.effectLogCursor),

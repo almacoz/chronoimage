@@ -84,6 +84,7 @@
   background: #09090b;
   --chrono-flash: #f5f3ff;
   --chrono-flash-glow: rgba(196, 181, 253, 0.9);
+  --chrono-emphasis: #a78bfa;
 }
 
 body {
@@ -98,6 +99,20 @@ body {
 .cell-flash { animation: chrono-flash 700ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .cell-flash { animation: none; }
+}
+
+/* The guided demo outlines the panel where a result appeared (reveal.ts). */
+@keyframes chrono-emphasis {
+  from { outline-color: var(--chrono-emphasis); }
+  to { outline-color: transparent; }
+}
+.ci-emphasis {
+  outline: 3px solid transparent;
+  outline-offset: 4px;
+  animation: chrono-emphasis 2.4s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ci-emphasis { animation: none; outline-color: var(--chrono-emphasis); }
 }
 
 /* ===========================================================================
@@ -124,6 +139,7 @@ body {
   --radius-bar: 0;
   --chrono-flash: #000;
   --chrono-flash-glow: transparent;
+  --chrono-emphasis: #000;
 
   /* Surfaces */
   --color-canvas: #fff;
@@ -303,4 +319,22 @@ body {
 }
 [data-theme='smalltalk'] span.ci-cell {
   outline: 1px solid #000;
+}
+
+/* Emphasis: a dashed frame instead of a fading glow */
+[data-theme='smalltalk'] .ci-emphasis {
+  animation: none;
+  outline: 3px dashed #000;
+}
+
+/* Help buttons and tooltips: framed, square, hard shadow */
+[data-theme='smalltalk'] .ci-help {
+  border: 1px solid #000;
+}
+[data-theme='smalltalk'] .ci-tooltip {
+  border: 2px solid #000;
+  box-shadow: 3px 3px 0 #000;
+}
+[data-theme='smalltalk'] .ci-only {
+  border: 1px dashed #000;
 }

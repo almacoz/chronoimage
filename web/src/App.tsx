@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import type { Remote } from 'comlink';
-import type { AppState, BranchId, ExportedImage, ForkSummary, HeatmapView, InspectView, RuntimeApi } from './runtime/api.js';
+import type { AppState, BranchId, ExportedImage, ForkCoverage, ForkEdit, ForkSummary, HeatmapView, InspectView, RuntimeApi } from './runtime/api.js';
 import { DEFAULT_FORK_STEP } from './runtime/defaults.js';
 import type { RaceResult } from './runtime/race.js';
 import { TOTAL_STEPS } from './ui/constants.js';
 import { ForkView } from './ui/ForkView.js';
 import { GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
+import { Help } from './ui/Help.js';
 import { Header } from './ui/Header.js';
 import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel } from './ui/ImagePanel.js';
@@ -14,6 +15,7 @@ import { Notifier } from './ui/Notifier.js';
 import { Notice, Panel } from './ui/Panel.js';
 import { Button } from './ui/Panel.js';
 import { RecoveryRace } from './ui/RecoveryRace.js';
+import { reveal } from './ui/reveal.js';
 import { Timeline } from './ui/Timeline.js';
 import { Transcript } from './ui/Transcript.js';
 import { useRuntime } from './ui/useRuntime.js';
@@ -33,7 +35,11 @@ export default function App() {
   const [race, setRace] = useState<RaceResult | null>(null);
   const [forkSummary, setForkSummary] = useState<ForkSummary | null>(null);
   const [exported, setExported] = useState<ExportedImage | null>(null);
-  const [strategyB, setStrategyB] = useState(1);
+  const [forkStepChoice, setForkStepChoice] = useState(DEFAULT_FORK_STEP);
+  // Branch B's edit; a null work factor means "same as the main run".
+  const [editStrategy, setEditStrategy] = useState(1);
+  const [editWorkFactor, setEditWorkFactor] = useState<number | null>(null);
+  const [coverage, setCoverage] = useState<{ key: string; value: ForkCoverage } | null>(null);
   const [dragging, setDragging] = useState(false);
   // The UI drives runs one step per Worker call, so Pause only has to stop
   // issuing calls (a long call inside the Worker would not see a pause
@@ -48,6 +54,8 @@ export default function App() {
       return current;
     });
 
+  const mainView = state?.branches[0];
+  const edit: ForkEdit = { strategy: editStrategy, workFactor: editWorkFactor ?? mainView?.workFactor ?? 0 };
   const branch = state?.branches.find(b => b.id === selectedBranch) ?? state?.branches[0] ?? null;
   const running = busy === 'Running' || busy === 'Running both branches';
   const latestStep = branch?.snapshotSteps.at(-1) ?? null;
@@ -84,6 +92,34 @@ export default function App() {
     };
   }, [forked, revision, query]);
 
+  // Demo progress counts from the latest new run or imported image only.
+  const sinceRun = (() => {
+    const t = state?.transcript ?? [];
+    let start = 0;
+    t.forEach((e, i) => { if (e.kind === 'boot' || e.kind === 'import') start = i; });
+    return t.slice(start);
+  })();
+  const has = (kind: string) => sinceRun.some(e => e.kind === kind);
+
+  // In Recorded mode, find out (by running them offline) which configs for B
+  // can be served from the recorded answers. Only while idle, and the Worker
+  // makes measured actions wait for it, so it never overlaps a measurement.
+  const coverageKey = `${sinceRun[0]?.seq ?? -1}:${forkStepChoice}`;
+  const wantCoverage = state?.mode === 'recorded' && !!mainView?.snapshotSteps.includes(forkStepChoice) && busy === null;
+  const haveCoverage = coverage?.key === coverageKey;
+  useEffect(() => {
+    if (!wantCoverage || haveCoverage) return;
+    let alive = true;
+    void query(async api => {
+      const value = await api.forkCoverage(forkStepChoice);
+      if (alive) setCoverage({ key: coverageKey, value });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [wantCoverage, haveCoverage, coverageKey, forkStepChoice, query]);
+  const shownCoverage = haveCoverage ? coverage.value : null;
+
   const shownInspect = inspect && inspect.branch === branchId && inspect.step === step ? inspect : null;
   const shownHeatmap = heatmap && heatmap.branch === branchId && heatmap.step === step ? heatmap : null;
   const shownFork = forked ? forkSummary : null;
@@ -108,46 +144,71 @@ export default function App() {
       setSelectedStep(result.step);
     });
   };
-  // Demo progress counts from the latest new run or imported image only.
-  const sinceRun = (() => {
-    const t = state?.transcript ?? [];
-    let start = 0;
-    t.forEach((e, i) => { if (e.kind === 'boot' || e.kind === 'import') start = i; });
-    return t.slice(start);
-  })();
-  const has = (kind: string) => sinceRun.some(e => e.kind === kind);
+  const forkWithEdit = (api: Remote<RuntimeApi>) => {
+    setForkSummary(null);
+    return api.fork(forkStepChoice, edit);
+  };
+  const afterFork = () => {
+    setSelectedBranch('fork-b');
+    setSelectedStep(null);
+  };
 
   const demo: DemoStep[] = state && main ? [
     {
       id: 'run', title: 'Run', detail: `Run to step ${DEFAULT_FORK_STEP}; a snapshot is taken after every step.`, done: main.step >= DEFAULT_FORK_STEP || has('crash'),
-      run: async () => { await runLoop('Running', api => api.advance(), mainStopped, s => s.branches[0].step >= DEFAULT_FORK_STEP); },
+      run: async () => {
+        await runLoop('Running', api => api.advance(), mainStopped, s => s.branches[0].step >= DEFAULT_FORK_STEP);
+        void reveal('run-panel');
+      },
     },
     {
       id: 'crash', title: 'Crash', detail: `Run to step ${CRASH_STEP_DEMO}, then discard the live instance.`, done: has('crash'),
-      run: async () => { setRace(null); await call('Crashing', api => api.runToAndCrash(Math.max(CRASH_STEP_DEMO, main.step))); },
+      run: async () => {
+        setRace(null);
+        await call('Crashing', api => api.runToAndCrash(Math.max(CRASH_STEP_DEMO, main.step)));
+        void reveal('recover-panel');
+      },
     },
     {
       id: 'race', title: 'Race', detail: 'Cold restart, journal replay and restore, 5 times each.', done: has('race'),
-      run: async () => { await call('Racing', async api => { setRace(await api.race(5)); }); },
+      run: async () => {
+        await call('Racing', async api => { setRace(await api.race(5)); });
+        void reveal('race-results');
+      },
     },
     {
       id: 'proceed', title: 'Proceed', detail: 'Restore the snapshot and run to the final answer.', done: has('restore') && state.crash === null && main.status === 'done',
       run: async () => {
         if (state.crash) await call('Restoring', api => api.resumeFromSnapshot());
         await runLoop('Running', api => api.advance(), mainStopped);
+        void reveal('run-panel');
       },
     },
     {
-      id: 'fork', title: 'Fork', detail: `Fork at step ${DEFAULT_FORK_STEP} into strategy 0 and ${strategyB}; run both.`, done: forked && branchesStopped(state),
+      id: 'fork', title: 'Edit and fork',
+      detail: `Fork at step ${forkStepChoice}; B gets ${edit.strategy !== main.strategy || edit.workFactor !== main.workFactor ? 'your edit' : "A's config"} (strategy ${edit.strategy}, work_factor ${edit.workFactor}). Run both, see the effect.`,
+      done: forked && branchesStopped(state),
       run: async () => {
-        await call('Forking', api => api.fork(DEFAULT_FORK_STEP, strategyB));
-        setSelectedBranch('fork-b');
+        const ok = await call('Forking', async api => {
+          if (state.mode === 'recorded') {
+            const check = await api.forkCoverage(forkStepChoice);
+            const at = check.options.find(o => o.strategy === edit.strategy && o.workFactor === edit.workFactor)?.needsLiveAtStep ?? null;
+            if (at !== null) throw Object.assign(new Error(`This edit asks an unrecorded question at step ${at}. Turn Live on or pick another edit in the Fork panel.`), { name: 'NeedsLive' });
+          }
+          return forkWithEdit(api);
+        });
+        if (!ok) return;
+        afterFork();
         await runLoop('Running both branches', api => api.advanceBranches(), branchesStopped);
+        void reveal('fork-effect');
       },
     },
     {
       id: 'save', title: 'Save image', detail: `Save the main run at step ${CRASH_STEP_DEMO} as a .chrono file.`, done: has('export'),
-      run: async () => { await call('Saving the image', async api => { setExported(await api.exportImage('main', CRASH_STEP_DEMO)); }); },
+      run: async () => {
+        await call('Saving the image', async api => { setExported(await api.exportImage('main', CRASH_STEP_DEMO)); });
+        void reveal('image-section');
+      },
     },
     {
       id: 'move', title: 'Move it', detail: 'Download it, open a private window here, drop the file: the agent resumes at that step.', done: has('import'),
@@ -172,7 +233,7 @@ export default function App() {
         state={state}
         disabled={busyAction}
         onLive={on => void call('Switching mode', api => api.setLive(on))}
-        onWorkFactor={value => void newRun(value)}
+        onWorkFactor={value => { setEditWorkFactor(null); void newRun(value); }}
       />
       {dragging && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent-950/70 text-lg text-accent-100">Drop a .chrono image to resume it</div>
@@ -195,11 +256,11 @@ export default function App() {
               <GuidedDemo steps={demo} busy={busyAction} />
             </Panel>
 
-            <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-              <div className="space-y-6">
+            <div className="grid gap-6 xl:grid-cols-2">
                 <Panel
+                  id="run-panel"
                   title="Run"
-                  subtitle={<>The agent reads <em>Frankenstein</em> in 12 segments into one cumulative term graph and, after each segment, asks an LLM for a one-sentence theme from its current top 10 terms (ranked over everything read so far). A snapshot of its whole {state.chunkCount * state.chunkSize / 1048576} MiB memory is taken after every step.</>}
+                  subtitle={<>The agent reads <em>Frankenstein</em><Help term="text" label="the text the agent reads" /> in 12 segments into one cumulative term graph and, after each segment, asks an LLM for a one-sentence theme from its current top 10 terms (ranked over everything read so far). A snapshot<Help term="snapshot" label="a snapshot" /> of its whole {state.chunkCount * state.chunkSize / 1048576} MiB memory is taken after every step.</>}
                   actions={
                     <>
                       <Button id="run" variant="primary" disabled={busyAction || main.status === 'done' || main.status === 'crashed'} onClick={() => void runLoop('Running', api => api.advance(), mainStopped)}>Run</Button>
@@ -218,7 +279,7 @@ export default function App() {
                         onClick={() => { setSelectedBranch(b.id); setSelectedStep(null); }}
                         className={`rounded-md px-3 py-1 text-sm ${b.id === branch.id ? 'ci-selected bg-raised-strong text-title' : 'text-muted hover:text-body'}`}
                       >
-                        {BRANCH_LABEL[b.id]}{b.id !== 'main' && ` · strategy ${b.strategy}`} <span className="font-mono text-xs text-faint">· {b.status}</span>
+                        {BRANCH_LABEL[b.id]}{b.id !== 'main' && ` · strategy ${b.strategy}`}{b.id === 'fork-b' && (b.strategy !== state.branches[1]?.strategy || b.workFactor !== state.branches[1]?.workFactor) && ' · modified'} <span className="font-mono text-xs text-faint">· {b.status}</span>
                       </button>
                     ))}
                     <span className="ml-auto font-mono text-xs text-faint" id="status">
@@ -238,13 +299,13 @@ export default function App() {
                   />
                 </Panel>
 
-                <Panel title="Crash and recover" subtitle="Discard the live instance at step N, then compare three ways to get the state at N back.">
+                <Panel id="recover-panel" title="Crash and recover" subtitle="Discard the live instance at step N, then compare three ways to get the state at N back.">
                   <div className="space-y-4">
                     <Notifier
                       state={state}
                       busy={busyAction}
                       onProceed={() => void call('Restoring', api => api.resumeFromSnapshot())}
-                      onInspect={() => { setSelectedBranch('main'); setSelectedStep(state.crash!.step); document.getElementById('inspector-panel')?.scrollIntoView({ behavior: 'smooth' }); }}
+                      onInspect={() => { setSelectedBranch('main'); setSelectedStep(state.crash!.step); void reveal('inspector-panel'); }}
                       onAbandon={() => void newRun(state.workFactor)}
                     />
                     <RecoveryRace
@@ -257,34 +318,32 @@ export default function App() {
                     />
                   </div>
                 </Panel>
+            </div>
 
-                <Panel title="Fork" subtitle="Two strategies from the same moment.">
-                  <ForkView
-                    state={state}
-                    summary={shownFork}
-                    busy={busyAction}
-                    strategyB={strategyB}
-                    onFork={() => void call('Forking', async api => { setForkSummary(null); await api.fork(DEFAULT_FORK_STEP, strategyB); setSelectedBranch('fork-b'); setSelectedStep(null); })}
-                    onRun={() => void runLoop('Running both branches', api => api.advanceBranches(), branchesStopped)}
-                  />
-                </Panel>
-              </div>
+            <Panel id="fork-panel" title="Fork" subtitle="Two branches from the same snapshot: A unchanged, B with your edit to its config block.">
+              <ForkView
+                state={state}
+                summary={shownFork}
+                busy={busyAction}
+                forkStep={forkStepChoice}
+                onForkStep={setForkStepChoice}
+                edit={edit}
+                onEdit={next => { setEditStrategy(next.strategy); setEditWorkFactor(next.workFactor); }}
+                coverage={shownCoverage}
+                onFork={() => void call('Forking', forkWithEdit).then(ok => { if (ok) afterFork(); })}
+                onRun={() => void runLoop('Running both branches', api => api.advanceBranches(), branchesStopped).then(() => reveal('fork-effect'))}
+              />
+            </Panel>
 
-              <div className="space-y-6">
-                <Panel id="inspector-panel" title="Inspector" subtitle={`${BRANCH_LABEL[branch.id]}, snapshot after ${step === TOTAL_STEPS ? 'the final answer' : `step ${step ?? '—'}`}`}>
-                  <Inspector
-                    view={shownInspect}
-                    chunkSize={state.chunkSize}
-                    chunkCount={state.chunkCount}
-                    canEdit={branch.id === 'main' && step === DEFAULT_FORK_STEP && !forked}
-                    editStrategy={strategyB}
-                    onEditStrategy={setStrategyB}
-                  />
+            <div className="grid items-start gap-6 xl:grid-cols-2">
+                <Panel collapsible id="inspector-panel" title="Inspector" subtitle={`${BRANCH_LABEL[branch.id]}, snapshot after ${step === TOTAL_STEPS ? 'the final answer' : `step ${step ?? '—'}`}`}>
+                  <Inspector view={shownInspect} chunkSize={state.chunkSize} chunkCount={state.chunkCount} />
                 </Panel>
-                <Panel title="Memory" subtitle={`${state.chunkCount} cells, one per ${state.chunkSize / 1024} KiB chunk, from snapshot manifests`}>
+                <Panel collapsible id="memory-panel" title="Memory" subtitle={`${state.chunkCount} cells, one per ${state.chunkSize / 1024} KiB chunk, from snapshot manifests`}>
+                  <p className="mb-2 text-xs text-faint">Memory heatmap<Help term="heatmap" label="the memory heatmap" /> · one cell per chunk<Help term="chunk" label="a chunk" /></p>
                   <Heatmap view={shownHeatmap} chunkSize={state.chunkSize} />
                 </Panel>
-                <Panel title="Image" subtitle="Save a snapshot as a portable file, or resume from one in any window.">
+                <Panel collapsible id="image-section" title="Image" subtitle="Save a snapshot as a portable file, or resume from one in any window.">
                   <ImagePanel
                     state={state}
                     branch={branch.id}
@@ -295,10 +354,9 @@ export default function App() {
                     onImport={importFile}
                   />
                 </Panel>
-                <Panel title="Transcript" subtitle="What happened in this session, in order, as measured.">
+                <Panel collapsible id="transcript-panel" title="Transcript" subtitle="What happened in this session, in order, as measured.">
                   <Transcript entries={state.transcript} />
                 </Panel>
-              </div>
             </div>
 
             <footer className="ci-footer space-y-1 border-t border-line pt-4 pb-8 text-xs text-faint" id="limits">

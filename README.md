@@ -12,11 +12,11 @@ Built for the Kiroween 2026 Hackathon (Resurrection category). Deployment instru
 
 1. **Run.** The agent reads *Frankenstein* in 12 segments into one cumulative term graph. After each segment it asks an LLM for a one-sentence theme from its current top 10 terms, ranked with integer arithmetic over everything read so far. A snapshot is taken after every step; the timeline shows each step's compute time and how many chunks changed.
 2. **Crash and recover.** Discard the live instance at any step. A notifier lists what survived (chunk store, snapshots, effect log). Race three recoveries, 5 repetitions each by default, with median, range and a state-hash check against the uninterrupted run: cold restart, journal replay, and ChronoImage restore.
-3. **Fork.** From the snapshot at step 6, branch A keeps its strategy and branch B gets another one written into its config block (editable in the Inspector). Both run side by side; the page shows each branch's top 10 terms and answers, and how many chunks they still share.
-4. **Inspect.** The Inspector reads the agent's state block and config block from any snapshot. The memory heatmap shows all 2,048 chunks, the ones that changed in the selected step, and shared versus diverged chunks between branches. The Transcript logs every step, crash, race, fork and image, as measured.
+3. **Edit and fork.** Choose the fork step (default 6) and edit branch B's config block: strategy 0 or 1, work factor 100, 250, 500 or 1000. Branch A is the unedited control. After both branches run, an *Effect of your edit* panel shows, all computed from the two branches' snapshots: whether A's final memory hash equals the main run's (the control check), the edit itself, in how many remaining steps the top 10 lists differ and which terms entered or left, the first answer that differs, how many chunks differ at the end, and the measured compute of each branch. An edit to the same values reports "no effect" with zero counts. In Recorded mode, only the edits that can run on the recorded answers are enabled; the page finds out by running each one offline.
+4. **Inspect.** The Inspector reads the agent's state block and config block from any snapshot. The memory heatmap shows all 2,048 chunks, the ones that changed in the selected step, and shared versus diverged chunks between branches. The Transcript logs every step, crash, race, fork and image, as measured. These panels, and the Image panel, start collapsed; the guided demo opens what it needs.
 5. **Move it.** Save any snapshot as a `.chrono` image, open a private window, drop the file: the agent resumes at that step and the page shows the measured restore time.
 
-A **Guided demo** strip at the top performs these operations in order; every button runs the real operation.
+A **Guided demo** strip at the top performs these operations in order; every button runs the real operation, then scrolls to the panel where the result appears and outlines it briefly. A "?" next to each term (snapshot, chunk, fork, config block, work factor, Recorded versus Live, and others) opens a one-line explanation; it works with the keyboard and screen readers. The page is marked `translate="no"` so browsers do not machine-translate the measured values and labels.
 
 ---
 
@@ -34,13 +34,16 @@ All figures are measured by the app or by the gates recorded in [design.md](.kir
 | Portable `.chrono` image of one snapshot | 224.0 KiB (step 1) to 469.9 KiB (final answer); step 9: 409.6 KiB |
 | Recovering step 9, one UI race (n = 5) | cold restart 314.0 ms, journal replay 312.7 ms, restore 2.4 ms; all 15 state hashes matched |
 | What a real cold restart would also re-spend at step 9 | 11.14 s of LLM wait, 485 input + 203 output tokens, derived from the recorded values |
+| Fork edit: B's strategy 0 → 1 at step 6 | top 10 lists differ in 7 of 7 steps; first differing answer delivered at step 8; 4 chunks (16.0 KiB) differ at the end; A's final hash equals the main run's |
+| Fork edit: B's work factor 500 → 1000 at step 6 (strategy 0) | top 10 lists and answers identical in all 7 steps; 196 chunks differ at the end; B's guest compute 615 ms vs A's 331 ms (Node) |
+| Offline check of the 8 configs B can get, fork at step 6 | 1.65–1.69 s in total (two runs) |
 
 Two of these are worth reading carefully:
 
 - **Snapshots are not small.** Each step changes about 1 MiB of the agent's memory, and the page says so step by step. What makes them practical is that capturing and restoring are cheap, not that they are tiny.
 - **The image is not the delta.** A `.chrono` file holds one snapshot's distinct non-zero chunks, gzip-compressed (the memory is mostly sparse tables), plus the effect log; the per-step delta counts changed 4 KiB chunks in the in-memory store, uncompressed. The page shows both, separately.
 
-Cold restart and journal replay take about the same compute time; the difference is the LLM wait and tokens a real cold restart pays for, which the page shows as derived from recorded values. After a fork the branches share most of their memory (2,044 of 2,048 chunks at the final answer): both read the same text into the same term graph, and only ranking, questions, answers and the config block differ.
+Cold restart and journal replay take about the same compute time; the difference is the LLM wait and tokens a real cold restart pays for, which the page shows as derived from recorded values. After a fork the branches share most of their memory (2,044 of 2,048 chunks at the final answer): both read the same text into the same term graph, and only ranking, questions, answers and the config block differ. A work-factor edit changes more memory (more propagation rounds change the scores) but not the strategy-0 ranking, so the questions and answers stay the same.
 
 ---
 
@@ -57,8 +60,9 @@ Use the latest Chrome, Edge or Firefox. The app needs a secure context (https or
 ```bash
 npm test              # unit + property tests against the real agent.wasm; the demo path offline
 npm run smoke:guest   # guest ABI, counters per step, strategies, determinism
-npm run check:ui      # production build in headless Chrome: run, pause, crash, race, fork,
-                      # heatmap, image save, resume in a fresh browser context, guided demo
+npm run check:ui      # production build in headless Chrome: run, pause, crash, race, fork edits and
+                      # their effect, heatmap, image save, resume in a fresh browser context, guided
+                      # demo, collapsed panels, tooltips, translate="no"; check:ui:smalltalk for the theme
 npm run gate1         # capture-cost measurement (Node)
 npm run gate2         # per-step compute vs work factor (Node); gate2:browser for Chrome
 npm run build         # web app → web/dist
@@ -72,6 +76,8 @@ Property-based tests (fast-check + Vitest) check four properties against the rea
 The app starts in **Recorded** mode with Live off. Recorded serves 18 real answers captured once from the live provider (`qwen/qwen3.8-flash` via OpenRouter, Dec 2, 2026), stored with model, provider, usage, cost, latency and date in `web/public/fixtures/recorded.json`. They cover the default path fully offline: the base run, a crash at any step, and the fork at step 6 into both strategies.
 
 They are valid only for the frozen agent module (git tag `guest-frozen`). At another work factor the page runs the path offline first and names the step that would need Live: work factors 100, 250 and 1000 are fully covered; at 1 and 10 the strategy-1 branch needs Live from step 8.
+
+For a fork edit, the page runs each of the 8 configs B can get offline from the chosen snapshot and disables the ones that need Live, with the step. Measured from the main run at work factor 500: at fork step 6, strategy 0 runs offline at every offered work factor and strategy 1 only at 500 (100, 250 and 1000 need Live from step 8); at fork step 3, strategy 1 needs Live from step 5 at every work factor; at fork step 9, strategy 1 runs offline at 500.
 
 Live is optional. Locally, copy `.env.example` to `.env.local` at the repository root (gitignored) and set `LLM_API_KEY` and `LLM_MODEL`; `npm run dev` serves `/api/llm` from the same handler that runs on Vercel. `npm run record:fixtures` re-records the fixtures through it (real calls).
 
@@ -114,7 +120,7 @@ Add `?theme=smalltalk` to the URL, or use the theme button in the header, for a 
 - Snapshots and images restore only into the same agent module (its SHA-256 must match).
 - The store and the effect log live in the tab's memory and are lost on reload; save a `.chrono` image to keep a snapshot.
 - Fixed 8 MiB memory, no growth; one effect kind (`llm`).
-- Recorded answers exist for the frozen module, the work factors listed above and the fork at step 6; anything else needs Live.
+- Recorded answers exist for the frozen module, the work factors listed above and the fork at step 6; anything else needs Live. The fork panel says which edits those are.
 - An image carries the effect log up to its step; after resuming, later answers come from the recording or from Live.
 - No benchmark page: the planned benchmark sweep (Requirement 9) was cut in favour of repetitions in the recovery race.
 - Measured on one machine; other hardware gives other numbers, which the page measures again.

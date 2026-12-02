@@ -149,6 +149,8 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir }
   await h.waitFor('inspector at 6', "document.getElementById('inspector-panel')?.textContent.includes('snapshot after step 6') && !!document.getElementById('config-block')");
   await h.waitFor('heatmap', "document.querySelectorAll('#heatmap [data-kind]').length === 2048");
   await capture('run', await panelOf('run', 'run'));
+  // Inspector, Memory, Image and Transcript are collapsed by default; open them to capture their contents.
+  await h.evaluate(`(() => { document.querySelectorAll('details').forEach(d => { d.open = true; }); return true; })()`);
   await capture('inspector', '#inspector-panel');
   await capture('heatmap', await panelOf('heatmap', 'heatmap'));
 
@@ -166,11 +168,12 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir }
   await h.waitFor('ready at 9', "document.getElementById('status')?.textContent.includes('ready, step 9')");
   await h.click('#run');
   await h.waitFor('done again', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
+  await h.waitFor('fork enabled', "!document.getElementById('fork-button').disabled", 60_000);
   await h.click('#fork-button');
   await h.waitFor('forked', "document.querySelectorAll('#fork [data-branch]').length === 2");
   await h.click('#run-branches');
   await h.waitFor('branches done', "[...document.querySelectorAll('#fork [data-branch]')].every(c => c.textContent.includes('· done ·'))", 120_000);
-  await h.waitFor('sharing line', "!!document.getElementById('fork-sharing')");
+  await h.waitFor('effect panel', "!!document.getElementById('fork-effect')");
   await capture('fork', await panelOf('fork', 'fork'));
 
   page.ws.close();

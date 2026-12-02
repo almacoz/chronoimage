@@ -1,28 +1,23 @@
 import type { InspectView } from '../runtime/api.js';
 import { bytes, int, ms, NA, usd } from './format.js';
+import { Help } from './Help.js';
 import { Stat } from './Panel.js';
 
 /**
  * Smalltalk-style Inspector over one snapshot: the guest's state block and
  * config block as captured, plus that step's telemetry (Requirement 6.4).
- * On the main run the config block's strategy can be edited for the fork's
- * branch B; the edit is marked as not part of the snapshot.
+ * Branch B's config is edited in the Fork panel.
  */
-export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStrategy, canEdit }: {
+export function Inspector({ view, chunkSize, chunkCount }: {
   view: InspectView | null;
   chunkSize: number;
   chunkCount: number;
-  /** Pending value for branch B's config block, or null when not editing. */
-  editStrategy: number | null;
-  onEditStrategy: (value: number) => void;
-  canEdit: boolean;
 }) {
   if (!view) return <p className="text-sm text-faint">Run a step and select it on the timeline to inspect its snapshot.</p>;
   const { state, record, config } = view;
   const capture = record?.capture;
   const consumed = record?.consumed ?? null;
   const rankLabel = config.strategy === 0 ? 'degree' : 'score';
-  const modified = editStrategy !== null && editStrategy !== config.strategy;
   return (
     <div className="space-y-5" id="inspector">
       <div className="grid gap-5 lg:grid-cols-2">
@@ -57,31 +52,10 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
         </div>
 
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-muted uppercase">Config block</h3>
+          <h3 className="mb-2 text-xs font-semibold text-muted uppercase">Config block<Help term="config" label="the config block" /></h3>
           <div className="grid grid-cols-2 gap-3 rounded-md border border-line p-3" id="config-block">
             <Stat label="strategy (in snapshot)" value={`${config.strategy} · ranks by ${rankLabel}`} />
             <Stat label="work_factor (in snapshot)" value={int(config.workFactor)} />
-            {canEdit && editStrategy !== null && (
-              <div className="col-span-2">
-                <label className="flex flex-wrap items-center gap-2 text-sm text-label">
-                  Branch B strategy when forking here
-                  <select
-                    id="edit-strategy"
-                    className={`rounded-md border px-2 py-1 font-mono text-sm ${modified ? 'ci-tone-warn border-warn-500 bg-warn-950/40 text-warn-200' : 'border-line-strong bg-panel text-strong'}`}
-                    value={editStrategy}
-                    onChange={e => onEditStrategy(Number(e.target.value))}
-                  >
-                    <option value={0}>0 · degree</option>
-                    <option value={1}>1 · propagated score</option>
-                  </select>
-                </label>
-                <p id="config-modified" className={`mt-1 text-xs ${modified ? 'text-warn-300' : 'text-faint'}`}>
-                  {modified
-                    ? `Modified: not in the snapshot. Fork writes strategy ${editStrategy} into branch B's config block before it resumes; branch A keeps ${config.strategy}.`
-                    : `Same as the snapshot: both branches would continue identically (a determinism check).`}
-                </p>
-              </div>
-            )}
           </div>
         </div>
       </div>

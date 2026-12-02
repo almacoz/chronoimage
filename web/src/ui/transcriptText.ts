@@ -27,7 +27,7 @@ export function describeEntry(entry: TranscriptEntry): { text: string; tone: 'pl
     case 'restore':
       return { text: `restored snapshot ${entry.step} into a fresh instance in ${ms(entry.restoreMs, 2)}`, tone: 'event' };
     case 'fork':
-      return { text: `fork at step ${entry.step}: A strategy ${entry.strategies[0]}, B strategy ${entry.strategies[1]}`, tone: 'event' };
+      return { text: `fork at step ${entry.step}: A strategy ${entry.strategies[0]}, work factor ${entry.workFactors[0]}; B strategy ${entry.strategies[1]}, work factor ${entry.workFactors[1]}`, tone: 'event' };
     case 'export':
       return { text: `saved image of ${BRANCH[entry.branch]} step ${entry.step}: ${bytes(entry.imageBytes)} in ${ms(entry.timeMs)}`, tone: 'event' };
     case 'import':

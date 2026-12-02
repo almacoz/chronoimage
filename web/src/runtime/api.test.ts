@@ -4,6 +4,7 @@
  * resume, fork, run branches, inspect, heatmap) offline.
  */
 import { readFile } from 'node:fs/promises';
+import fc from 'fast-check';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../engine/chunk.js';
 import { createRuntimeApi, type ApiEvent, type Loaders } from './api.js';
@@ -188,12 +189,12 @@ describe('Runtime API', () => {
     expect((await api.inspect('main', 6)).config).toEqual({ strategy: 0, workFactor: DEFAULT_WORK_FACTOR });
 
     // Editing B's strategy to the snapshot's own value: identical continuations give identical results.
-    await api.fork(DEFAULT_FORK_STEP, 0);
+    await api.fork(DEFAULT_FORK_STEP, { strategy: 0 });
     const state = await api.runBranches();
     expect(state.branches.slice(1).map(b => b.strategy)).toEqual([0, 0]);
     expect(await api.memoryHash('fork-a')).toBe(await api.memoryHash('fork-b'));
     expect((await api.forkSummary()).diverged).toBe(0);
-    await expect(api.fork(DEFAULT_FORK_STEP, 2)).rejects.toMatchObject({ name: 'InvalidAction' });
+    await expect(api.fork(DEFAULT_FORK_STEP, { strategy: 2 })).rejects.toMatchObject({ name: 'InvalidAction' });
 
     const kinds = state.transcript.map(e => e.kind);
     expect(kinds[0]).toBe('boot');
@@ -201,6 +202,69 @@ describe('Runtime API', () => {
     const final = state.transcript.find(e => e.kind === 'step' && e.branch === 'main' && e.final);
     expect(final).toMatchObject({ step: 13 });
     expect(state.transcript.every((e, i, all) => i === 0 || e.seq > all[i - 1].seq)).toBe(true);
+  }, 120_000);
+
+  it('edit and see the effect: A reproduces the main run, a strategy edit differs, an identical edit has no effect', async () => {
+    const api = createRuntimeApi(loaders());
+    await api.boot();
+    await api.run();
+    const mainHash = await api.memoryHash('main');
+
+    await api.fork(DEFAULT_FORK_STEP, { strategy: 1 });
+    await api.runBranches();
+    let effect = (await api.forkSummary()).effect!;
+    expect(effect.control).toEqual({ aHash: mainHash, mainHash, matches: true });
+    expect(effect.changes).toEqual([{ field: 'strategy', from: 0, to: 1 }]);
+    expect(effect.steps.map(s => s.step)).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(effect.topDifferSteps).toBeGreaterThan(0);
+    expect(effect.entered.length).toBe(effect.left.length);
+    expect(effect.firstAnswerDiffStep).not.toBeNull();
+    expect(effect.divergedChunks).toBeGreaterThan(0);
+    expect(effect.divergedBytes).toBe(effect.divergedChunks * 4096);
+    expect(effect.computeMs.a).toBeGreaterThan(0);
+    expect(effect.computeMs.b).toBeGreaterThan(0);
+
+    await api.fork(DEFAULT_FORK_STEP, { strategy: 0, workFactor: DEFAULT_WORK_FACTOR });
+    await api.runBranches();
+    effect = (await api.forkSummary()).effect!;
+    expect(effect.changes).toEqual([]);
+    expect(effect).toMatchObject({ topDifferSteps: 0, entered: [], left: [], firstAnswerDiffStep: null, divergedChunks: 0 });
+    expect(effect.control.matches).toBe(true);
+  }, 120_000);
+
+  it('property: branch A with an unchanged config ends with the main run\'s final memory hash, from any fork step', async () => {
+    const api = createRuntimeApi(loaders());
+    await api.boot();
+    await api.run();
+    const mainHash = await api.memoryHash('main');
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 12 }), async step => {
+        await api.fork(step, { strategy: 0 });
+        await api.runBranches();
+        const { effect } = await api.forkSummary();
+        expect(effect!.control).toEqual({ aHash: mainHash, mainHash, matches: true });
+        expect(effect!.divergedChunks).toBe(0);
+      }),
+      { numRuns: 4 },
+    );
+  }, 180_000);
+
+  it('offline check of B configs: runs each one with no network and reports where Live is needed', async () => {
+    const api = createRuntimeApi(loaders());
+    await api.boot();
+    await expect(api.forkCoverage(DEFAULT_FORK_STEP)).rejects.toMatchObject({ name: 'InvalidAction' });
+    await api.run();
+    const storeBefore = (await api.getState()).store;
+    const coverage = await api.forkCoverage(DEFAULT_FORK_STEP);
+    const at = (strategy: number, workFactor: number) => coverage.options.find(o => o.strategy === strategy && o.workFactor === workFactor)?.needsLiveAtStep;
+    expect(coverage.options).toHaveLength(8);
+    // The recordings cover the base run (strategy 0) and the strategy 1 branch forked at step 6, both at wf 500.
+    expect(at(0, DEFAULT_WORK_FACTOR)).toBeNull();
+    expect(at(1, DEFAULT_WORK_FACTOR)).toBeNull();
+    for (const o of coverage.options) if (o.needsLiveAtStep !== null) expect(o.needsLiveAtStep).toBeGreaterThan(DEFAULT_FORK_STEP);
+    expect(await api.forkCoverage(DEFAULT_FORK_STEP)).toBe(coverage); // cached for this run
+    // The check uses private stores: the real chunk store is unchanged.
+    expect((await api.getState()).store).toEqual(storeBefore);
   }, 120_000);
 
   it('refuses to race before a crash and to fork before reaching the fork point', async () => {

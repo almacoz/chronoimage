@@ -7,9 +7,9 @@
  * chunk store and the effect log survive a crash.
  */
 
-import { CHUNK_SIZE } from '../engine/chunk.js';
+import { CHUNK_SIZE, ChunkStore, sha256Hex } from '../engine/chunk.js';
 import type { RestoreTelemetry } from '../engine/engine.js';
-import { DEFAULT_FORK_STEP, DEFAULT_STRATEGY, DEFAULT_WORK_FACTOR } from './defaults.js';
+import { DEFAULT_FORK_STEP, DEFAULT_STRATEGY, DEFAULT_WORK_FACTOR, FORK_WORK_FACTOR_CHOICES } from './defaults.js';
 import {
   EffectRouter,
   LiveExecutor,
@@ -59,7 +59,7 @@ export type TranscriptEntry = { seq: number; at: number } & (
   | { kind: 'crash'; step: number }
   | { kind: 'race'; step: number; repetitions: number; medians: Record<string, number>; hashFailures: number }
   | { kind: 'restore'; step: number; restoreMs: number }
-  | { kind: 'fork'; step: number; strategies: [number, number] }
+  | { kind: 'fork'; step: number; strategies: [number, number]; workFactors: [number, number] }
   | { kind: 'export'; branch: BranchId; step: number; imageBytes: number; timeMs: number }
   | { kind: 'import'; step: number; imageBytes: number; restoreMs: number }
   | { kind: 'mode'; mode: Mode; reason: string | null }
@@ -71,6 +71,7 @@ const TRANSCRIPT_LIMIT = 300;
 export interface BranchView {
   id: BranchId;
   strategy: number;
+  workFactor: number;
   status: RunStatus;
   step: number;
   effectCursor: number;
@@ -94,6 +95,44 @@ export interface RecordedCoverage {
   baseNeedsLiveAtStep: number | null;
   forkStrategy1NeedsLiveAtStep: number | null;
   checkMs: number;
+}
+
+/** Branch B's config: what the Fork panel lets you edit. */
+export interface ForkEdit {
+  strategy: number;
+  workFactor: number;
+}
+
+/**
+ * Which configs for branch B, forked at `step`, run fully offline (Recorded
+ * mode). Found by running each one from the main run's snapshot with no
+ * network; nothing is estimated.
+ */
+export interface ForkCoverage {
+  step: number;
+  options: Array<ForkEdit & { needsLiveAtStep: number | null }>;
+  checkMs: number;
+}
+
+/** What the edit to branch B changed, computed from the two branches' snapshots. */
+export interface ForkEffect {
+  forkStep: number;
+  finalStep: number;
+  changes: Array<{ field: 'strategy' | 'work_factor'; from: number; to: number }>;
+  /** Branch A (unedited) against the main run at the same step. */
+  control: { aHash: string; mainHash: string | null; matches: boolean | null };
+  /** Per step after the fork: top 10 of each branch, in rank order. */
+  steps: Array<{ step: number; topA: string[]; topB: string[]; topDiffers: boolean; answerDiffers: boolean }>;
+  topDifferSteps: number;
+  /** At the final step: terms only in B's top 10 (entered) and only in A's (left). */
+  entered: string[];
+  left: string[];
+  /** First step whose delivered answer differs, or null. */
+  firstAnswerDiffStep: number | null;
+  divergedChunks: number;
+  divergedBytes: number;
+  /** Measured guest compute after the fork, per branch. */
+  computeMs: { a: number; b: number };
 }
 
 export interface FixtureInfo {
@@ -143,12 +182,14 @@ export interface InspectView {
 
 export interface ForkSummary {
   step: number;
-  branches: Array<{ id: BranchId; strategy: number; step: number; state: GuestState; answers: Array<{ seq: number; response: string; origin: string }> }>;
+  branches: Array<{ id: BranchId; strategy: number; workFactor: number; step: number; state: GuestState; answers: Array<{ seq: number; response: string; origin: string }> }>;
   chunkCount: number;
   chunkSize: number;
   /** Latest snapshots of the two branches compared chunk by chunk. */
   shared: number;
   diverged: number;
+  /** Set once both branches have finished. */
+  effect: ForkEffect | null;
 }
 
 export interface HeatmapView {
@@ -191,8 +232,13 @@ export interface RuntimeApi {
   runToAndCrash(step: number): Promise<AppState>;
   race(repetitions?: number): Promise<RaceResult>;
   resumeFromSnapshot(): Promise<{ state: AppState; telemetry: RestoreTelemetry }>;
-  /** Branch A keeps the snapshot's config; branch B gets `strategyB` written into its config block. */
-  fork(step?: number, strategyB?: number): Promise<AppState>;
+  /**
+   * Branch A keeps the snapshot's config; branch B gets `edit` written into
+   * its config block (default: the other strategy, same work factor).
+   */
+  fork(step?: number, edit?: Partial<ForkEdit>): Promise<AppState>;
+  /** Run every offered config for B offline from the snapshot at `step`. Cached per run. */
+  forkCoverage(step: number): Promise<ForkCoverage>;
   forkSummary(): Promise<ForkSummary>;
   runBranches(): Promise<AppState>;
   /** One step on every branch that is not finished, concurrently. */
@@ -235,6 +281,10 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   let imported: AppState['imported'] = null;
   let transcript: TranscriptEntry[] = [];
   let transcriptSeq = 0;
+  // Offline coverage checks, cached per run; measuring actions wait for a
+  // running check so it never overlaps a measured time.
+  let coverageCache = new Map<number, Promise<ForkCoverage>>();
+  let checking: Promise<unknown> = Promise.resolve();
   const t0 = performance.now();
   const note = (entry: TranscriptInput) => {
     transcript.push({ ...entry, seq: transcriptSeq++, at: performance.now() - t0 } as TranscriptEntry);
@@ -277,15 +327,13 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         return `Responses were recorded at work factor ${info.workFactor}. At ${workFactor} the main run and crash recovery work offline, but the strategy 1 branch forked at step ${info.forkStep} asks an unrecorded question at step ${coverage.forkStrategy1NeedsLiveAtStep}; from there it needs Live.`;
       }
     }
-    if (forkStep !== null && info.forkStep !== null && forkStep !== info.forkStep) {
-      return `Responses were recorded for a fork at step ${info.forkStep}. The strategy 1 branch forked at step ${forkStep} needs Live.`;
-    }
     return null;
   };
 
   const view = (runtime: Runtime, id: BranchId): BranchView => ({
     id,
     strategy: runtime.strategy,
+    workFactor: runtime.workFactor,
     status: runtime.status,
     step: runtime.step,
     effectCursor: runtime.effectCursor,
@@ -322,6 +370,86 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     return { workFactor, baseNeedsLiveAtStep, forkStrategy1NeedsLiveAtStep, checkMs: performance.now() - t0 };
   };
 
+  /**
+   * For each offered config of B (and A's own), restore the main run's
+   * snapshot at `step` into a private store and run it to the end with no
+   * network. Each config gets a fresh copy so nothing reaches the real store.
+   */
+  const checkForkCoverage = async (step: number): Promise<ForkCoverage> => {
+    await checking.catch(() => undefined);
+    const t = performance.now();
+    const rt = requireMain();
+    const snapshot = rt.snapshot(step);
+    if (!snapshot) throw new InvalidActionError(`Run the agent to step ${step} before checking a fork there`);
+    const own = rt.configAt(step);
+    const configs: ForkEdit[] = [];
+    for (const strategy of [0, 1]) {
+      for (const wf of [...new Set([...FORK_WORK_FACTOR_CHOICES, own.workFactor])].sort((x, y) => x - y)) configs.push({ strategy, workFactor: wf });
+    }
+    const offline = new EffectRouter(recorded!, null);
+    const options: ForkCoverage['options'] = [];
+    for (const config of configs) {
+      const store = new ChunkStore();
+      await Promise.all([...new Set(snapshot.chunkHashes)].map(h => {
+        const chunk = rt.chunkStore.get(h);
+        return chunk ? store.put(chunk) : null;
+      }));
+      const { runtime: base } = await Runtime.fromSnapshot({
+        module: module!, router: offline, store, snapshot, log: rt.effectLog.prefix(snapshot.effectLogCursor),
+        strategy: own.strategy, workFactor: own.workFactor, branchId: 'coverage',
+      });
+      const branch = await base.fork(step, { ...config, branchId: 'coverage-b' });
+      let needsLiveAtStep: number | null = null;
+      try {
+        await branch.run();
+      } catch {
+        needsLiveAtStep = branch.step + 1;
+      }
+      options.push({ ...config, needsLiveAtStep });
+    }
+    return { step, options, checkMs: performance.now() - t };
+  };
+
+  /** Effect of B's edit, from snapshots and measured step records only. */
+  const forkEffect = async (a: Runtime, b: Runtime, step: number): Promise<ForkEffect> => {
+    const rt = requireMain();
+    const finalStep = Math.min(a.step, b.step);
+    const ca = a.configAt(a.step);
+    const cb = b.configAt(b.step);
+    const changes: ForkEffect['changes'] = [];
+    if (ca.strategy !== cb.strategy) changes.push({ field: 'strategy', from: ca.strategy, to: cb.strategy });
+    if (ca.workFactor !== cb.workFactor) changes.push({ field: 'work_factor', from: ca.workFactor, to: cb.workFactor });
+    const aHash = await sha256Hex(a.snapshotMemory(a.step));
+    const mainHash = rt.snapshot(a.step) ? await sha256Hex(rt.snapshotMemory(a.step)) : null;
+    const answer = (r: Runtime, s: number) => r.stepRecords().filter(x => x.step === s).at(-1)?.consumed?.response ?? null;
+    const steps: ForkEffect['steps'] = [];
+    for (let s = step + 1; s <= finalStep; s++) {
+      const topA = a.stateAt(s).topTerms.map(t => t.term);
+      const topB = b.stateAt(s).topTerms.map(t => t.term);
+      steps.push({ step: s, topA, topB, topDiffers: topA.join('\n') !== topB.join('\n'), answerDiffers: answer(a, s) !== answer(b, s) });
+    }
+    const last = steps.at(-1);
+    const sa = a.snapshot(a.step)!;
+    const sb = b.snapshot(b.step)!;
+    let divergedChunks = 0;
+    for (let i = 0; i < sa.chunkHashes.length; i++) if (sa.chunkHashes[i] !== sb.chunkHashes[i]) divergedChunks++;
+    const compute = (r: Runtime) => r.stepRecords().filter(x => x.step > step).reduce((sum, x) => sum + x.computeMs, 0);
+    return {
+      forkStep: step,
+      finalStep,
+      changes,
+      control: { aHash, mainHash, matches: mainHash === null ? null : aHash === mainHash },
+      steps,
+      topDifferSteps: steps.filter(x => x.topDiffers).length,
+      entered: last ? last.topB.filter(t => !last.topA.includes(t)) : [],
+      left: last ? last.topA.filter(t => !last.topB.includes(t)) : [],
+      firstAnswerDiffStep: steps.find(x => x.answerDiffers)?.step ?? null,
+      divergedChunks,
+      divergedBytes: divergedChunks * CHUNK_SIZE,
+      computeMs: { a: compute(a), b: compute(b) },
+    };
+  };
+
   const state = (): AppState => {
     const rt = requireMain();
     return {
@@ -353,6 +481,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
 
   /** Run an action; note a failure in the transcript; publish state afterwards. */
   const act = async <T>(action: () => Promise<T>): Promise<T> => {
+    await checking.catch(() => undefined);
     try {
       return await action();
     } catch (error) {
@@ -412,6 +541,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       forkStep = null;
       crash = null;
       imported = null;
+      coverageCache = new Map();
       const info = fixtureInfo();
       coverage = info.entries > 0 && info.moduleMatches && info.workFactor !== workFactor ? await checkCoverage() : null;
       note({ kind: 'boot', workFactor, mode: router!.mode });
@@ -456,6 +586,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       });
     },
     async race(repetitions) {
+      await checking.catch(() => undefined);
       const rt = requireMain();
       if (!crash) throw new InvalidActionError('Crash the run first');
       const result = await runRace(rt, {
@@ -484,24 +615,37 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         return { state: state(), telemetry };
       });
     },
-    fork(step = DEFAULT_FORK_STEP, strategyB) {
+    fork(step = DEFAULT_FORK_STEP, edit = {}) {
       return act(async () => {
         const rt = requireMain();
         if (!rt.snapshot(step)) throw new InvalidActionError(`Run the agent to step ${step} before forking there`);
-        const strategyA = rt.configAt(step).strategy;
-        const b = strategyB ?? (strategyA === 0 ? 1 : 0);
-        if (b !== 0 && b !== 1) throw new InvalidActionError('Strategy must be 0 or 1');
+        const a = rt.configAt(step);
+        const b: ForkEdit = { strategy: edit.strategy ?? (a.strategy === 0 ? 1 : 0), workFactor: edit.workFactor ?? a.workFactor };
+        if (b.strategy !== 0 && b.strategy !== 1) throw new InvalidActionError('Strategy must be 0 or 1');
+        if (!Number.isInteger(b.workFactor) || b.workFactor < 1 || b.workFactor > 100_000) {
+          throw new InvalidActionError('Work factor must be an integer between 1 and 100000');
+        }
         for (const branch of branches) branch.pause();
         const [forkA, forkB] = await Promise.all([
-          rt.fork(step, { strategy: strategyA, branchId: 'fork-a' }),
-          rt.fork(step, { strategy: b, branchId: 'fork-b' }),
+          rt.fork(step, { strategy: a.strategy, workFactor: a.workFactor, branchId: 'fork-a' }),
+          rt.fork(step, { ...b, branchId: 'fork-b' }),
         ]);
         branches = [forkA, forkB];
         branches.forEach(watch);
         forkStep = step;
-        note({ kind: 'fork', step, strategies: [strategyA, b] });
+        note({ kind: 'fork', step, strategies: [a.strategy, b.strategy], workFactors: [a.workFactor, b.workFactor] });
         return state();
       });
+    },
+    forkCoverage(step) {
+      let cached = coverageCache.get(step);
+      if (!cached) {
+        cached = checkForkCoverage(step);
+        coverageCache.set(step, cached);
+        checking = cached;
+        cached.catch(() => coverageCache.delete(step));
+      }
+      return cached;
     },
     async forkSummary() {
       if (branches.length !== 2 || forkStep === null) throw new InvalidActionError('Fork first');
@@ -516,9 +660,11 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         chunkSize: CHUNK_SIZE,
         shared: a.chunkHashes.length - diverged,
         diverged,
+        effect: left.status === 'done' && right.status === 'done' ? await forkEffect(left, right, forkStep) : null,
         branches: branches.map(rt => ({
           id: rt.branch as BranchId,
           strategy: rt.strategy,
+          workFactor: rt.workFactor,
           step: rt.step,
           state: rt.stateAt(rt.step),
           answers: rt.effectLog.toArray().filter(e => e.seq >= rt.snapshot(forkStep!)!.effectLogCursor).map(e => ({ seq: e.seq, response: e.response, origin: e.origin })),
@@ -607,6 +753,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       crash = null;
       workFactor = image.header.workFactor;
       coverage = null;
+      coverageCache = new Map();
       imported = { step: image.header.step, createdAt: image.header.createdAt, imageBytes: image.telemetry.imageBytes, restoreMs };
       note({ kind: 'import', step: image.header.step, imageBytes: image.telemetry.imageBytes, restoreMs });
       return { state: publish(), step: image.header.step, createdAt: image.header.createdAt, image: image.telemetry, restoreMs };

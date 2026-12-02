@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AppState, BranchId, ExportedImage } from '../runtime/api.js';
 import { bytes, ms } from './format.js';
+import { Help } from './Help.js';
 import { Button, Notice, Stat } from './Panel.js';
 
 /**
@@ -50,7 +51,7 @@ export function ImagePanel({ state, branch, step, busy, exported, onExport, onIm
             e.target.value = '';
           }}
         />
-        <span className="text-xs text-faint">or drop a .chrono file anywhere on this page, also in a private window.</span>
+        <span className="text-xs text-faint">or drop a .chrono file<Help term="image" label="a .chrono image" /> anywhere on this page, also in a private window.</span>
       </div>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

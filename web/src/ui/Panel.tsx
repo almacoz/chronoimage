@@ -1,19 +1,41 @@
 import type { ReactNode } from 'react';
 
-export function Panel({ title, subtitle, actions, children, id }: {
+/**
+ * A titled panel. `collapsible` renders it as a native <details> (closed by
+ * default; <summary> is keyboard operable) so secondary panels stay out of
+ * the way until the user or the guided demo opens them (see reveal.ts).
+ */
+export function Panel({ title, subtitle, actions, children, id, collapsible }: {
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   id?: string;
+  collapsible?: boolean;
 }) {
+  const heading = (
+    <div>
+      <h2 className="ci-title text-sm font-semibold tracking-wide text-strong uppercase">{title}</h2>
+      {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+    </div>
+  );
+  if (collapsible) {
+    return (
+      <section id={id} className="ci-panel rounded-xl border border-line bg-panel/60">
+        <details className="group">
+          <summary className="ci-titlebar flex cursor-pointer list-none items-start justify-between gap-3 rounded-xl p-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 [&::-webkit-details-marker]:hidden">
+            {heading}
+            <span aria-hidden="true" className="ci-disclosure shrink-0 font-mono text-sm text-muted transition-transform group-open:rotate-90">▸</span>
+          </summary>
+          <div className="px-5 pb-5">{children}</div>
+        </details>
+      </section>
+    );
+  }
   return (
     <section id={id} className="ci-panel rounded-xl border border-line bg-panel/60 p-5">
       <header className="ci-titlebar mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="ci-title text-sm font-semibold tracking-wide text-strong uppercase">{title}</h2>
-          {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
-        </div>
+        {heading}
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </header>
       {children}

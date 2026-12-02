@@ -3,8 +3,11 @@ import type { AppState } from '../runtime/api.js';
 import type { RaceResult, RaceSummary, RecoveryStrategy } from '../runtime/race.js';
 import { DEFAULT_CRASH_STEP, TOTAL_STEPS } from './constants.js';
 import { int, ms, NA, range, usd } from './format.js';
+import { Help } from './Help.js';
+import type { HelpTerm } from './helpText.js';
 import { Button, Stat } from './Panel.js';
 
+const HELP_TERM: Record<RecoveryStrategy, HelpTerm> = { cold: 'cold', replay: 'replay', restore: 'restore' };
 const NAMES: Record<RecoveryStrategy, { title: string; what: string }> = {
   cold: { title: 'Cold restart', what: 'steps 1..N from scratch; answers served from the recording' },
   replay: { title: 'Journal replay', what: 'steps 1..N, every answer from the effect log after its hash check' },
@@ -60,6 +63,16 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
         <Button id="race" variant="primary" disabled={busy || !crashed} onClick={() => onRace(repetitions)}>Race all three</Button>
       </div>
       {busy && progress && <p className="text-sm text-muted">Racing… {progress.done}/{progress.total} runs</p>}
+      {!race && (
+        <ul className="space-y-2 rounded-md border border-line bg-inset/30 p-3 text-sm" id="race-preview" aria-label="The three recoveries">
+          {(['cold', 'replay', 'restore'] as const).map(k => (
+            <li key={k}>
+              <span className="text-strong">{NAMES[k].title}</span><Help term={HELP_TERM[k]} label={NAMES[k].title.toLowerCase()} />
+              <span className="ml-2 text-xs text-faint">{NAMES[k].what}</span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {race && (
         <div className="space-y-3" id="race-results">
@@ -82,7 +95,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
               {race.summaries.map((s: RaceSummary) => (
                 <tr key={s.strategy} className="border-t border-line" data-strategy={s.strategy}>
                   <td className="py-2">
-                    <div className="text-strong">{NAMES[s.strategy].title}</div>
+                    <div className="text-strong">{NAMES[s.strategy].title}<Help term={HELP_TERM[s.strategy]} label={NAMES[s.strategy].title.toLowerCase()} /></div>
                     <div className="text-xs text-faint">{NAMES[s.strategy].what}</div>
                   </td>
                   <td className="py-2 font-mono text-strong">{ms(s.medianMs, 2)}</td>
@@ -99,7 +112,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
             </tbody>
           </table>
           <div className="rounded-md border border-line bg-inset/50 p-3" id="derived-cold">
-            <div className="mb-2 text-xs font-semibold text-muted uppercase">A real cold restart would also re-spend (derived from recorded values)</div>
+            <div className="mb-2 text-xs font-semibold text-muted uppercase">A real cold restart would also re-spend (derived from recorded values)<Help term="derived" label="derived from recorded values" /></div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Stat label="LLM wait (sum of recorded latency)" value={ms(race.derivedCold.llmWaitMs, 0)} />
               <Stat label="input tokens (recorded usage)" value={int(race.derivedCold.inputTokens)} />

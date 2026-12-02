@@ -53,6 +53,39 @@ async function screenshot(page, name) {
   console.log(`  screenshot ${name}.png (${height}px)`);
 }
 
+/** Screenshot of one element at 1500 px width (SCREENSHOT_DIR only). */
+async function screenshotOf(page, selector, name) {
+  if (!process.env.SCREENSHOT_DIR) return;
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
+  const h = pageHelpers(page);
+  const rect = await h.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }; })()`);
+  const shot = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { ...rect, scale: 1 } });
+  writeFileSync(join(process.env.SCREENSHOT_DIR, `${name}.png`), Buffer.from(shot.result.data, 'base64'));
+  await page.send('Emulation.clearDeviceMetricsOverride');
+  console.log(`  screenshot ${name}.png (${selector})`);
+}
+
+// Real key presses (CDP Input), so keyboard behavior is tested, not el.click().
+const press = async (page, key) => {
+  const codes = { Enter: 13, ' ': 32 };
+  const base = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: codes[key], nativeVirtualKeyCode: codes[key] };
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(key === 'Enter' ? { text: '\r' } : key === ' ' ? { text: ' ' } : {}) });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+};
+const COLLAPSIBLE = ['inspector-panel', 'memory-panel', 'image-section', 'transcript-panel'];
+const effectOf = h => h.evaluate(`(() => { const q = id => document.getElementById(id); return q('fork-effect') && {
+  control: q('fork-control').dataset.matches, differ: Number(q('fork-top').dataset.differ), chunks: Number(q('fork-chunks').dataset.chunks),
+  noEffect: !!q('fork-no-effect'), edit: q('fork-edit').textContent, only: document.querySelectorAll('#fork [data-only]').length }; })()`);
+const forkAndRun = async (h, label) => {
+  await h.waitFor(`${label}: fork enabled`, "!document.getElementById('coverage-checking') && !document.getElementById('fork-button').disabled", 60_000);
+  await h.click('#fork-button');
+  await h.waitFor(`${label}: two branch columns`, "document.querySelectorAll('#fork [data-branch]').length === 2 && !document.getElementById('fork-effect') && !document.getElementById('run-branches').disabled");
+  await h.click('#run-branches');
+  await h.waitFor(`${label}: effect panel`, "!!document.getElementById('fork-effect')", 120_000);
+  return effectOf(h);
+};
+
 const raceRows = h => h.evaluate(`[...document.querySelectorAll('#race-results tr[data-strategy]')].map(r => [r.dataset.strategy, ...[...r.querySelectorAll('td')].slice(1, 5).map(td => td.textContent.trim())].join(' | '))`);
 const assertRaceHashes = (rows, n) => { for (const row of rows) if (!row.includes(`${n}/${n} match`)) throw new Error(`hash check failed: ${row}`); };
 
@@ -142,6 +175,43 @@ try {
     return `${label}; ${(await h.text('#live-unavailable'))?.slice(0, 70)}`;
   });
 
+  await screenshot(page, `ui-${CHECK_THEME}-initial`);
+
+  await step('no auto-translation: <html lang="en" translate="no"> and the notranslate meta', async () => {
+    const html = await h.evaluate("[document.documentElement.lang, document.documentElement.getAttribute('translate'), document.querySelector('meta[name=google]')?.content].join(' ')");
+    if (html !== 'en no notranslate') throw new Error(`got: ${html}`);
+    return html;
+  });
+
+  await step('secondary panels start collapsed; the story panels are always visible; a summary opens with Enter', async () => {
+    const closed = await h.evaluate(`${JSON.stringify(COLLAPSIBLE)}.map(id => document.querySelector('#' + id + ' > details')?.open === false)`);
+    if (!closed.every(Boolean)) throw new Error(`not all collapsed: ${closed}`);
+    for (const id of ['guided-demo', 'run-panel', 'recover-panel', 'fork-panel']) {
+      if (await h.evaluate(`!!document.getElementById('${id}').closest('details')`)) throw new Error(`#${id} is inside a <details>`);
+    }
+    await h.evaluate("document.querySelector('#transcript-panel summary').focus()");
+    await press(page, 'Enter');
+    await h.waitFor('transcript opened by keyboard', "document.querySelector('#transcript-panel > details').open");
+    await press(page, 'Enter');
+    await h.waitFor('transcript closed by keyboard', "!document.querySelector('#transcript-panel > details').open");
+    return `${COLLAPSIBLE.length} collapsed; Enter toggles a summary`;
+  });
+
+  await step('tooltips: a "?" button per term, described by its tooltip, opens on focus, Escape closes', async () => {
+    const info = await h.evaluate(`[...document.querySelectorAll('button[data-help]')].map(b => { const tip = document.getElementById(b.getAttribute('aria-describedby')); return { term: b.dataset.help, label: b.getAttribute('aria-label'), len: tip?.textContent.length ?? -1, role: tip?.getAttribute('role') }; })`);
+    const bad = info.filter(i => i.len < 1 || i.len > 140 || i.role !== 'tooltip' || !i.label);
+    if (bad.length) throw new Error(`bad tooltips: ${JSON.stringify(bad)}`);
+    await h.evaluate("document.querySelector('button[data-help=\"mode\"]').focus()");
+    await h.waitFor('tooltip visible on focus', "(() => { const b = document.querySelector('button[data-help=\"mode\"]'); return document.getElementById(b.getAttribute('aria-describedby')).checkVisibility(); })()");
+    // Escape as a DOM event: an Escape sent through CDP Input slows this headless
+    // Chrome's Worker about 5x for the rest of the session (measured), which would
+    // distort every later timing.
+    await h.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await h.waitFor('tooltip hidden on Escape', "(() => { const b = document.querySelector('button[data-help=\"mode\"]'); return !document.getElementById(b.getAttribute('aria-describedby')).checkVisibility(); })()");
+    await h.evaluate('document.activeElement.blur()');
+    return `${info.length} on the first screen, longest ${Math.max(...info.map(i => i.len))} characters`;
+  });
+
   await step('crash at step 9: notifier with surviving storage', async () => {
     await h.click('#crash');
     await h.waitFor('notifier', "!!document.getElementById('notifier')");
@@ -199,25 +269,34 @@ try {
     return `${cells} cells, ${changed} changed and flashing at the final answer`;
   });
 
-  await step('edit branch B strategy in the inspector (marked modified), fork, run both', async () => {
-    await h.click('button[data-step="6"]');
-    await h.waitFor('editor', "!!document.getElementById('edit-strategy')");
+  await step('edit and see the effect: identical edit has no effect, control check true', async () => {
+    await h.setSelect('#fork-step', 6);
     await h.setSelect('#edit-strategy', 0);
-    await h.waitFor('same', "document.getElementById('config-modified')?.textContent.startsWith('Same as the snapshot')");
+    await h.waitFor('same as A', "!!document.getElementById('edit-same') && !document.querySelector('#fork-editor [data-modified]')");
+    const e = await forkAndRun(h, 'identical edit');
+    if (e.control !== 'true') throw new Error(`control check: ${e.control}`);
+    if (!e.noEffect || e.differ !== 0 || e.chunks !== 0) throw new Error(`identical edit: ${JSON.stringify(e)}`);
+    return `control ${e.control}; "${(await h.text('#fork-no-effect')).trim()}"`;
+  });
+
+  await step('edit and see the effect: strategy edit (marked Modified) gives nonzero differences; uncovered edits need Live', async () => {
     await h.setSelect('#edit-strategy', 1);
-    await h.waitFor('modified', "document.getElementById('config-modified')?.textContent.startsWith('Modified')");
-    await h.click('#fork-button');
-    await h.waitFor('two branch columns', "document.querySelectorAll('#fork [data-branch]').length === 2");
-    await h.click('#run-branches');
-    await h.waitFor('both done', "[...document.querySelectorAll('#fork [data-branch]')].every(c => c.textContent.includes('· done ·'))", 60_000);
-    await h.waitFor('sharing line', "!!document.getElementById('fork-sharing')");
+    await h.waitFor('modified', "!!document.querySelector('#fork-editor [data-modified]')");
+    await h.waitFor('coverage known', "!document.getElementById('coverage-checking')", 60_000);
+    const gated = await h.evaluate("[...document.querySelectorAll('#edit-work-factor option')].map(o => `${o.value}${o.disabled ? ':needs Live' : ''}`).join(' ')");
+    if (/needs Live/.test(gated) && !(await h.text('#needs-live-edits'))) throw new Error('disabled options without a reason');
+    const e = await forkAndRun(h, 'strategy edit');
+    if (e.control !== 'true') throw new Error(`control check: ${e.control}`);
+    if (e.noEffect || e.differ === 0 || e.chunks === 0 || e.only === 0) throw new Error(`strategy edit: ${JSON.stringify(e)}`);
+    if (!e.edit.includes('strategy 0 → 1')) throw new Error(`edit: ${e.edit}`);
+    if (!(await h.text('#fork [data-branch="fork-b"]')).includes('Modified')) throw new Error('branch B not marked Modified');
     const b = await h.text('#fork [data-branch="fork-b"]');
     if (!b.includes('Thematic focus.')) throw new Error('branch B prompts missing');
-    if ((await h.evaluate("document.querySelectorAll('#fork [data-branch] ol li').length")) < 20) throw new Error('top-10 lists or answers missing');
-    return (await h.text('#fork-sharing')).trim();
+    return `work factors for strategy 1: ${gated}; top 10 differ in ${e.differ} steps, ${e.chunks} chunks differ, ${e.only} terms marked as only in one list`;
   });
 
   await step('heatmap distinguishes shared and diverged chunks', async () => {
+    await h.click('#memory-panel summary');
     await h.click('[data-branch-tab="fork-b"]');
     await h.waitFor('comparison legend', "document.getElementById('heatmap')?.textContent.includes('differs between branches')");
     const kinds = await h.evaluate("Object.fromEntries(['shared','diverged','diverged-changed','changed'].map(k => [k, document.querySelectorAll('#heatmap [data-kind=\"' + k + '\"]').length]))");
@@ -225,7 +304,8 @@ try {
     return JSON.stringify(kinds);
   });
 
-  await screenshot(page, 'ui-after-fork');
+  await screenshot(page, `ui-${CHECK_THEME}-after-fork`);
+  await screenshotOf(page, '#fork-panel', `ui-${CHECK_THEME}-effect`);
 
   let imagePath = null;
   await step('save the main run at step 9 as an image and download it', async () => {
@@ -301,10 +381,8 @@ try {
       await h.waitFor('resumed', "document.getElementById('status')?.textContent.includes('ready, step 9')");
       await h.click('#run');
       await h.waitFor('done', "document.getElementById('status')?.textContent.includes('Main run: done')", 120_000);
-      await h.click('#fork-button');
-      await h.waitFor('forked', "document.querySelectorAll('#fork [data-branch]').length === 2");
-      await h.click('#run-branches');
-      await h.waitFor('branches done', "[...document.querySelectorAll('#fork [data-branch]')].every(c => c.textContent.includes('· done ·'))", 120_000);
+      const e = await forkAndRun(h, `wf ${wf}`);
+      if (e.control !== 'true') throw new Error(`control check at wf ${wf}: ${e.control}`);
       if ((await h.text('#run-label')) !== 'RECORDED') throw new Error('label');
       if (await h.text('#error')) throw new Error(`error banner: ${await h.text('#error')}`);
       return `\n    ${rows.join('\n    ')}`;
@@ -314,18 +392,31 @@ try {
   await step('guided demo performs the real operations in order', async () => {
     await h.setSelect('#work-factor', 500);
     await h.waitFor('ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0') && document.getElementById('work-factor').value === '500'", 60_000);
+    await h.evaluate(`document.querySelectorAll('details').forEach(d => { d.open = false; })`);
     const done = [];
+    const target = { run: 'run-panel', crash: 'recover-panel', race: 'race-results', proceed: 'run-panel', fork: 'fork-effect', save: 'image-section' };
     for (const id of ['run', 'crash', 'race', 'proceed', 'fork', 'save']) {
       await h.waitFor(`demo ${id} button`, `!!document.getElementById('demo-${id}') && !document.getElementById('demo-${id}').disabled`, 60_000);
       await h.click(`#demo-${id}`);
       await h.waitFor(`demo ${id} done`, `document.querySelector('[data-demo-step="${id}"]')?.textContent.includes('✓')`, 180_000);
+      await h.waitFor(`demo ${id} emphasizes #${target[id]}`, `document.getElementById('${target[id]}')?.classList.contains('ci-emphasis')`, 10_000);
+      await h.waitFor(`demo ${id} scrolled to #${target[id]}`, `(() => { const r = document.getElementById('${target[id]}').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()`, 5_000);
       done.push(id);
     }
+    if (!(await h.evaluate("document.querySelector('#image-section > details').open"))) throw new Error('save did not open the Image panel');
+    const e = await effectOf(h);
+    if (e.control !== 'true' || e.differ === 0) throw new Error(`demo fork effect: ${JSON.stringify(e)}`);
     const transcript = await h.evaluate("document.querySelectorAll('#transcript li').length");
-    return `${done.join(' → ')} done; transcript has ${transcript - 1} lines`;
+    return `${done.join(' → ')} done, each scrolled to and emphasized its result panel; transcript has ${transcript - 1} lines`;
   });
 
-  await screenshot(page, 'ui-guided-demo');
+  await screenshot(page, `ui-${CHECK_THEME}-guided-demo`);
+
+  await step('every term has a tooltip on the page', async () => {
+    const terms = await h.evaluate("[...new Set([...document.querySelectorAll('button[data-help]')].map(b => b.dataset.help))].sort()");
+    if (terms.length < 14) throw new Error(`only ${terms.length} terms: ${terms.join(', ')}`);
+    return terms.join(', ');
+  });
 
   await step('limits and credit are stated; no "kilobyte" wording', async () => {
     const limits = await h.text('#limits');
