@@ -74,7 +74,9 @@ try {
     const label = await text('#run-label');
     if (label !== 'RECORDED') throw new Error(`run label ${label}`);
     if (await text('#needs-live')) throw new Error('unexpected needs-Live notice at the default work factor');
-    return `label ${label}`;
+    if (!(await evaluate("document.getElementById('live-toggle').disabled"))) throw new Error('Live toggle enabled without a proxy');
+    if (await evaluate("document.getElementById('live-toggle').checked")) throw new Error('Live is on by default');
+    return `label ${label}; Live off and disabled: ${(await text('#live-unavailable'))?.slice(0, 80)}`;
   });
 
   await step('crash at step 9 (runs to 9 first)', async () => {
@@ -150,12 +152,38 @@ try {
     return JSON.stringify(kinds);
   });
 
-  await step('another work factor shows "needs Live" in Recorded mode', async () => {
-    await setSelect('#work-factor', 100);
-    await waitFor('needs-live notice', "!!document.getElementById('needs-live')");
+  await step('work factor 10: notice names the step that needs Live', async () => {
+    await setSelect('#work-factor', 10);
+    await waitFor('needs-live notice', "document.getElementById('needs-live')?.textContent.includes('step 8')", 60_000);
     await waitFor('new run ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
-    return (await text('#needs-live')).slice(0, 160);
+    return (await text('#needs-live')).slice(0, 200);
   });
+
+  for (const wf of [250, 1000]) {
+    await step(`work factor ${wf}: crash at 9, race x5, resume, fork, both branches, all offline`, async () => {
+      await setSelect('#work-factor', wf);
+      await waitFor('new run ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0') && document.getElementById('work-factor').value === '" + wf + "'", 60_000);
+      if (await text('#needs-live')) throw new Error(`needs-Live notice at wf ${wf}: ${await text('#needs-live')}`);
+      await click('#crash');
+      await waitFor('crashed', "!!document.getElementById('crashed')", 60_000);
+      await click('#race');
+      await waitFor('race results', "!!document.getElementById('race-results')", 180_000);
+      const rows = await evaluate(`[...document.querySelectorAll('#race-results tr[data-strategy]')].map(r => [...r.querySelectorAll('td')].slice(0, 5).map(td => td.textContent.trim()).join(' | '))`);
+      for (const row of rows) if (!row.includes('5/5 match')) throw new Error(`hash check failed: ${row}`);
+      await click('#resume');
+      await waitFor('resumed', "document.getElementById('status')?.textContent.includes('ready, step 9')");
+      await click('#run');
+      await waitFor('done', "document.getElementById('status')?.textContent.includes('Main run: done')", 120_000);
+      await click('#fork-button');
+      await waitFor('forked', "document.querySelectorAll('#fork [data-branch]').length === 2");
+      await click('#run-branches');
+      await waitFor('branches done', "[...document.querySelectorAll('#fork [data-branch]')].every(c => c.textContent.includes('· done ·'))", 120_000);
+      const label = await text('#run-label');
+      if (label !== 'RECORDED') throw new Error(`label ${label}`);
+      if (await text('#error')) throw new Error(`error banner: ${await text('#error')}`);
+      return `\n    ${rows.join('\n    ')}`;
+    });
+  }
 
   await step('limits are stated on the page', async () => {
     const limits = await text('#limits');

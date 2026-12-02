@@ -26,7 +26,7 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
           >
             {label === 'live' ? 'LIVE' : 'RECORDED'}
           </span>
-          <label className="flex items-center gap-2 text-sm text-zinc-300">
+          <label className="flex items-center gap-2 text-sm text-zinc-300" title={state?.liveUnavailableReason ?? 'Use the live LLM through /api/llm (spends credit)'}>
             <input
               id="live-toggle"
               type="checkbox"
@@ -52,13 +52,16 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
           {state && <span className="font-mono text-xs text-zinc-500" title={`Guest module SHA-256 ${state.moduleHash}`}>module {shortHash(state.moduleHash)}</span>}
         </div>
       </div>
-      {state && (state.mode === 'recorded' && state.recordedLimitation || state.fallbackReason) && (
+      {state && (state.mode === 'recorded' && state.recordedLimitation || state.fallbackReason || state.liveUnavailableReason) && (
         <div className="mx-auto max-w-7xl space-y-2 px-6 pb-4">
           {state.mode === 'recorded' && state.recordedLimitation && (
             <Notice tone="warn" id="needs-live"><strong>Needs Live.</strong> {state.recordedLimitation}</Notice>
           )}
           {state.fallbackReason && (
             <Notice tone="warn" id="fallback">Switched to Recorded: {state.fallbackReason}</Notice>
+          )}
+          {!state.fallbackReason && state.liveUnavailableReason && (
+            <p className="text-xs text-zinc-500" id="live-unavailable">Live is off: {state.liveUnavailableReason}. Recorded mode needs no network.</p>
           )}
         </div>
       )}

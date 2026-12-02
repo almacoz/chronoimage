@@ -1,0 +1,6 @@
+{
+  "name": "chronoimage",
+  "private": true,
+  "type": "module",
+  "description": "Repository root: the Vite app lives in web/, the LLM proxy in api/. See DEPLOY.md."
+}

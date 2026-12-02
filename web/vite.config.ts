@@ -37,7 +37,8 @@ function devLlmProxy(): Plugin {
           body: hasBody ? (Readable.toWeb(req) as ReadableStream<Uint8Array>) : undefined,
           duplex: 'half',
         } as RequestInit
-        handleLlm(new Request('http://localhost/api/llm', init), env)
+        // Same URL the browser used, so the proxy's same-origin check sees the real host.
+        handleLlm(new Request(`http://${req.headers.host ?? 'localhost'}/api/llm`, init), env)
           .then(async response => {
             res.statusCode = response.status
             response.headers.forEach((value, name) => res.setHeader(name, value))

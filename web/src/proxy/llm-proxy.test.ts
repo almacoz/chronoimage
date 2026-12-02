@@ -9,6 +9,9 @@ import { Runtime } from '../runtime/runtime.js';
 const KEY = 'test-key-0123456789abcdef';
 const ENV: ProxyEnv = { LLM_API_KEY: KEY, LLM_MODEL: 'vendor/test-model' };
 const PROVIDER_MODEL = 'vendor/test-model-2026-01-01';
+/** A prompt in the guest's own template (the proxy forwards nothing else). */
+const PROMPT = 'Segment analysis. Key terms: creator, elizabeth, revenge. Describe theme in max 25 words.';
+const BODY = JSON.stringify({ prompt: PROMPT });
 
 interface UpstreamCall {
   url: string;
@@ -101,7 +104,7 @@ afterEach(() => {
 describe('LLM proxy: request handling', () => {
   it('forwards one chat-completions request and returns text, provider model and normalized usage', async () => {
     const upstream = ok();
-    const res = await call(post(JSON.stringify({ prompt: 'Summarize this.' })), ENV, upstream.fetch);
+    const res = await call(post(BODY), ENV, upstream.fetch);
 
     expect(res.status).toBe(200);
     expect(JSON.parse(res.text)).toEqual({
@@ -121,7 +124,7 @@ describe('LLM proxy: request handling', () => {
     expect(sent.headers.get('authorization')).toBe(`Bearer ${KEY}`);
     expect(sent.body).toEqual({
       model: 'vendor/test-model',
-      messages: [{ role: 'user', content: 'Summarize this.' }],
+      messages: [{ role: 'user', content: PROMPT }],
       max_tokens: MAX_TOKENS,
       reasoning: { enabled: false },
       stream: false,
@@ -133,11 +136,11 @@ describe('LLM proxy: request handling', () => {
 
   it('uses LLM_BASE_URL when set (trailing slash trimmed) and refuses plain http to a remote host', async () => {
     const upstream = ok();
-    await call(post('{"prompt":"p"}'), { ...ENV, LLM_BASE_URL: 'https://llm.example.test/v1/' }, upstream.fetch);
+    await call(post(BODY), { ...ENV, LLM_BASE_URL: 'https://llm.example.test/v1/' }, upstream.fetch);
     expect(upstream.calls[0].url).toBe('https://llm.example.test/v1/chat/completions');
 
     const insecure = ok();
-    const res = await call(post('{"prompt":"p"}'), { ...ENV, LLM_BASE_URL: 'http://llm.example.test/v1' }, insecure.fetch);
+    const res = await call(post(BODY), { ...ENV, LLM_BASE_URL: 'http://llm.example.test/v1' }, insecure.fetch);
     expect(res.status).toBe(503);
     expect(res.json.error.code).toBe('not_configured');
     expect(insecure.calls).toHaveLength(0);
@@ -146,7 +149,7 @@ describe('LLM proxy: request handling', () => {
   it('has no default model and needs a key', async () => {
     for (const env of [{ LLM_API_KEY: KEY }, { LLM_MODEL: 'vendor/test-model' }, {}] as ProxyEnv[]) {
       const upstream = ok();
-      const res = await call(post('{"prompt":"p"}'), env, upstream.fetch);
+      const res = await call(post(BODY), env, upstream.fetch);
       expect(res.status).toBe(503);
       expect(res.json.error.code).toBe('not_configured');
       expect(upstream.calls).toHaveLength(0);
@@ -155,30 +158,31 @@ describe('LLM proxy: request handling', () => {
 
   it.each(['1', 'true', 'TRUE', 'yes', 'on', 'disabled'])('kill switch LLM_DISABLED=%s blocks before any upstream call', async value => {
     const upstream = ok();
-    const res = await call(post('{"prompt":"p"}'), { ...ENV, LLM_DISABLED: value }, upstream.fetch);
+    const res = await call(post(BODY), { ...ENV, LLM_DISABLED: value }, upstream.fetch);
     expect(res.status).toBe(503);
     expect(res.json.error.code).toBe('disabled');
     expect(upstream.calls).toHaveLength(0);
   });
 
   it.each(['', '0', 'false', 'no', 'off', ' False '])('LLM_DISABLED=%j leaves Live on', async value => {
-    const res = await call(post('{"prompt":"p"}'), { ...ENV, LLM_DISABLED: value }, ok().fetch);
+    const res = await call(post(BODY), { ...ENV, LLM_DISABLED: value }, ok().fetch);
     expect(res.status).toBe(200);
   });
 
   it('enforces the 2 KiB request cap, by header and by actual bytes', async () => {
     expect(MAX_REQUEST_BYTES).toBe(2048);
-    const exact = JSON.stringify({ prompt: 'x'.repeat(MAX_REQUEST_BYTES - '{"prompt":""}'.length) });
+    // JSON whitespace pads a valid body to exactly the cap.
+    const exact = `{"prompt":${JSON.stringify(PROMPT)}${' '.repeat(MAX_REQUEST_BYTES - BODY.length)}}`;
     expect(new TextEncoder().encode(exact).byteLength).toBe(MAX_REQUEST_BYTES);
     expect((await call(post(exact), ENV, ok().fetch)).status).toBe(200);
 
-    const over = JSON.stringify({ prompt: 'x'.repeat(MAX_REQUEST_BYTES) });
+    const over = `{"prompt":${JSON.stringify(PROMPT)}${' '.repeat(MAX_REQUEST_BYTES - BODY.length + 1)}}`;
     const upstream = ok();
     const byBytes = await call(post(over), ENV, upstream.fetch);
     expect(byBytes.status).toBe(413);
     expect(byBytes.json.error.code).toBe('request_too_large');
 
-    const byHeader = await call(post('{"prompt":"p"}', { 'content-length': String(MAX_REQUEST_BYTES + 1) }), ENV, upstream.fetch);
+    const byHeader = await call(post(BODY, { 'content-length': String(MAX_REQUEST_BYTES + 1) }), ENV, upstream.fetch);
     expect(byHeader.status).toBe(413);
     expect(upstream.calls).toHaveLength(0);
   });
@@ -197,29 +201,41 @@ describe('LLM proxy: request handling', () => {
     expect(upstream.calls).toHaveLength(0);
   });
 
-  it('only accepts POST', async () => {
-    const res = await call(new Request('http://localhost/api/llm', { method: 'GET' }), ENV, ok().fetch);
-    expect(res.status).toBe(405);
+  it('answers GET with the live status only, and rejects other methods', async () => {
+    const upstream = ok();
+    const get = (env: ProxyEnv) => call(new Request('http://localhost/api/llm', { method: 'GET' }), env, upstream.fetch);
+    expect((await get(ENV)).json).toEqual({ live: true, code: null, error: { code: '(none)', message: '' } });
+    expect((await get({ ...ENV, LLM_DISABLED: '1' })).json).toMatchObject({ live: false, code: 'disabled' });
+    expect((await get({ LLM_MODEL: 'm' })).json).toMatchObject({ live: false, code: 'not_configured' });
+    const status = await get(ENV);
+    expect(status.text).not.toContain(KEY);
+    expect(status.text).not.toContain('vendor/test-model');
+    for (const method of ['PUT', 'DELETE', 'OPTIONS', 'PATCH']) {
+      const res = await call(new Request('http://localhost/api/llm', { method }), ENV, upstream.fetch);
+      expect(res.status).toBe(405);
+      expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    }
+    expect(upstream.calls).toHaveLength(0);
   });
 });
 
 describe('LLM proxy: provider replies', () => {
   it('stores null usage when the provider omits it or sends it incomplete', async () => {
     for (const usage of [undefined, null, { prompt_tokens: 10 }, { prompt_tokens: 'ten', completion_tokens: 3 }]) {
-      const res = await call(post('{"prompt":"p"}'), ENV, provider(() => completion({ usage })).fetch);
+      const res = await call(post(BODY), ENV, provider(() => completion({ usage })).fetch);
       expect(res.status).toBe(200);
       expect(res.json.usage).toBeNull();
     }
   });
 
   it('copies provider, finish reason, cost and reasoning tokens only as reported', async () => {
-    const absent = await call(post('{"prompt":"p"}'), ENV, provider(() =>
+    const absent = await call(post(BODY), ENV, provider(() =>
       completion({ provider: undefined, finishReason: null, usage: { prompt_tokens: 3, completion_tokens: 2 } }),
     ).fetch);
     expect(absent.status).toBe(200);
     expect(JSON.parse(absent.text)).toMatchObject({ provider: null, finishReason: null, cost: null, reasoningTokens: null, usage: { inputTokens: 3, outputTokens: 2 } });
 
-    const malformed = await call(post('{"prompt":"p"}'), ENV, provider(() =>
+    const malformed = await call(post(BODY), ENV, provider(() =>
       completion({
         provider: 42,
         usage: { prompt_tokens: 3, completion_tokens: 2, cost: '0.01', completion_tokens_details: { reasoning_tokens: -1 } },
@@ -228,7 +244,7 @@ describe('LLM proxy: provider replies', () => {
     expect(JSON.parse(malformed.text)).toMatchObject({ provider: null, cost: null, reasoningTokens: null });
 
     // Cost and reasoning tokens survive even when token counts are missing.
-    const partial = await call(post('{"prompt":"p"}'), ENV, provider(() =>
+    const partial = await call(post(BODY), ENV, provider(() =>
       completion({ usage: { cost: 0.0000031, completion_tokens_details: { reasoning_tokens: 0 } } }),
     ).fetch);
     expect(JSON.parse(partial.text)).toMatchObject({ usage: null, cost: 0.0000031, reasoningTokens: 0 });
@@ -236,7 +252,7 @@ describe('LLM proxy: provider replies', () => {
 
   it('turns finish_reason "length" into truncated_completion, even with some text', async () => {
     const res = await call(
-      post('{"prompt":"p"}'),
+      post(BODY),
       ENV,
       provider(() =>
         completion({
@@ -255,7 +271,7 @@ describe('LLM proxy: provider replies', () => {
   });
 
   it('does not invent a reasoning figure when the provider gives none', async () => {
-    const res = await call(post('{"prompt":"p"}'), ENV, provider(() =>
+    const res = await call(post(BODY), ENV, provider(() =>
       completion({ content: '', finishReason: 'length', usage: { prompt_tokens: 3, completion_tokens: 128 } }),
     ).fetch);
     expect(res.json.error.code).toBe('truncated_completion');
@@ -271,7 +287,7 @@ describe('LLM proxy: provider replies', () => {
     ['no choices', { choices: [] }, 'upstream_bad_response'],
     ['no model', { model: undefined }, 'missing_model'],
   ])('rejects %s', async (_label, overrides, code) => {
-    const res = await call(post('{"prompt":"p"}'), ENV, provider(() => completion(overrides)).fetch);
+    const res = await call(post(BODY), ENV, provider(() => completion(overrides)).fetch);
     expect(res.status).toBe(502);
     expect(res.json.error.code).toBe(code);
     expect(res.json.text).toBeUndefined();
@@ -284,24 +300,24 @@ describe('LLM proxy: provider replies', () => {
     [500, 502, 'upstream_error'],
   ])('maps provider HTTP %i to %i %s', async (upstreamStatus, status, code) => {
     const upstream = provider(() => new Response(JSON.stringify({ error: { message: 'test provider message' } }), { status: upstreamStatus }));
-    const res = await call(post('{"prompt":"p"}'), ENV, upstream.fetch);
+    const res = await call(post(BODY), ENV, upstream.fetch);
     expect(res.status).toBe(status);
     expect(res.json.error.code).toBe(code);
-    expect(res.json.error.message).toContain('test provider message');
+    expect(res.text).not.toContain('test provider message'); // upstream bodies are never echoed
   });
 
   it('maps network failure and timeout', async () => {
     const down = (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
-    expect((await call(post('{"prompt":"p"}'), ENV, down)).json.error.code).toBe('upstream_unreachable');
+    expect((await call(post(BODY), ENV, down)).json.error.code).toBe('upstream_unreachable');
 
     const slow = (async () => { throw new DOMException('timed out', 'TimeoutError'); }) as unknown as typeof fetch;
-    const res = await call(post('{"prompt":"p"}'), ENV, slow);
+    const res = await call(post(BODY), ENV, slow);
     expect(res.status).toBe(504);
     expect(res.json.error.code).toBe('upstream_timeout');
   });
 
   it('a non-JSON provider reply is a typed error', async () => {
-    const res = await call(post('{"prompt":"p"}'), ENV, provider(() => new Response('<html>', { status: 200 })).fetch);
+    const res = await call(post(BODY), ENV, provider(() => new Response('<html>', { status: 200 })).fetch);
     expect(res.status).toBe(502);
     expect(res.json.error.code).toBe('upstream_bad_response');
   });
@@ -321,11 +337,11 @@ describe('LLM proxy: key custody', () => {
       });
 
     for (const where of ['error', 'content', 'model'] as const) {
-      const res = await call(post('{"prompt":"p"}'), ENV, echo(where).fetch);
+      const res = await call(post(BODY), ENV, echo(where).fetch);
       expect(res.text).not.toContain(KEY);
       for (const [name, value] of res.headers) expect(`${name}: ${value}`).not.toContain(KEY);
     }
-    const configError = await call(post('{"prompt":"p"}'), { LLM_API_KEY: KEY }, ok().fetch);
+    const configError = await call(post(BODY), { LLM_API_KEY: KEY }, ok().fetch);
     expect(configError.text).not.toContain(KEY);
 
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
@@ -346,7 +362,7 @@ describe('LLM proxy ↔ LiveExecutor contract', () => {
 
   it('a successful proxy reply becomes a live effect with provider model and usage', async () => {
     const live = new LiveExecutor({ fetch: through(ENV, ok().fetch) });
-    const result = await live.execute({ prompt: 'p', hash: 'h', seq: 0 });
+    const result = await live.execute({ prompt: PROMPT, hash: 'h', seq: 0 });
     expect(result).toMatchObject({
       response: 'A test summary.',
       model: PROVIDER_MODEL,
@@ -361,7 +377,7 @@ describe('LLM proxy ↔ LiveExecutor contract', () => {
 
   it('usage omitted by the provider arrives as null', async () => {
     const live = new LiveExecutor({ fetch: through(ENV, provider(() => completion({ usage: undefined })).fetch) });
-    expect((await live.execute({ prompt: 'p', hash: 'h', seq: 0 })).usage).toBeNull();
+    expect((await live.execute({ prompt: PROMPT, hash: 'h', seq: 0 })).usage).toBeNull();
   });
 
   it('a truncated reply falls back with the proxy message and is never logged', async () => {
@@ -384,7 +400,7 @@ describe('LLM proxy ↔ LiveExecutor contract', () => {
 
   it('LiveUnavailableError carries the proxy code', async () => {
     const live = new LiveExecutor({ fetch: through({ ...ENV, LLM_DISABLED: '1' }, ok().fetch) });
-    const error = (await live.execute({ prompt: 'p', hash: 'h', seq: 0 }).catch(e => e)) as LiveUnavailableError;
+    const error = (await live.execute({ prompt: PROMPT, hash: 'h', seq: 0 }).catch(e => e)) as LiveUnavailableError;
     expect(error).toBeInstanceOf(LiveUnavailableError);
     expect(error.code).toBe('disabled');
     expect(error.status).toBe(503);

@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../engine/chunk.js';
 import { DEFAULT_FORK_STEP, DEFAULT_WORK_FACTOR, FROZEN_MODULE_SHA256 } from '../runtime/defaults.js';
 import { EffectRouter, RecordedExecutor, type FixtureSet } from '../runtime/effects.js';
+import { runRace } from '../runtime/race.js';
 import { Runtime } from '../runtime/runtime.js';
 
 const TOTAL_STEPS = 13; // 12 effect steps + the final DONE step
@@ -110,6 +111,24 @@ describe('default demo path, fully offline (Recorded, no live executor)', () => 
     const promptsAfterFork = (r: Runtime) => r.stepRecords().filter(x => x.step > DEFAULT_FORK_STEP && x.requested).map(x => x.requested!.prompt);
     expect(promptsAfterFork(s1)).not.toEqual(promptsAfterFork(s0));
     expect(promptsAfterFork(s1).every(p => p.startsWith('Thematic focus.'))).toBe(true);
+  }, 120_000);
+
+  it.each([250, 1000])('work factor %i: crash, race and both fork branches still run offline', async workFactor => {
+    const parent = await Runtime.create({ module, router: await offlineRouter(), workFactor, branchId: `wf${workFactor}` });
+    await parent.runTo(9);
+    parent.crash();
+    const race = await runRace(parent, { step: 9, repetitions: 1, warmup: 0 });
+    expect(race.summaries.every(s => s.hashFailed === 0 && s.hashOk === 1)).toBe(true);
+    await parent.restore(9, { fresh: true });
+    await parent.run();
+    expect(parent.status).toBe('done');
+    const [s0, s1] = await Promise.all([
+      parent.fork(DEFAULT_FORK_STEP, { strategy: 0, branchId: `wf${workFactor}-s0` }),
+      parent.fork(DEFAULT_FORK_STEP, { strategy: 1, branchId: `wf${workFactor}-s1` }),
+    ]);
+    await Promise.all([s0.run(), s1.run()]);
+    expect([s0.status, s1.status]).toEqual(['done', 'done']);
+    expect(s1.runLabel()).toMatchObject({ label: 'recorded', liveEffects: 0 });
   }, 120_000);
 
   // Measured: strategy-0 prompts (ranked by degree) do not depend on the work

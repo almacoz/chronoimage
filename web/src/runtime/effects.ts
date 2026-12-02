@@ -425,6 +425,7 @@ export class EffectRouter {
   private readonly live: EffectExecutor | null;
   private currentMode: Mode = 'recorded';
   private lastFallback: string | null = null;
+  private unavailable: string | null = null;
   private readonly listeners = new Set<(change: ModeChange) => void>();
 
   constructor(recorded: RecordedExecutor, live: EffectExecutor | null) {
@@ -440,8 +441,22 @@ export class EffectRouter {
     return this.lastFallback;
   }
 
+  /** False when no live executor exists, the proxy said it is off, or Live already failed this session. */
   get liveAvailable(): boolean {
-    return this.live !== null;
+    return this.live !== null && this.unavailable === null;
+  }
+
+  /** Why Live cannot be turned on, or null. */
+  get liveUnavailableReason(): string | null {
+    if (!this.live) return 'Live mode is not configured in this deployment';
+    return this.unavailable;
+  }
+
+  /** Disable Live for this session (proxy reported off, or a live call failed). */
+  markLiveUnavailable(reason: string): void {
+    this.unavailable = reason;
+    if (this.currentMode === 'live') this.switchTo('recorded', reason);
+    else for (const listener of this.listeners) listener({ mode: this.currentMode });
   }
 
   onModeChange(listener: (change: ModeChange) => void): () => void {
@@ -450,8 +465,8 @@ export class EffectRouter {
   }
 
   setLive(on: boolean): void {
-    if (on && !this.live) {
-      this.switchTo('recorded', 'Live mode is not configured in this deployment');
+    if (on && !this.liveAvailable) {
+      this.switchTo('recorded', this.liveUnavailableReason ?? 'Live is unavailable');
       return;
     }
     this.lastFallback = null;
@@ -464,6 +479,7 @@ export class EffectRouter {
         return await this.live.execute(request);
       } catch (error) {
         if (!(error instanceof LiveUnavailableError)) throw error;
+        this.unavailable = error.message;
         this.switchTo('recorded', error.message);
       }
     }

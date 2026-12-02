@@ -41,9 +41,20 @@ describe('Runtime API', () => {
     expect(structuredClone(state)).toEqual(state);
   });
 
-  it('says Recorded needs Live for another work factor, or when no fixtures are deployed', async () => {
-    const other = await createRuntimeApi(loaders()).boot({ workFactor: 100 });
-    expect(other.recordedLimitation).toContain('recorded at work factor 500');
+  it('checks offline coverage for another work factor and says exactly where Live is needed', async () => {
+    // Measured on the frozen guest: wf 100-1000 are fully covered; at wf 10
+    // the strategy-1 branch asks an unrecorded question at step 8.
+    const covered = await createRuntimeApi(loaders()).boot({ workFactor: 250 });
+    expect(covered.coverage).toMatchObject({ workFactor: 250, baseNeedsLiveAtStep: null, forkStrategy1NeedsLiveAtStep: null });
+    expect(covered.recordedLimitation).toBeNull();
+    const partial = await createRuntimeApi(loaders()).boot({ workFactor: 10 });
+    expect(partial.coverage).toMatchObject({ workFactor: 10, baseNeedsLiveAtStep: null, forkStrategy1NeedsLiveAtStep: 8 });
+    expect(partial.recordedLimitation).toContain('strategy 1 branch forked at step 6 asks an unrecorded question at step 8');
+    const atDefault = await createRuntimeApi(loaders()).boot();
+    expect(atDefault.coverage).toBeNull();
+  }, 60_000);
+
+  it('says Recorded needs Live when no fixtures are deployed, and rejects invalid work factors', async () => {
     const none = await createRuntimeApi(loaders({ loadFixtures: async () => null })).boot();
     expect(none.recordedLimitation).toContain('No recorded responses');
     await expect(createRuntimeApi(loaders()).boot({ workFactor: 0 })).rejects.toMatchObject({ name: 'InvalidAction' });
@@ -120,6 +131,34 @@ describe('Runtime API', () => {
     expect(state.branches[0].status).toBe('ready');
     expect(state.branches[0].step).toBe(2);
     expect(state.branches[0].run.label).toBe('live');
+  });
+
+  it('Live starts off; the toggle is disabled when the proxy reports it off or a live call fails', async () => {
+    const okFetch = (async () => new Response(JSON.stringify({
+      text: 'test answer', model: 'test-model', provider: null, finishReason: 'stop', usage: null, cost: null, reasoningTokens: null,
+    }), { status: 200 })) as typeof fetch;
+
+    const healthy = await createRuntimeApi(loaders({ liveFetch: okFetch, probeLive: async () => null })).boot();
+    expect(healthy).toMatchObject({ mode: 'recorded', liveAvailable: true, liveUnavailableReason: null });
+
+    const disabledApi = createRuntimeApi(loaders({ liveFetch: okFetch, probeLive: async () => 'Live LLM is switched off on this deployment' }));
+    const disabled = await disabledApi.boot();
+    expect(disabled).toMatchObject({ mode: 'recorded', liveAvailable: false, liveUnavailableReason: 'Live LLM is switched off on this deployment' });
+    expect((await disabledApi.setLive(true)).mode).toBe('recorded');
+
+    const failing = (async () => new Response(JSON.stringify({ error: { code: 'upstream_error', message: 'Provider returned HTTP 500' } }), { status: 502 })) as typeof fetch;
+    const flaky = createRuntimeApi(loaders({ liveFetch: failing, probeLive: async () => null }));
+    await flaky.boot();
+    expect((await flaky.setLive(true)).mode).toBe('live');
+    await flaky.advance();
+    const after = await flaky.advance(); // live fails, recorded fixture serves it
+    expect(after.mode).toBe('recorded');
+    expect(after.liveAvailable).toBe(false);
+    expect(after.liveUnavailableReason).toContain('HTTP 502');
+    expect((await flaky.setLive(true)).mode).toBe('recorded');
+
+    const noProxy = await createRuntimeApi(loaders()).boot();
+    expect(noProxy).toMatchObject({ liveAvailable: false, liveUnavailableReason: 'Live mode is not configured in this deployment' });
   });
 
   it('advanceBranches steps both branches together', async () => {

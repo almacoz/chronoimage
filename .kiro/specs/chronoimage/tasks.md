@@ -74,6 +74,7 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
   - _Requirements: 6.1, 6.2, 6.3_
 
 - [ ] 13. Deploy preview to Vercel; verify in a clean browser profile
+  - Ready (Dec 2): root `package.json` (`type: module`), `vercel.json`, `DEPLOY.md` with exact steps and variables; build verified from a clean checkout. Remaining: author creates the project, sets the variables, deploys, runs the checks in DEPLOY.md §4
   - _Requirements: 10.1, 10.3_
 
 <!-- Task 14 (Gate 2) moved above Task 8 on Dec 1; see there. -->

@@ -27,6 +27,17 @@ const api = createRuntimeApi({
   },
   liveFetch: (input, init) => fetch(input, init),
   liveEndpoint: '/api/llm',
+  async probeLive() {
+    const reply = await fetch('/api/llm', { method: 'GET', headers: { accept: 'application/json' } });
+    if (!reply.ok) return `Live proxy unavailable (HTTP ${reply.status})`;
+    const type = reply.headers.get('content-type') ?? '';
+    if (!type.includes('json')) return 'Live proxy not found on this deployment';
+    const status = (await reply.json()) as { live?: unknown; code?: unknown };
+    if (status.live === true) return null;
+    if (status.code === 'disabled') return 'Live LLM is switched off on this deployment';
+    if (status.code === 'not_configured') return 'Live LLM is not configured on this deployment';
+    return 'Live proxy reported that Live is unavailable';
+  },
 });
 
 expose(api);

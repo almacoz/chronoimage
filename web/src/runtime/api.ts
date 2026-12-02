@@ -38,6 +38,11 @@ export interface Loaders {
   /** fetch used by the Live executor; null disables Live. */
   liveFetch: typeof fetch | null;
   liveEndpoint?: string;
+  /**
+   * Ask the proxy whether Live can work (GET /api/llm). Resolves to null when
+   * it can, or to the reason it cannot. Omitted: assume it can.
+   */
+  probeLive?: () => Promise<string | null>;
 }
 
 export interface BootOptions {
@@ -62,6 +67,18 @@ export interface BranchView {
   records: StepRecord[];
 }
 
+/**
+ * Which parts of the demo path the recorded answers cover at the current
+ * work factor, found by actually running it offline (no network).
+ */
+export interface RecordedCoverage {
+  workFactor: number;
+  /** First step that needed an unrecorded answer, or null if covered. */
+  baseNeedsLiveAtStep: number | null;
+  forkStrategy1NeedsLiveAtStep: number | null;
+  checkMs: number;
+}
+
 export interface FixtureInfo {
   entries: number;
   workFactor: number | null;
@@ -77,6 +94,8 @@ export interface AppState {
   workFactor: number;
   mode: Mode;
   liveAvailable: boolean;
+  /** Why the Live toggle is disabled, or null. */
+  liveUnavailableReason: string | null;
   fallbackReason: string | null;
   fixtures: FixtureInfo;
   /**
@@ -87,6 +106,7 @@ export interface AppState {
   recordedLimitation: string | null;
   forkStep: number | null;
   crash: { step: number } | null;
+  coverage: RecordedCoverage | null;
   /** Chunk store size: every distinct non-zero chunk kept (surviving storage). */
   store: { chunks: number; bytes: number };
   branches: BranchView[];
@@ -158,6 +178,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   let forkStep: number | null = null;
   let crash: { step: number } | null = null;
   let workFactor = DEFAULT_WORK_FACTOR;
+  let coverage: RecordedCoverage | null = null;
   const listeners = new Set<(event: ApiEvent) => void>();
 
   const requireMain = (): Runtime => {
@@ -185,7 +206,15 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     if (info.entries === 0) return 'No recorded responses are deployed. Turn Live on to run the agent.';
     if (!info.moduleMatches) return 'The recorded responses belong to a different agent module. Turn Live on to run this one.';
     if (info.workFactor !== workFactor) {
-      return `Responses were recorded at work factor ${info.workFactor}. At ${workFactor} the agent may ask questions that were never recorded; those steps need Live.`;
+      if (!coverage || coverage.workFactor !== workFactor) {
+        return `Responses were recorded at work factor ${info.workFactor}. At ${workFactor}, any step whose question was not recorded needs Live.`;
+      }
+      if (coverage.baseNeedsLiveAtStep !== null) {
+        return `Responses were recorded at work factor ${info.workFactor}. At ${workFactor} the run asks an unrecorded question at step ${coverage.baseNeedsLiveAtStep}; from there it needs Live.`;
+      }
+      if (coverage.forkStrategy1NeedsLiveAtStep !== null) {
+        return `Responses were recorded at work factor ${info.workFactor}. At ${workFactor} the main run and crash recovery work offline, but the strategy 1 branch forked at step ${info.forkStep} asks an unrecorded question at step ${coverage.forkStrategy1NeedsLiveAtStep}; from there it needs Live.`;
+      }
     }
     if (forkStep !== null && info.forkStep !== null && forkStep !== info.forkStep) {
       return `Responses were recorded for a fork at step ${info.forkStep}. The strategy 1 branch forked at step ${forkStep} needs Live.`;
@@ -208,6 +237,30 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     records: runtime.stepRecords(),
   });
 
+  /** Run the demo path offline at the current work factor and see where it stops. */
+  const checkCoverage = async (): Promise<RecordedCoverage> => {
+    const t0 = performance.now();
+    const offline = new EffectRouter(recorded!, null);
+    const base = await Runtime.create({ module: module!, router: offline, strategy: DEFAULT_STRATEGY, workFactor, branchId: 'coverage' });
+    let baseNeedsLiveAtStep: number | null = null;
+    let forkStrategy1NeedsLiveAtStep: number | null = null;
+    try {
+      await base.run();
+    } catch {
+      baseNeedsLiveAtStep = base.step + 1;
+    }
+    const fork = fixtureSet?.forkStep ?? DEFAULT_FORK_STEP;
+    if (baseNeedsLiveAtStep === null && base.snapshot(fork)) {
+      const branch = await base.fork(fork, { strategy: 1, branchId: 'coverage-s1' });
+      try {
+        await branch.run();
+      } catch {
+        forkStrategy1NeedsLiveAtStep = branch.step + 1;
+      }
+    }
+    return { workFactor, baseNeedsLiveAtStep, forkStrategy1NeedsLiveAtStep, checkMs: performance.now() - t0 };
+  };
+
   const state = (): AppState => {
     const rt = requireMain();
     return {
@@ -217,11 +270,13 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       workFactor,
       mode: router!.mode,
       liveAvailable: router!.liveAvailable,
+      liveUnavailableReason: router!.liveAvailable ? null : router!.liveUnavailableReason,
       fallbackReason: router!.fallbackReason,
       fixtures: fixtureInfo(),
       recordedLimitation: recordedLimitation(),
       forkStep,
       crash,
+      coverage,
       store: { chunks: rt.chunkStore.size(), bytes: rt.chunkStore.byteSize() },
       branches: [view(rt, 'main'), ...branches.map(b => view(b, b.branch as BranchId))],
     };
@@ -258,6 +313,15 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         recorded = fixtureSet ? await RecordedExecutor.fromFixtureSet(fixtureSet) : RecordedExecutor.empty();
         const live = loaders.liveFetch ? new LiveExecutor({ fetch: loaders.liveFetch, endpoint: loaders.liveEndpoint }) : null;
         router = new EffectRouter(recorded, live);
+        if (live && loaders.probeLive) {
+          let reason: string | null;
+          try {
+            reason = await loaders.probeLive();
+          } catch (error) {
+            reason = `Live proxy check failed: ${error instanceof Error ? error.message : String(error)}`;
+          }
+          if (reason) router.markLiveUnavailable(reason);
+        }
       }
       const requested = options.workFactor ?? DEFAULT_WORK_FACTOR;
       if (!Number.isInteger(requested) || requested < 1 || requested > 100_000) {
@@ -271,6 +335,8 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       branches = [];
       forkStep = null;
       crash = null;
+      const info = fixtureInfo();
+      coverage = info.entries > 0 && info.moduleMatches && info.workFactor !== workFactor ? await checkCoverage() : null;
       return publish();
     },
     async getState() {
