@@ -1419,14 +1419,14 @@
   "animation-name": "none"
  },
  "section/div[1]/div[1]/ul[1]/li[0]/span[2]": {
-  "color": "oklch(0.552 0.016 285.938)",
+  "color": "oklch(0.62 0.016 286)",
   "background-color": "rgba(0, 0, 0, 0)",
   "background-image": "none",
   "background-size": "auto",
-  "border-top-color": "oklch(0.552 0.016 285.938)",
-  "border-right-color": "oklch(0.552 0.016 285.938)",
-  "border-bottom-color": "oklch(0.552 0.016 285.938)",
-  "border-left-color": "oklch(0.552 0.016 285.938)",
+  "border-top-color": "oklch(0.62 0.016 286)",
+  "border-right-color": "oklch(0.62 0.016 286)",
+  "border-bottom-color": "oklch(0.62 0.016 286)",
+  "border-left-color": "oklch(0.62 0.016 286)",
   "border-top-width": "0px",
   "border-right-width": "0px",
   "border-bottom-width": "0px",
@@ -1440,7 +1440,7 @@
   "border-bottom-right-radius": "0px",
   "border-bottom-left-radius": "0px",
   "box-shadow": "none",
-  "outline-color": "oklch(0.552 0.016 285.938)",
+  "outline-color": "oklch(0.62 0.016 286)",
   "outline-style": "none",
   "outline-width": "3px",
   "accent-color": "auto",
@@ -1448,7 +1448,7 @@
   "font-family": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif",
   "font-size": "12px",
   "font-weight": "400",
-  "text-decoration-color": "oklch(0.552 0.016 285.938)",
+  "text-decoration-color": "oklch(0.62 0.016 286)",
   "animation-name": "none"
  },
  "section/div[1]/div[1]/ul[1]/li[1]": {
@@ -1617,14 +1617,14 @@
   "animation-name": "none"
  },
  "section/div[1]/div[1]/ul[1]/li[1]/span[2]": {
-  "color": "oklch(0.552 0.016 285.938)",
+  "color": "oklch(0.62 0.016 286)",
   "background-color": "rgba(0, 0, 0, 0)",
   "background-image": "none",
   "background-size": "auto",
-  "border-top-color": "oklch(0.552 0.016 285.938)",
-  "border-right-color": "oklch(0.552 0.016 285.938)",
-  "border-bottom-color": "oklch(0.552 0.016 285.938)",
-  "border-left-color": "oklch(0.552 0.016 285.938)",
+  "border-top-color": "oklch(0.62 0.016 286)",
+  "border-right-color": "oklch(0.62 0.016 286)",
+  "border-bottom-color": "oklch(0.62 0.016 286)",
+  "border-left-color": "oklch(0.62 0.016 286)",
   "border-top-width": "0px",
   "border-right-width": "0px",
   "border-bottom-width": "0px",
@@ -1638,7 +1638,7 @@
   "border-bottom-right-radius": "0px",
   "border-bottom-left-radius": "0px",
   "box-shadow": "none",
-  "outline-color": "oklch(0.552 0.016 285.938)",
+  "outline-color": "oklch(0.62 0.016 286)",
   "outline-style": "none",
   "outline-width": "3px",
   "accent-color": "auto",
@@ -1646,7 +1646,7 @@
   "font-family": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif",
   "font-size": "12px",
   "font-weight": "400",
-  "text-decoration-color": "oklch(0.552 0.016 285.938)",
+  "text-decoration-color": "oklch(0.62 0.016 286)",
   "animation-name": "none"
  },
  "section/div[1]/div[1]/ul[1]/li[2]": {
@@ -1815,14 +1815,14 @@
   "animation-name": "none"
  },
  "section/div[1]/div[1]/ul[1]/li[2]/span[2]": {
-  "color": "oklch(0.552 0.016 285.938)",
+  "color": "oklch(0.62 0.016 286)",
   "background-color": "rgba(0, 0, 0, 0)",
   "background-image": "none",
   "background-size": "auto",
-  "border-top-color": "oklch(0.552 0.016 285.938)",
-  "border-right-color": "oklch(0.552 0.016 285.938)",
-  "border-bottom-color": "oklch(0.552 0.016 285.938)",
-  "border-left-color": "oklch(0.552 0.016 285.938)",
+  "border-top-color": "oklch(0.62 0.016 286)",
+  "border-right-color": "oklch(0.62 0.016 286)",
+  "border-bottom-color": "oklch(0.62 0.016 286)",
+  "border-left-color": "oklch(0.62 0.016 286)",
   "border-top-width": "0px",
   "border-right-width": "0px",
   "border-bottom-width": "0px",
@@ -1836,7 +1836,7 @@
   "border-bottom-right-radius": "0px",
   "border-bottom-left-radius": "0px",
   "box-shadow": "none",
-  "outline-color": "oklch(0.552 0.016 285.938)",
+  "outline-color": "oklch(0.62 0.016 286)",
   "outline-style": "none",
   "outline-width": "3px",
   "accent-color": "auto",
@@ -1844,7 +1844,7 @@
   "font-family": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif",
   "font-size": "12px",
   "font-weight": "400",
-  "text-decoration-color": "oklch(0.552 0.016 285.938)",
+  "text-decoration-color": "oklch(0.62 0.016 286)",
   "animation-name": "none"
  }
 }
