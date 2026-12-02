@@ -126,9 +126,27 @@ for (let i = 0; i < 12; i++) {
   const decoder = new TextDecoder();
   const prompt = decoder.decode(ioRegion.slice(0, promptLen));
   
-  // Read vocab size from state block after this step
+  // Read state block including counters
   const stateView = new DataView(memory.buffer, stateAddr, stateCap);
   const vocabSize = stateView.getUint32(4, true);
+  const tokensProcessed = stateView.getUint32(382, true);
+  const newTerms = stateView.getUint32(386, true);
+  const tableProbes = stateView.getUint32(390, true);
+  const edgesUpdated = stateView.getUint32(394, true);
+  const propagationRounds = stateView.getUint32(398, true);
+  
+  // Read top 10 terms from state block
+  const topTerms = [];
+  for (let j = 0; j < 10; j++) {
+    const offset = 8 + j * 37;
+    const termBytes = new Uint8Array(memory.buffer, stateAddr + offset, 32);
+    let termLen = 0;
+    while (termLen < 32 && termBytes[termLen] !== 0) termLen++;
+    if (termLen > 0) {
+      const term = decoder.decode(termBytes.slice(0, termLen));
+      topTerms.push(term);
+    }
+  }
   
   // Assertions
   if (promptLen === 0) {
@@ -141,8 +159,25 @@ for (let i = 0; i < 12; i++) {
     process.exit(1);
   }
   
-  console.log(`Step ${i}: ${stepTime.toFixed(2)}ms, promptLen=${promptLen}, vocab=${vocabSize}`);
-  console.log(`  "${prompt}"`);
+  // Check that prompt contains at least 5 of the top terms
+  let termsFound = 0;
+  const promptLower = prompt.toLowerCase();
+  for (const term of topTerms.slice(0, 10)) {
+    if (promptLower.includes(term.toLowerCase())) {
+      termsFound++;
+    }
+  }
+  
+  if (termsFound < 5) {
+    console.error(`❌ FAIL: Step ${i} prompt contains only ${termsFound}/10 top terms (need >= 5)`);
+    console.error(`  Prompt: "${prompt}"`);
+    console.error(`  Top terms: ${topTerms.join(', ')}`);
+    process.exit(1);
+  }
+  
+  console.log(`Step ${i}: ${stepTime.toFixed(2)}ms, vocab=${vocabSize}`);
+  console.log(`  Prompt (${promptLen} bytes): "${prompt}"`);
+  console.log(`  Work: tokens=${tokensProcessed}, newTerms=${newTerms}, probes=${tableProbes}, edges=${edgesUpdated}, propRounds=${propagationRounds}`);
 }
 
 // Final step should return STATUS_DONE

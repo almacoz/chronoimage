@@ -17,7 +17,12 @@ static mut STATE_BLOCK: StateBlock = StateBlock {
     vocab_size: 0,
     top_terms: [TermEntry { term: [0; 32], score: 0, _padding: 0 }; 10],
     summary_count: 0,
-    _padding: [0; 644],
+    tokens_processed: 0,
+    new_terms_inserted: 0,
+    table_probes: 0,
+    edges_updated: 0,
+    propagation_rounds: 0,
+    _padding: [0; 624],
 };
 
 // Config block layout
@@ -34,7 +39,13 @@ struct StateBlock {
     vocab_size: u32,
     top_terms: [TermEntry; 10],
     summary_count: u32,
-    _padding: [u8; 644], // pad to 1024
+    // Work counters
+    tokens_processed: u32,
+    new_terms_inserted: u32,
+    table_probes: u32,
+    edges_updated: u32,
+    propagation_rounds: u32,
+    _padding: [u8; 624], // pad to 1024
 }
 
 #[repr(C)]
@@ -76,6 +87,12 @@ struct AgentState {
     edges: EdgeTable,
     summaries: [[u8; 256]; 12],
     summary_lens: [usize; 12],
+    // Per-step work counters (reset each step)
+    tokens_processed: u32,
+    new_terms_inserted: u32,
+    table_probes: u32,
+    edges_updated: u32,
+    propagation_rounds: u32,
 }
 
 impl AgentState {
@@ -92,6 +109,11 @@ impl AgentState {
             },
             summaries: [[0u8; 256]; 12],
             summary_lens: [0; 12],
+            tokens_processed: 0,
+            new_terms_inserted: 0,
+            table_probes: 0,
+            edges_updated: 0,
+            propagation_rounds: 0,
         }
     }
 }
@@ -110,6 +132,13 @@ const SEGMENTS: [&[u8]; 12] = [
     include_bytes!("../../fixtures/corpus/segment_09.txt"),
     include_bytes!("../../fixtures/corpus/segment_10.txt"),
     include_bytes!("../../fixtures/corpus/segment_11.txt"),
+];
+
+// Stopwords (deterministic, static)
+const STOPWORDS: &[&[u8]] = &[
+    b"the", b"and", b"was", b"that", b"for", b"with", b"his", b"had",
+    b"but", b"not", b"from", b"this", b"they", b"which", b"have", b"been",
+    b"were", b"their", b"would", b"when", b"what", b"than", b"upon",
 ];
 
 #[panic_handler]
@@ -160,6 +189,13 @@ pub extern "C" fn step(input_len: u32) -> u32 {
     unsafe {
         let state = &mut AGENT_STATE;
         
+        // Reset per-step counters
+        state.tokens_processed = 0;
+        state.new_terms_inserted = 0;
+        state.table_probes = 0;
+        state.edges_updated = 0;
+        state.propagation_rounds = 0;
+        
         // If we have input, it's an LLM response - store it
         if input_len > 0 && state.step > 0 {
             let io_addr = io_ptr();
@@ -180,28 +216,35 @@ pub extern "C" fn step(input_len: u32) -> u32 {
         
         // Process segment
         let segment = SEGMENTS[state.step as usize];
-        process_segment(&mut state.terms, &mut state.edges, segment);
+        let tokens_before = state.tokens_processed;
+        let inserts_before = state.new_terms_inserted;
+        let probes_before = state.table_probes;
+        let edges_before = state.edges_updated;
+        
+        process_segment(&mut state.terms, &mut state.edges, segment, 
+                       &mut state.tokens_processed, &mut state.new_terms_inserted,
+                       &mut state.table_probes, &mut state.edges_updated);
         
         // Run propagation (work factor rounds)
         let config = get_config();
         for _ in 0..config.work_factor {
             propagate_scores(&mut state.terms, &state.edges);
+            state.propagation_rounds += 1;
         }
         
-        // Generate prompt based on strategy
-        let prompt = generate_prompt(state.step, config.strategy);
-        let prompt_bytes = prompt.as_bytes();
+        // Generate prompt from real term state
+        let mut prompt_buf = [0u8; 512];
+        let prompt_len = generate_prompt_from_terms(state.step, &state.terms, config.strategy, &mut prompt_buf);
         
         // Write prompt to I/O buffer
         let io_addr = io_ptr();
         let io_buffer = slice::from_raw_parts_mut(io_addr as *mut u8, 65536);
-        let len = core::cmp::min(prompt_bytes.len(), 65536);
-        io_buffer[..len].copy_from_slice(&prompt_bytes[..len]);
+        io_buffer[..prompt_len].copy_from_slice(&prompt_buf[..prompt_len]);
         
         state.step += 1;
         update_state_block();
         
-        ((STATUS_EFFECT as u32) << 24) | (len as u32)
+        ((STATUS_EFFECT as u32) << 24) | (prompt_len as u32)
     }
 }
 
@@ -269,13 +312,20 @@ fn update_state_block() {
                 vocab_size: state.terms.count as u32,
                 top_terms,
                 summary_count,
-                _padding: [0; 644],
+                tokens_processed: state.tokens_processed,
+                new_terms_inserted: state.new_terms_inserted,
+                table_probes: state.table_probes,
+                edges_updated: state.edges_updated,
+                propagation_rounds: state.propagation_rounds,
+                _padding: [0; 624],
             },
         );
     }
 }
 
-fn process_segment(terms: &mut TermTable, edges: &mut EdgeTable, text: &[u8]) {
+fn process_segment(terms: &mut TermTable, edges: &mut EdgeTable, text: &[u8],
+                  tokens_processed: &mut u32, new_terms_inserted: &mut u32,
+                  table_probes: &mut u32, edges_updated: &mut u32) {
     let mut last_term_idx: Option<usize> = None;
     let mut i = 0;
     
@@ -300,13 +350,21 @@ fn process_segment(terms: &mut TermTable, edges: &mut EdgeTable, text: &[u8]) {
             continue;
         }
         
+        *tokens_processed += 1;
+        
         // Add term
-        let term_idx = add_term(terms, word);
+        let (term_idx, is_new) = add_term(terms, word, table_probes);
+        if is_new {
+            *new_terms_inserted += 1;
+        }
         
         // Add edge
         if let Some(prev_idx) = last_term_idx {
             if prev_idx != term_idx {
-                add_edge(edges, prev_idx, term_idx);
+                let updated = add_edge(edges, prev_idx, term_idx);
+                if updated {
+                    *edges_updated += 1;
+                }
             }
         }
         
@@ -326,12 +384,20 @@ fn to_lower(byte: u8) -> u8 {
     }
 }
 
-fn add_term(table: &mut TermTable, word: &[u8]) -> usize {
+fn add_term(table: &mut TermTable, word: &[u8], table_probes: &mut u32) -> (usize, bool) {
     // Normalize to lowercase
     let mut normalized = [0u8; 32];
     let len = core::cmp::min(word.len(), 31);
     for i in 0..len {
         normalized[i] = to_lower(word[i]);
+    }
+    
+    // Check stopwords
+    for &stopword in STOPWORDS {
+        if &normalized[..len] == stopword {
+            // Return dummy index for stopwords, mark as not new
+            return (0, false);
+        }
     }
     
     // Simple hash
@@ -341,9 +407,12 @@ fn add_term(table: &mut TermTable, word: &[u8]) -> usize {
     }
     
     let mut idx = (hash as usize) % MAX_TERMS;
+    let start_idx = idx;
     
     // Open addressing
     loop {
+        *table_probes += 1;
+        
         match &mut table.entries[idx] {
             None => {
                 // Insert new term
@@ -354,35 +423,41 @@ fn add_term(table: &mut TermTable, word: &[u8]) -> usize {
                     degree: 0,
                 });
                 table.count += 1;
-                return idx;
+                return (idx, true);
             }
             Some(term) => {
                 // Check if same term
                 if term.len == len as u8 && &term.text[..len] == &normalized[..len] {
                     term.score += 1;
-                    return idx;
+                    return (idx, false);
                 }
                 // Collision, try next slot
                 idx = (idx + 1) % MAX_TERMS;
+                
+                // Prevent infinite loop if table is full
+                if idx == start_idx {
+                    return (0, false);
+                }
             }
         }
     }
 }
 
-fn add_edge(table: &mut EdgeTable, from: usize, to: usize) {
+fn add_edge(table: &mut EdgeTable, from: usize, to: usize) -> bool {
     if table.count >= MAX_EDGES {
-        return;
+        return false;
     }
     
     // Check for duplicate
     for i in 0..table.count {
         if table.edges[i] == (from as u32, to as u32) {
-            return;
+            return false;
         }
     }
     
     table.edges[table.count] = (from as u32, to as u32);
     table.count += 1;
+    true
 }
 
 fn propagate_scores(terms: &mut TermTable, edges: &EdgeTable) {
@@ -411,38 +486,82 @@ fn propagate_scores(terms: &mut TermTable, edges: &EdgeTable) {
     }
 }
 
-fn generate_prompt(step: u32, strategy: u32) -> &'static str {
-    if strategy == 0 {
-        // Strategy 0: degree-based, analytical style
-        match step {
-            0 => "Summarize the opening of this Gothic tale in one sentence.",
-            1 => "What drives the narrator in one sentence?",
-            2 => "Describe the central character's obsession in one sentence.",
-            3 => "What terrible event occurs in one sentence?",
-            4 => "How does the character respond to horror in one sentence?",
-            5 => "What journey begins in one sentence?",
-            6 => "Describe a key encounter in one sentence.",
-            7 => "What conflict emerges in one sentence?",
-            8 => "How does the story escalate in one sentence?",
-            9 => "What tragic turn occurs in one sentence?",
-            10 => "Describe the climactic confrontation in one sentence.",
-            _ => "What is the final outcome in one sentence?",
-        }
-    } else {
-        // Strategy 1: propagated score, thematic style
-        match step {
-            0 => "What ambition is introduced in one sentence?",
-            1 => "What warning appears in one sentence?",
-            2 => "Describe the creation in one sentence.",
-            3 => "What is the creator's immediate response in one sentence?",
-            4 => "How does isolation affect the characters in one sentence?",
-            5 => "What plea is made in one sentence?",
-            6 => "Describe the moral dilemma in one sentence.",
-            7 => "What vengeance is sought in one sentence?",
-            8 => "How do consequences unfold in one sentence?",
-            9 => "What price is paid in one sentence?",
-            10 => "Describe the final pursuit in one sentence.",
-            _ => "What is the ultimate fate in one sentence?",
+fn generate_prompt_from_terms(step: u32, terms: &TermTable, strategy: u32, buf: &mut [u8]) -> usize {
+    // Get top 10 non-stopword terms
+    let mut scored_terms: [(i32, usize); 256] = [(0, 0); 256];
+    let mut scored_count = 0;
+    
+    for (idx, entry) in terms.entries.iter().enumerate() {
+        if let Some(term) = entry {
+            if scored_count < 256 {
+                scored_terms[scored_count] = (term.score, idx);
+                scored_count += 1;
+            }
         }
     }
+    
+    // Sort by score (bubble sort for no_std)
+    for i in 0..scored_count {
+        for j in i+1..scored_count {
+            if scored_terms[j].0 > scored_terms[i].0 {
+                let tmp = scored_terms[i];
+                scored_terms[i] = scored_terms[j];
+                scored_terms[j] = tmp;
+            }
+        }
+    }
+    
+    // Build prompt with top terms
+    let prefix: &[u8] = if strategy == 0 {
+        b"Segment analysis. Key terms: "
+    } else {
+        b"Thematic focus. Central concepts: "
+    };
+    
+    let mut pos = 0;
+    for &b in prefix {
+        if pos < buf.len() {
+            buf[pos] = b;
+            pos += 1;
+        }
+    }
+    
+    // Add up to 10 top terms
+    let mut added = 0;
+    for i in 0..core::cmp::min(10, scored_count) {
+        if added >= 10 {
+            break;
+        }
+        
+        let term_idx = scored_terms[i].1;
+        if let Some(term) = &terms.entries[term_idx] {
+            if added > 0 && pos < buf.len() {
+                buf[pos] = b',';
+                pos += 1;
+                if pos < buf.len() {
+                    buf[pos] = b' ';
+                    pos += 1;
+                }
+            }
+            
+            for j in 0..term.len as usize {
+                if pos < buf.len() {
+                    buf[pos] = term.text[j];
+                    pos += 1;
+                }
+            }
+            added += 1;
+        }
+    }
+    
+    // Add instruction
+    let suffix = b". Describe theme in max 25 words.";
+    for &b in suffix {
+        if pos < buf.len() {
+            buf[pos] = b;
+            pos += 1;
+        }
+    }
+    
+    pos
 }
