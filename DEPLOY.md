@@ -59,7 +59,7 @@ Then open `$URL` in a clean browser profile (or a private window):
 
 1. The header shows **RECORDED**; Live is off.
 2. **Crash and recover → Run to 9 and crash → Race all three**: every row reports `5/5 match`.
-3. **Fork at step 6 → Run both branches**: both reach the final answer.
+3. **Fork at step 6 → Run both branches** (B gets strategy 1 by default): both reach the final answer, and the *Effect of your edit* panel says **Yes** on the control check.
 4. Turn **Live LLM** on only if you want to spend credit; the run label becomes LIVE only if every answer in the run came from the provider.
 
 ## 5. Availability through the judging period
