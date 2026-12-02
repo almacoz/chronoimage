@@ -39,15 +39,23 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
   - _Requirements: 8.1, 8.3, 8.5, 8.7_
 
 - [ ] 7. LLM proxy `api/llm.ts`
-  - Key from env, `max_tokens` cap, size limit, kill switch, returns `usage`
-  - Set the provider-side monthly spend limit
+  - [x] 7.1 One OpenAI-compatible chat-completions client (OpenRouter by default): `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (no default), `LLM_DISABLED`; `max_tokens` 128, 2 KiB request cap; usage normalized or null; empty, missing or truncated (`finish_reason: "length"`) completions are typed errors; provider-reported model id; tests against a mock provider; local runs read the repo-root `.env.local`
+  - [ ] 7.2 Account actions (author): OpenRouter key with a per-key credit limit; `LLM_API_KEY` and `LLM_MODEL` in Vercel and in `.env.local`; provider privacy setting (no training on prompts)
   - _Requirements: 8.1, 8.2, 8.6_
 
+- [ ] 14. Gate 2: measure per-step compute; adjust work factor honestly
+  - **Moved before Task 8 (Dec 1).** Fixture keys contain the request hash, which is the hash of the prompt, which the guest computes from state that depends on the guest build and on `work_factor`.
+  - Measure per-step compute (in the browser as well as Node) and choose the default `work_factor` so that a step costs a visible amount of time
+  - Then **freeze** the guest module and the default `work_factor`: record the module SHA-256 and the value in design.md. Any later guest change invalidates the fixtures.
+
 - [ ] 8. Record fixtures through the Live path
+  - Only after Gate 2 (Task 14) has frozen the guest and the default `work_factor`; record the module hash and work factor with the fixtures
   - Base 12-step run, plus strategy-0 and strategy-1 suffixes from the default fork point; store model id and date
   - _Requirements: 8.4_
 
 - [ ] 9. UI: header (mode, work factor), timeline, Run/Pause/Step, state inspector
+  - In Recorded mode, choosing a work factor other than the frozen default shows a clear "needs Live" message (no recording matches it)
+  - Usage the provider did not report is shown as "n/a"
   - _Requirements: 1.3, 6.4_
 
 - [ ] 10. Crash at N and the three-way recovery race
@@ -63,7 +71,7 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
 - [ ] 13. Deploy preview to Vercel; verify in a clean browser profile
   - _Requirements: 10.1, 10.3_
 
-- [ ] 14. Gate 2: measure per-step compute; adjust work factor honestly
+<!-- Task 14 (Gate 2) moved above Task 8 on Dec 1; see there. -->
 
 ## Milestone 3: Polish, proof, video (Thu Dec 3)
 

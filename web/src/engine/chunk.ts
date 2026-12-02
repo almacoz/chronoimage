@@ -8,7 +8,14 @@ export const CHUNK_SIZE = 4096; // 4 KiB
 /**
  * Compute SHA-256 hash of a chunk and return as hex string.
  */
+/**
+ * SHA-256 via Web Crypto (Gate 1: faster than synchronous JS SHA-256 here).
+ * Browsers expose crypto.subtle only in a secure context (https or localhost).
+ */
 export async function sha256Hex(data: Uint8Array): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('SHA-256 needs Web Crypto (crypto.subtle), which is only available in a secure context (https or localhost)');
+  }
   const buffer = new ArrayBuffer(data.byteLength);
   new Uint8Array(buffer).set(data);
   const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);

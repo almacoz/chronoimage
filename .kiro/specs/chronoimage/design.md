@@ -64,6 +64,8 @@ interface Snapshot {
 
 **Decision: keep Rust and 8 MiB; adopt the retained-copy incremental capture; hash with Web Crypto SHA-256 issued concurrently (`Promise.all`).** No AssemblyScript fallback: the Rust guest builds, has no imports, and Properties 1 and 2 pass against it. The 4 MiB option was rejected because Requirement 1.4 fixes the memory at 8 MiB.
 
+**Hashing: Web Crypto, not `@noble/hashes`.** The steering originally named synchronous `@noble/hashes`. Measured on 8 MiB (2048 chunks of 4 KiB), median 19.40 ms with concurrent `crypto.subtle.digest('SHA-256')` calls vs 51.02 ms with synchronous `@noble/hashes` (table below, n = 24), so the Engine uses Web Crypto and `tech.md` now says so. Both produce identical digests (asserted in the gate). Constraint: browsers expose `crypto.subtle` only in a secure context (https or localhost); `sha256Hex` throws a clear error otherwise. Vercel serves https and `npm run dev` serves localhost, so both qualify.
+
 Measured in Node v24.18.0 (V8) with `npm run gate1` against the real `agent.wasm`, work factor 10. These are not browser numbers; the browser figures come from the benchmark view (tasks 14 and 16). Raw samples are printed by the gate as JSON.
 
 Phase 0, the previous implementation (sequential `await` per chunk), 2 runs × 12 safepoints (n = 24):
@@ -113,7 +115,7 @@ interface LogEntry {
   seq: number; kind: 'llm';
   requestHash: string;                 // SHA-256 of the prompt bytes
   response: string;
-  usage: { inputTokens: number; outputTokens: number };
+  usage: { inputTokens: number; outputTokens: number } | null; // null = provider did not report it; UI shows "n/a", never an estimate
   latencyMs: number;
   origin: 'live' | 'recorded';
   model: string; capturedAt?: string;
@@ -126,11 +128,19 @@ interface LogEntry {
 - **Runtime step model (Task 6)**: `advance()` (1) resolves the pending effect: from the log if one exists at the cursor (request hash verified, else `NonDeterminismDetected`), otherwise from the router, appending to the log immediately so a response is never requested twice; (2) writes it and calls `step()`; (3) captures the safepoint. The cursor moves only after the capture. A snapshot therefore contains the guest with its pending request, and the guest's `last_result()` export (kept in linear memory) tells a restored runtime the prompt length.
 - **Run status**: `blocked` = an error before the guest ran (`LiveRequired`, `NonDeterminismDetected`, oversized response); guest memory is unchanged and `advance()` can be retried, for example after turning Live on. `failed` = an error during or after `step()`; only a restore leaves it.
 - **Run label**: Live only if every consumed effect came from the live provider; one recorded effect (for example after a fallback) labels the run Recorded.
-- **Proxy contract** (implemented in Task 7): `POST /api/llm { prompt }` → `200 { text, model, usage: { input_tokens, output_tokens } }`. Any other status, a network error or a malformed body counts as live unavailable and triggers the fallback. The browser sends only the prompt.
-- **Deployed fixtures**: `web/public/fixtures/recorded.json` (`{ formatVersion: 1, entries: [{ seq, requestHash, prompt, response, usage, latencyMs, model, capturedAt }] }`). It ships empty until Task 8 records real responses; the loader rejects a non-JSON reply so an SPA fallback page is never mistaken for an empty set.
+- **Proxy contract** (`api/llm.ts`, Task 7): `POST /api/llm { prompt }` → `200 { text, model, usage: { inputTokens, outputTokens } | null }`, or `4xx/5xx { error: { code, message } }`. `model` is the id the provider reports, not the configured value. Any non-200, a network error or a malformed body counts as live unavailable; the proxy's `code: message` becomes the fallback reason shown to the user. The browser sends only the prompt.
+- **Deployed fixtures**: `web/public/fixtures/recorded.json` (`{ formatVersion: 1, entries: [{ seq, requestHash, prompt, response, usage, latencyMs, model, capturedAt }] }`, `usage` may be null). It ships empty until Task 8 records real responses; the loader rejects a non-JSON reply so an SPA fallback page is never mistaken for an empty set, and the validator rejects empty responses.
+- **Fixtures depend on the guest and the work factor.** A fixture key contains the request hash, the request hash is the hash of the prompt, and the prompt is computed by the guest from its term state, which depends on the guest build and on `work_factor` (measured: work factor 1 and 10 produce different prompt sequences). So fixtures are valid only for one frozen guest module and one work factor. Order (decided Dec 1): Gate 2 picks the default work factor, then the guest and that work factor are frozen, then fixtures are recorded. Any later guest change invalidates them. In Recorded mode, choosing another work factor in the UI must say clearly that it needs Live, because no recording matches it.
 - **Why Recorded is the default**: the Official Rules require the app to stay available free and unrestricted through January 29, 2027, so it must never depend on a paid key or a spend cap. Fixtures are real captured responses, labeled as such.
 - **Fixtures**: produced once by the author through the Live path: base run (12 steps), plus the strategy-0 and strategy-1 suffixes from the default fork point. Stored in `fixtures/` with capture date and model id.
-- **Proxy**: provider messages API, model from env (default a small, cheap model), fixed small `max_tokens`, request size cap, `LLM_DISABLED` kill switch. Set the provider-side monthly spend limit; that, not code, is the real cap.
+- **Proxy** (`api/llm.ts`): one OpenAI-compatible chat-completions client, OpenRouter by default. Env: `LLM_API_KEY`, `LLM_BASE_URL` (default `https://openrouter.ai/api/v1`, https required except localhost), `LLM_MODEL` (required, no default), `LLM_DISABLED` (kill switch: any value except empty, `0`, `false`, `no`, `off`). Fixed `max_tokens` 128, request body cap 2 KiB (checked by header and by actual bytes), POST only, 25 s upstream timeout, `cache-control: no-store`.
+  - **Usage**: `prompt_tokens` → `inputTokens`, `completion_tokens` → `outputTokens`, values unchanged. If either is missing or not a non-negative integer, `usage` is null; it is never estimated.
+  - **Unusable completions are typed errors, never fixtures or log entries**: `finish_reason: "length"` → `truncated_completion` (even with partial text; the message cites the provider-reported reasoning tokens when present and says reasoning models can spend the whole 128-token budget), empty or whitespace text → `empty_completion`, non-string content → `missing_content`, no model id → `missing_model`. The Live executor also rejects empty text, and the fixture validator rejects empty responses.
+  - **Other codes**: `disabled` 503, `not_configured` 503, `request_too_large` 413, `bad_request` 400, `method_not_allowed` 405, `upstream_credit_limit` 402, `upstream_rate_limited` 429, `upstream_timeout` 504, `upstream_unreachable` / `upstream_error` / `upstream_bad_response` 502.
+  - **Key custody**: read only from the environment, sent only in the upstream `Authorization` header, never logged (the proxy has no logging), and every outgoing body is scrubbed of the key even if the provider echoes it.
+  - **Local runs**: `npm run dev` mounts the same handler at `/api/llm`, reading `LLM_*` from the repo-root `.env.local` (gitignored; `.env.example` lists the names). Only the `LLM_` prefix is loaded and nothing reaches the client bundle.
+  - **Spend cap**: an OpenRouter per-key credit limit (the provider answers 402 when it is reached, mapped to `upstream_credit_limit` and a fallback to Recorded). That, not code, is the real cap.
+  - **Known limit**: the proxy forwards any prompt up to 2 KiB, so anyone can use it for small completions until the credit limit is reached; `max_tokens`, the size cap, the kill switch and the credit limit bound the cost.
 
 ## Recovery strategies (what the race measures)
 
@@ -172,6 +182,7 @@ Sweep over configurable N; per point: fresh instance, warm-up runs discarded, st
 | `IntegrityError` | chunk, table or module hash check failed |
 | `NonDeterminismDetected` | replayed request hash differs from the log |
 | `LiveRequired` | no live access and no matching fixture |
+| `LiveUnavailable` (proxy `code`) | the live path failed; the Runtime falls back to Recorded and shows the proxy's message, e.g. `truncated_completion` |
 | `RuntimeBusy` | a step or restore is already running in the Runtime |
 
 All typed, all surfaced in the UI, none leaves partial state.
@@ -204,5 +215,5 @@ Property 4: Replay divergence is detected
 ## Gates and cut order
 
 - **Gate 1 (end of day 1):** Property 1 passes on the real guest; capture time measured; decision recorded above. If the Rust toolchain blocks progress for more than two hours, switch the Guest to AssemblyScript with the same ABI and update the project description.
-- **Gate 2 (day 2):** per-step compute time measured at the default work factor. If journal replay is indistinguishable from restore, raise the work factor and say so in the UI. Do not adjust the claims.
+- **Gate 2 (day 2, before recording fixtures):** measure per-step compute and choose the default work factor so that a step costs a visible amount of time (if journal replay is indistinguishable from restore, raise it and say so in the UI; do not adjust the claims). Then freeze the guest module and the default work factor, and only then record fixtures (Task 8). Moved ahead of Task 8 on Dec 1 because fixtures are keyed by request hash, which depends on both.
 - **If time runs short, cut in this order:** benchmark sweep (keep the single-N race), live proxy (Recorded only, labeled), Property 4, `.chrono` file drop (keep export). Never cut: crash, three-way race, fork, heatmap, Properties 1 and 2, the video and the submission form.
