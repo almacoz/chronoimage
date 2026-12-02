@@ -2,16 +2,31 @@
 // headless Chrome over the DevTools protocol, clean profile. Walks the demo
 // path by clicking the real UI, moves a saved image into a fresh browser
 // context, and fails on any console error or exception.
-// SCREENSHOT_DIR=/path also saves full-page screenshots.
+//   CHECK_THEME=default|smalltalk  theme for the functional pass (default: default)
+//   VISUAL=baseline                save reference screenshots + computed styles of the
+//                                  default theme to tests/visual/baseline/
+//   VISUAL=compare                 capture again (VISUAL_THEME, default "default") and
+//                                  compare with the baseline; fails on any computed-style
+//                                  difference or more than VISUAL_MAX_PIXELS differing
+//                                  pixels per image (default 0)
+//   SCREENSHOT_DIR=/path           also saves full-page screenshots
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, preview } from 'vite';
+import { connect, pageHelpers, problems, sleep } from './cdp.mjs';
+import { decodePng, diffPng, encodePng } from './png.mjs';
+import { visualPass, VISUAL_STATES, VISUAL_WIDTHS } from './visual.mjs';
+
+const CHECK_THEME = process.env.CHECK_THEME === 'smalltalk' ? 'smalltalk' : 'default';
+const VISUAL = process.env.VISUAL ?? '';
+const VISUAL_THEME = process.env.VISUAL_THEME === 'smalltalk' ? 'smalltalk' : 'default';
+const VISUAL_MAX_PIXELS = Number(process.env.VISUAL_MAX_PIXELS ?? 0);
+const BASELINE_DIR = new URL('../tests/visual/baseline/', import.meta.url).pathname;
 
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const CDP_PORT = 9335;
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const outDir = mkdtempSync(join(tmpdir(), 'chrono-ui-build-'));
 const profile = mkdtempSync(join(tmpdir(), 'chrono-ui-profile-'));
@@ -19,52 +34,6 @@ const downloads = mkdtempSync(join(tmpdir(), 'chrono-ui-downloads-'));
 let server;
 let chrome;
 let failed = false;
-const problems = [];
-
-async function connect(wsUrl, label) {
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', reject); });
-  let nextId = 0;
-  const pending = new Map();
-  ws.addEventListener('message', ({ data }) => {
-    const msg = JSON.parse(data);
-    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
-    if (msg.method === 'Runtime.exceptionThrown') problems.push(`${label} exception: ${msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text}`);
-    if (msg.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(msg.params.type)) {
-      problems.push(`${label} console.${msg.params.type}: ${msg.params.args.map(a => a.value ?? a.description).join(' ')}`);
-    }
-    if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') problems.push(`${label} log: ${msg.params.entry.text}`);
-  });
-  const send = (method, params = {}) => new Promise(resolve => { const id = ++nextId; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
-  return { ws, send };
-}
-
-function pageHelpers({ send }) {
-  const evaluate = async expression => {
-    const res = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (res.result?.exceptionDetails) throw new Error(`evaluate failed: ${res.result.exceptionDetails.exception?.description ?? res.result.exceptionDetails.text}`);
-    return res.result?.result?.value;
-  };
-  const waitFor = async (description, expression, timeoutMs = 60_000) => {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (await evaluate(expression)) return Date.now() - start;
-      await sleep(100);
-    }
-    throw new Error(`timed out waiting for: ${description}\n  status: ${await evaluate("document.getElementById('status')?.textContent")}\n  error: ${await evaluate("document.getElementById('error')?.textContent ?? ''")}`);
-  };
-  const click = selector => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error('missing ${selector}'); if (el.disabled) throw new Error('disabled ${selector}'); el.click(); return true; })()`);
-  const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-  const setSelect = (selector, value) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error('missing ${selector}'); el.value = ${JSON.stringify(String(value))}; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
-  const setFile = async (selector, path) => {
-    const { result: { root } } = await send('DOM.getDocument', { depth: -1 });
-    const { result: { nodeId } } = await send('DOM.querySelector', { nodeId: root.nodeId, selector });
-    if (!nodeId) throw new Error(`missing ${selector}`);
-    await send('DOM.setFileInputFiles', { nodeId, files: [path] });
-  };
-  const status = () => text('#status');
-  return { evaluate, waitFor, click, text, setSelect, setFile, status };
-}
 
 const step = async (name, fn) => {
   const t0 = Date.now();
@@ -98,14 +67,55 @@ try {
   }
   const browser = await connect(version.webSocketDebuggerUrl, 'browser');
   await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+  if (VISUAL === 'baseline' || VISUAL === 'compare') {
+    const out = VISUAL === 'baseline' ? BASELINE_DIR : (process.env.VISUAL_OUT ?? mkdtempSync(join(tmpdir(), `chrono-visual-${VISUAL_THEME}-`)));
+    for (const width of VISUAL_WIDTHS) {
+      await step(`visual ${VISUAL} (${VISUAL === 'baseline' ? 'default' : VISUAL_THEME} theme, ${width} px)`, async () =>
+        (await visualPass({ browser, cdpPort: CDP_PORT, url, theme: VISUAL === 'baseline' ? 'default' : VISUAL_THEME, width, outDir: out })).join(', '));
+    }
+    if (VISUAL === 'compare' && VISUAL_THEME === 'default') {
+      const rows = [];
+      let worst = 0;
+      let styleFailures = 0;
+      for (const width of VISUAL_WIDTHS) {
+        for (const state of VISUAL_STATES) {
+          const name = `${state}-${width}`;
+          const base = JSON.parse(readFileSync(join(BASELINE_DIR, `${name}.styles.json`), 'utf8'));
+          const now = JSON.parse(readFileSync(join(out, `${name}.styles.json`), 'utf8'));
+          const keys = new Set([...Object.keys(base), ...Object.keys(now)]);
+          const styleDiffs = [];
+          for (const key of keys) {
+            if (!base[key] || !now[key]) { styleDiffs.push(`${key}: element ${base[key] ? 'missing' : 'added'}`); continue; }
+            for (const prop of Object.keys(base[key])) {
+              if (base[key][prop] !== now[key][prop]) styleDiffs.push(`${key} ${prop}: ${base[key][prop]} -> ${now[key][prop]}`);
+            }
+          }
+          styleFailures += styleDiffs.length;
+          const diff = diffPng(decodePng(readFileSync(join(BASELINE_DIR, `${name}.png`))), decodePng(readFileSync(join(out, `${name}.png`))));
+          if (diff.image) writeFileSync(join(out, `${name}.diff.png`), encodePng(diff.image));
+          const pixels = diff.sameSize ? diff.differing : Infinity;
+          worst = Math.max(worst, pixels);
+          rows.push(`${name.padEnd(16)} elements ${String(keys.size).padStart(5)}  style diffs ${String(styleDiffs.length).padStart(4)}  ` +
+            (diff.sameSize ? `pixels ${diff.differing}/${diff.total} (max channel delta ${diff.maxDelta})` : `SIZE ${diff.size.join('x')}`));
+          for (const line of styleDiffs.slice(0, 5)) rows.push(`    ${line}`);
+        }
+      }
+      console.log(`  visual compare vs baseline (output in ${out}):\n  ${rows.join('\n  ')}`);
+      if (styleFailures > 0) throw new Error(`${styleFailures} computed-style differences from the baseline`);
+      if (worst > VISUAL_MAX_PIXELS) throw new Error(`an image differs in ${worst} pixels (limit VISUAL_MAX_PIXELS=${VISUAL_MAX_PIXELS})`);
+      console.log(`✓ default theme matches the baseline: 0 computed-style differences, at most ${worst} differing pixels per image`);
+    }
+  }
+
   const pageTarget = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()).find(t => t.type === 'page');
   const page = await connect(pageTarget.webSocketDebuggerUrl, 'page');
   const h = pageHelpers(page);
   await page.send('Runtime.enable');
   await page.send('Log.enable');
-  await page.send('Page.navigate', { url });
+  const appUrl = CHECK_THEME === 'smalltalk' ? `${url}?theme=smalltalk` : url;
+  await page.send('Page.navigate', { url: appUrl });
 
-  await step('boots in Recorded mode with Live off and disabled', async () => {
+  await step(`boots in Recorded mode with Live off and disabled (${CHECK_THEME} theme)`, async () => {
     await h.waitFor('ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
     const label = await h.text('#run-label');
     if (label !== 'RECORDED') throw new Error(`run label ${label}`);
@@ -227,7 +237,7 @@ try {
     const f = pageHelpers(fresh);
     await fresh.send('Runtime.enable');
     await fresh.send('Log.enable');
-    await fresh.send('Page.navigate', { url });
+    await fresh.send('Page.navigate', { url: appUrl });
     await f.waitFor('fresh ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
 
     // A corrupted copy is rejected with a typed error and nothing changes.
