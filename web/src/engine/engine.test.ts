@@ -120,6 +120,42 @@ describe('Engine', () => {
       await expect(engine.restore(snapshot, target, true)).rejects.toThrow(RestoreError);
     });
 
+    it('leaves target untouched when a later chunk is missing (no partial restore)', async () => {
+      engine.markSafepoint();
+      const memory = new Uint8Array(CHUNK_SIZE * 3);
+      memory[0] = 1;
+      memory[CHUNK_SIZE] = 2;
+      memory[CHUNK_SIZE * 2] = 3;
+      const { snapshot } = await engine.capture(memory, 1, 0);
+
+      // Corrupt the manifest: last chunk points at a hash that is not in the store.
+      const broken = { ...snapshot, chunkHashes: [...snapshot.chunkHashes] };
+      broken.chunkHashes[2] = 'f'.repeat(64);
+
+      const target = new Uint8Array(CHUNK_SIZE * 3).fill(99);
+      const before = target.slice();
+
+      for (const fullWrite of [true, false]) {
+        await expect(engine.restore(broken, target, fullWrite)).rejects.toThrow(RestoreError);
+        expect(target).toEqual(before);
+      }
+    });
+
+    it('leaves target untouched when a stored chunk has the wrong size', async () => {
+      engine.markSafepoint();
+      const memory = new Uint8Array(CHUNK_SIZE * 2);
+      memory[0] = 1;
+      const { snapshot } = await engine.capture(memory, 1, 0);
+
+      const { hash: shortHash } = await store.put(new Uint8Array([1, 2, 3]));
+      const broken = { ...snapshot, chunkHashes: [snapshot.chunkHashes[0], shortHash] };
+
+      const target = new Uint8Array(CHUNK_SIZE * 2).fill(7);
+      const before = target.slice();
+      await expect(engine.restore(broken, target, true)).rejects.toThrow(RestoreError);
+      expect(target).toEqual(before);
+    });
+
     it('restores zero chunks', async () => {
       engine.markSafepoint();
       const memory = new Uint8Array(CHUNK_SIZE * 2);

@@ -51,6 +51,14 @@ export class RestoreError extends Error {
   }
 }
 
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /**
  * ChronoImage Engine.
  */
@@ -139,9 +147,13 @@ export class Engine {
 
   /**
    * Restore a snapshot into memory.
-   * Requirement 3.1: set memory, step, effect-log cursor.
+   * Requirement 3.1: memory is set here. The guest's own step counter lives in
+   *   guest memory, so it is restored with it. The Runtime applies
+   *   `snapshot.step` and `snapshot.effectLogCursor` to its own bookkeeping.
    * Requirement 3.3: live diff-write (only changed chunks).
-   * Requirement 3.4: on failure, discard instance (caller's responsibility).
+   * Requirement 3.4: no partial state. Every chunk is resolved and validated
+   *   before the first byte is written, and the write phase is synchronous
+   *   (no await), so a failure leaves `target` untouched.
    */
   async restore(
     snapshot: Snapshot,
@@ -149,8 +161,6 @@ export class Engine {
     fullWrite: boolean = false
   ): Promise<RestoreTelemetry> {
     const startTime = performance.now();
-    let chunksWritten = 0;
-    let bytesWritten = 0;
 
     const expectedSize = snapshot.chunkHashes.length * CHUNK_SIZE;
     if (target.byteLength < expectedSize) {
@@ -159,15 +169,36 @@ export class Engine {
       );
     }
 
+    // Phase 1: resolve every chunk. Throws before any write.
+    const zeroHash = await this.store.getZeroChunkHash();
+    const sources: Array<Uint8Array | null> = new Array(snapshot.chunkHashes.length);
     for (let i = 0; i < snapshot.chunkHashes.length; i++) {
       const hash = snapshot.chunkHashes[i];
+      if (hash === zeroHash) {
+        sources[i] = null; // zero chunk
+        continue;
+      }
+      const chunk = this.store.get(hash);
+      if (!chunk) {
+        throw new RestoreError(`Missing chunk at index ${i}, hash ${hash}`);
+      }
+      if (chunk.byteLength !== CHUNK_SIZE) {
+        throw new RestoreError(
+          `Chunk at index ${i} has ${chunk.byteLength} bytes, expected ${CHUNK_SIZE}`
+        );
+      }
+      sources[i] = chunk;
+    }
+
+    // Phase 2: write. Synchronous, so nothing can interleave with it.
+    let chunksWritten = 0;
+    let bytesWritten = 0;
+    for (let i = 0; i < sources.length; i++) {
       const offset = i * CHUNK_SIZE;
       const targetChunk = target.subarray(offset, offset + CHUNK_SIZE);
+      const source = sources[i];
 
-      // Check if this chunk is the zero chunk
-      const isZero = await this.store.isZeroHash(hash);
-      if (isZero) {
-        // Zero chunk: write zeros if fullWrite or if current chunk differs
+      if (source === null) {
         if (fullWrite || !isZeroChunk(targetChunk)) {
           targetChunk.fill(0);
           chunksWritten++;
@@ -176,31 +207,10 @@ export class Engine {
         continue;
       }
 
-      // Non-zero chunk: retrieve from store
-      const chunk = this.store.get(hash);
-      if (!chunk) {
-        throw new RestoreError(`Missing chunk at index ${i}, hash ${hash}`);
-      }
-
-      // Write if fullWrite or if chunk differs
-      if (fullWrite) {
-        targetChunk.set(chunk);
+      if (fullWrite || !bytesEqual(targetChunk, source)) {
+        targetChunk.set(source);
         chunksWritten++;
-        bytesWritten += chunk.byteLength;
-      } else {
-        // Diff check: compare current with snapshot chunk
-        let differs = false;
-        for (let j = 0; j < chunk.byteLength; j++) {
-          if (targetChunk[j] !== chunk[j]) {
-            differs = true;
-            break;
-          }
-        }
-        if (differs) {
-          targetChunk.set(chunk);
-          chunksWritten++;
-          bytesWritten += chunk.byteLength;
-        }
+        bytesWritten += source.byteLength;
       }
     }
 
