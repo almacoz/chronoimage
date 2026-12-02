@@ -19,44 +19,49 @@ Output: `target/wasm32-unknown-unknown/release/guest.wasm`
 
 ## Memory Layout
 
-```
-0x000000: I/O region (64 KB) - effect requests and responses
-0x010000: Config block (256 B) - strategy (0|1), work_factor
-0x010100: State block (1 KB) - step, vocab size, top terms, summaries
-0x010500: Heap - term table, edge table, summary storage
-```
+All regions are `static` allocations; the linker chooses their addresses, so
+the host must ask for them (`io_ptr()`, `config_ptr()`, `state_ptr()`) and
+never assume offsets. All of them are non-zero and inside the 8 MiB memory;
+`web/smoke-guest.mjs` checks that they do not overlap.
+
+- I/O region: 64 KiB, effect requests (out) and responses (in)
+- Config block: 8 bytes, `strategy: u32` (0 or 1), `work_factor: u32`
+- State block: 1,056 bytes (layout below)
+- Agent state: term table, edge table, summaries
+- `LAST_RESULT`: the last value returned by `step()`
 
 ## Exports
 
-- `memory`: 8 MiB linear memory
-- `init()`: Initialize agent state
-- `step(input_len: u32) -> u32`: Process one segment, return status
-- `io_ptr() -> *mut u8`: I/O region base
-- `io_cap() -> u32`: I/O region capacity
-- `config_ptr() -> *mut u8`: Config block base
-- `state_ptr() -> *const u8`: State block base (read-only)
+- `memory`: 8 MiB linear memory (initial = maximum, no growth)
+- `init()`: reset agent state; `last_result()` becomes `0xFFFF_FFFF`
+- `step(input_len: u32) -> u32`: run one step; returns `status << 24 | length`
+- `last_result() -> u32`: value returned by the most recent `step()`, read from linear memory, or `0xFFFF_FFFF` if none since `init()`. It exists so a restored snapshot carries its pending effect: the prompt length is otherwise only in `step()`'s return value, which is not part of memory.
+- `io_ptr()`, `io_cap()`: I/O region base and capacity
+- `config_ptr()`, `config_cap()`: config block base and size
+- `state_ptr()`, `state_cap()`: state block base and size (read-only for the host)
+- `state_entry_size()`, `state_entry_count()`: `TermEntry` size (40) and count (10)
 
-## Status Codes
+## Status Codes (top 8 bits of the `step()` result)
 
-- `1` (STATUS_EFFECT): LLM effect requested
-- `2` (STATUS_DONE): All 12 steps completed
-- `3` (STATUS_FAIL): Error
+- `0` (STATUS_EFFECT): LLM effect requested; low 24 bits = prompt length in bytes
+- `1` (STATUS_DONE): all 12 segments processed
+- `2` (STATUS_FAIL): error
 
 ## Protocol
 
-1. Runtime writes config (strategy, work_factor)
+1. Runtime writes the config block (strategy, work_factor)
 2. Runtime calls `init()`
-3. Loop:
-   - Runtime calls `step(0)` for first step, `step(response_len)` for subsequent
-   - Guest returns STATUS_EFFECT with prompt in I/O region
-   - Runtime writes LLM response to I/O region
-4. Final `step()` returns STATUS_DONE
+3. Runtime calls `step(0)`; the guest processes segment 0 and returns STATUS_EFFECT with the prompt in the I/O region
+4. Runtime fulfils the effect, writes the response into the I/O region and calls `step(response_len)`; the guest stores the response and processes the next segment
+5. After the 12th response, `step()` returns STATUS_DONE
+
+Every return from `step()` is a safepoint: nothing is held outside linear memory.
 
 ## I/O Format
 
-**Output (guest → runtime):** Null-terminated UTF-8 prompt string
+**Output (guest → runtime):** UTF-8 prompt, exactly `length` bytes from `io_ptr()`. Not NUL-terminated; never scan for NUL.
 
-**Input (runtime → guest):** UTF-8 response string, length passed to `step()`
+**Input (runtime → guest):** UTF-8 response at `io_ptr()`, byte length passed to `step()`. At most `io_cap()` bytes; the guest keeps the first 255 bytes of each summary.
 
 ## State Block Layout
 
@@ -76,11 +81,7 @@ struct TermEntry {              // 40 bytes
 }
 ```
 
-**Memory layout offsets:**
-- I/O region: 0x000000 (64 KB)
-- Config block: 0x010000 (256 B)
-- State block: 0x010100 (1 KB)
-- Heap: 0x010500+
+Full field offsets (bytes from `state_ptr()`): step 0, vocab_size 4, top_terms 8–407, summary_count 408, tokens_processed 412, new_terms_inserted 416, table_probes 420, edges_updated 424, propagation_rounds 428, stopword_drops 432, table_full_drops 436, edge_table_full_drops 440, padding to 1,056.
 
 ## Capacities
 

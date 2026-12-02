@@ -91,6 +91,13 @@ struct EdgeTable {
 // Global state
 static mut AGENT_STATE: AgentState = AgentState::new();
 
+// Last value returned by step(), kept in linear memory so that a restored
+// snapshot carries its pending effect (the prompt length is otherwise only
+// in the return value, which is not part of memory). NO_RESULT before the
+// first step after init().
+const NO_RESULT: u32 = 0xFFFF_FFFF;
+static mut LAST_RESULT: u32 = NO_RESULT;
+
 struct AgentState {
     step: u32,
     terms: TermTable,
@@ -221,12 +228,26 @@ pub extern "C" fn init() {
             0,
             1
         );
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(LAST_RESULT), NO_RESULT);
         update_state_block();
     }
 }
 
+/// Value returned by the most recent step() call, or 0xFFFF_FFFF if none
+/// since init(). Same encoding as step(): status << 24 | length.
+#[no_mangle]
+pub extern "C" fn last_result() -> u32 {
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(LAST_RESULT)) }
+}
+
 #[no_mangle]
 pub extern "C" fn step(input_len: u32) -> u32 {
+    let result = step_inner(input_len);
+    unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(LAST_RESULT), result) };
+    result
+}
+
+fn step_inner(input_len: u32) -> u32 {
     unsafe {
         let state = &mut AGENT_STATE;
         
