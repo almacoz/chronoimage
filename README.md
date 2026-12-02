@@ -10,7 +10,7 @@ Built for the Kiroween 2026 Hackathon (Resurrection category).
 
 ## What it does
 
-- **Runs a real agent** (Rust compiled to WebAssembly, fixed 8 MiB memory) that reads *Frankenstein* in 12 segments, ranks terms with integer arithmetic and asks an LLM for a one-sentence summary after each segment
+- **Runs a real agent** (Rust compiled to WebAssembly, fixed 8 MiB memory) that reads *Frankenstein* in 12 segments into one cumulative term graph and, after each segment, asks an LLM for a one-sentence theme from the agent's current top 10 terms (ranked over everything read so far, with integer arithmetic)
 - **Snapshots its whole memory after every step**: 2,048 chunks of 4 KiB, SHA-256, deduplicated; only chunks whose bytes changed are hashed again
 - **Crash and recover**: discard the live instance at any step and race cold restart, journal replay and restore, with repetitions, median and range, and a state-hash check against the uninterrupted run
 - **Fork**: two strategies from the same snapshot, side by side, without copying chunks

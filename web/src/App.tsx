@@ -91,7 +91,7 @@ export default function App() {
           <>
             <Panel
               title="Run"
-              subtitle={<>The agent reads <em>Frankenstein</em> in 12 segments, ranks terms with integer arithmetic and asks an LLM for a one-sentence summary after each. A snapshot of its whole {state.chunkCount * state.chunkSize / 1048576} MiB memory is taken after every step.</>}
+              subtitle={<>The agent reads <em>Frankenstein</em> in 12 segments into one cumulative term graph and, after each segment, asks an LLM for a one-sentence theme from its current top 10 terms (ranked over everything read so far). A snapshot of its whole {state.chunkCount * state.chunkSize / 1048576} MiB memory is taken after every step.</>}
               actions={
                 <>
                   <Button id="run" variant="primary" disabled={busyAction || main.status === 'done' || main.status === 'crashed'} onClick={() => void runLoop('Running', api => api.advance(), mainStopped)}>Run</Button>

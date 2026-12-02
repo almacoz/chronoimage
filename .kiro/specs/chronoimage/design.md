@@ -35,6 +35,10 @@ Exports: `memory`, `io_ptr()`, `io_cap()`, `config_ptr()`, `state_ptr()`, `init(
 - **Build flags**: initial memory = max memory = 8 MiB, growth disabled; panic = abort; no imports.
 - **Check**: at every safepoint the shadow stack pointer is identical (export `__stack_pointer` in tests and assert it).
 
+### What the prompts contain (measured Dec 2, frozen guest, wf 500)
+
+The term table and the edge list are never reset, so each prompt's 10 terms are the top 10 over **everything read so far**, not over the current segment. Vocabulary: 1,612 terms after segment 1, 6,827 after segment 12. Jaccard overlap of the term sets of consecutive prompts: strategy 0 min 0.43, median 0.67, max 0.82 (n = 11), step 1 vs step 12 0.18, 23 distinct terms over the 12 prompts; strategy 1 min 0.54, median 0.82, max 1.00 (three consecutive pairs identical), 21 distinct terms. The prompt asks for a theme ("Describe theme in max 25 words"), so Requirement 1.2's "one-sentence summary" is, precisely, a one-sentence theme from the current top terms; the UI and README say that.
+
 ## Engine
 
 ```ts
