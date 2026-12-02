@@ -9,7 +9,8 @@ const wasmBytes = await readFile(wasmPath);
 const module = await WebAssembly.compile(wasmBytes);
 const instance = await WebAssembly.instantiate(module, {});
 
-const { memory, init, step, io_ptr, io_cap, config_ptr, config_cap, state_ptr, state_cap } = instance.exports;
+const { memory, init, step, io_ptr, io_cap, config_ptr, config_cap, state_ptr, state_cap,
+        state_entry_size, state_entry_count } = instance.exports;
 
 // Verify no imports
 const moduleImports = WebAssembly.Module.imports(module);
@@ -77,7 +78,20 @@ configView.setUint32(4, 10, true); // work_factor
 
 // Initialize agent
 init();
-console.log('✓ Agent initialized\n');
+console.log('✓ Agent initialized');
+
+// Print static memory sizes
+const termTableSize = 16384 * 48; // entries (Option<Term> ~48 bytes each)
+const edgeTableSize = 65536 * 8;  // (u32, u32) pairs
+const stateSize = 1056;
+const ioSize = 65536;
+const totalStatic = termTableSize + edgeTableSize + stateSize + ioSize + 100000; // ~100KB other
+const memTotal = 8 * 1024 * 1024;
+console.log(`\nStatic memory usage:`);
+console.log(`  TermTable: ${(termTableSize / 1024).toFixed(0)} KB (16384 slots)`);
+console.log(`  EdgeTable: ${(edgeTableSize / 1024).toFixed(0)} KB (65536 slots)`);
+console.log(`  Total static: ~${(totalStatic / 1024 / 1024).toFixed(2)} MiB`);
+console.log(`  Headroom: ${((memTotal - totalStatic) / 1024 / 1024).toFixed(2)} MiB\n`);
 
 const timings = [];
 const testResponses = [
@@ -129,22 +143,28 @@ for (let i = 0; i < 12; i++) {
   // Read state block including counters
   const stateView = new DataView(memory.buffer, stateAddr, stateCap);
   const vocabSize = stateView.getUint32(4, true);
-  const tokensProcessed = stateView.getUint32(382, true);
-  const newTerms = stateView.getUint32(386, true);
-  const tableProbes = stateView.getUint32(390, true);
-  const edgesUpdated = stateView.getUint32(394, true);
-  const propagationRounds = stateView.getUint32(398, true);
+  const tokensProcessed = stateView.getUint32(412, true);
+  const newTerms = stateView.getUint32(416, true);
+  const tableProbes = stateView.getUint32(420, true);
+  const edgesUpdated = stateView.getUint32(424, true);
+  const propagationRounds = stateView.getUint32(428, true);
+  const stopwordDrops = stateView.getUint32(432, true);
+  const tableFullDrops = stateView.getUint32(436, true);
+  const edgeTableFullDrops = stateView.getUint32(440, true);
   
-  // Read top 10 terms from state block
+  // Read top 10 terms from state block using exported layout
+  const entrySize = state_entry_size();
+  const entryCount = state_entry_count();
   const topTerms = [];
-  for (let j = 0; j < 10; j++) {
-    const offset = 8 + j * 37;
+  for (let j = 0; j < entryCount; j++) {
+    const offset = 8 + j * entrySize; // top_terms starts at offset 8
     const termBytes = new Uint8Array(memory.buffer, stateAddr + offset, 32);
     let termLen = 0;
     while (termLen < 32 && termBytes[termLen] !== 0) termLen++;
     if (termLen > 0) {
       const term = decoder.decode(termBytes.slice(0, termLen));
-      topTerms.push(term);
+      const score = stateView.getUint32(offset + 32, true);
+      topTerms.push({ term, score });
     }
   }
   
@@ -162,7 +182,7 @@ for (let i = 0; i < 12; i++) {
   // Check that prompt contains at least 5 of the top terms
   let termsFound = 0;
   const promptLower = prompt.toLowerCase();
-  for (const term of topTerms.slice(0, 10)) {
+  for (const { term } of topTerms.slice(0, 10)) {
     if (promptLower.includes(term.toLowerCase())) {
       termsFound++;
     }
@@ -171,13 +191,31 @@ for (let i = 0; i < 12; i++) {
   if (termsFound < 5) {
     console.error(`❌ FAIL: Step ${i} prompt contains only ${termsFound}/10 top terms (need >= 5)`);
     console.error(`  Prompt: "${prompt}"`);
-    console.error(`  Top terms: ${topTerms.join(', ')}`);
+    console.error(`  Top terms: ${topTerms.map(t => t.term).join(', ')}`);
+    process.exit(1);
+  }
+  
+  // Regression assertions (non-timing)
+  if (edgeTableFullDrops > 0) {
+    console.error(`❌ FAIL: Step ${i} edge_table_full_drops=${edgeTableFullDrops}, expected 0`);
+    process.exit(1);
+  }
+  if (tableFullDrops > 0) {
+    console.error(`❌ FAIL: Step ${i} table_full_drops=${tableFullDrops}, expected 0`);
+    process.exit(1);
+  }
+  if (edgesUpdated === 0) {
+    console.error(`❌ FAIL: Step ${i} edges_updated=0, expected > 0`);
+    process.exit(1);
+  }
+  if (propagationRounds === 0) {
+    console.error(`❌ FAIL: Step ${i} propagation_rounds=0, expected > 0`);
     process.exit(1);
   }
   
   console.log(`Step ${i}: ${stepTime.toFixed(2)}ms, vocab=${vocabSize}`);
-  console.log(`  Prompt (${promptLen} bytes): "${prompt}"`);
-  console.log(`  Work: tokens=${tokensProcessed}, newTerms=${newTerms}, probes=${tableProbes}, edges=${edgesUpdated}, propRounds=${propagationRounds}`);
+  console.log(`  Prompt: "${prompt}"`);
+  console.log(`  Work: tok=${tokensProcessed}, new=${newTerms}, probes=${tableProbes}, edges=${edgesUpdated}, prop=${propagationRounds}`);
 }
 
 // Final step should return STATUS_DONE
@@ -221,3 +259,49 @@ console.log(`  Max: ${maxTime.toFixed(2)}ms`);
 
 console.log(`\nModule size: ${(wasmBytes.length / 1024).toFixed(1)} KB`);
 console.log(`\n✓ All checks passed`);
+
+console.log('\n=== Run 2 (JIT warmup test) ===\n');
+init();
+const timings2 = [];
+
+for (let i = 0; i < 12; i++) {
+  if (i > 0) {
+    const encoder = new TextEncoder();
+    const responseBytes = encoder.encode(testResponses[i - 1]);
+    const ioRegion = new Uint8Array(memory.buffer, io_ptr(), io_cap());
+    ioRegion.set(responseBytes);
+  }
+  
+  const startTime = performance.now();
+  const result = step(i === 0 ? 0 : testResponses[i - 1].length);
+  const stepTime = performance.now() - startTime;
+  timings2.push(stepTime);
+  
+  const status = (result >> 24) & 0xFF;
+  if (status !== 0) {
+    console.error(`❌ FAIL: Run 2 step ${i} status ${status}`);
+    process.exit(1);
+  }
+  
+  // Read counters
+  const stateView2 = new DataView(memory.buffer, stateAddr, stateCap);
+  const tokens = stateView2.getUint32(412, true);
+  const newTerms = stateView2.getUint32(416, true);
+  const probes = stateView2.getUint32(420, true);
+  const edges = stateView2.getUint32(424, true);
+  
+  console.log(`Step ${i}: ${stepTime.toFixed(2)}ms, tokens=${tokens}, new=${newTerms}, probes=${probes}, edges=${edges}`);
+}
+
+const finalResult2 = step(testResponses[11].length);
+if (((finalResult2 >> 24) & 0xFF) !== 1) {
+  console.error(`❌ FAIL: Run 2 final status`);
+  process.exit(1);
+}
+
+const avgTime2 = timings2.reduce((a, b) => a + b) / timings2.length;
+console.log(`\nRun 2 avg: ${avgTime2.toFixed(2)}ms`);
+
+console.log('\n=== Timing comparison ===');
+console.log('Run 1:', timings.map(t => t.toFixed(1)).join(', '));
+console.log('Run 2:', timings2.map(t => t.toFixed(1)).join(', '));

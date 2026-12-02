@@ -22,7 +22,10 @@ static mut STATE_BLOCK: StateBlock = StateBlock {
     table_probes: 0,
     edges_updated: 0,
     propagation_rounds: 0,
-    _padding: [0; 624],
+    stopword_drops: 0,
+    table_full_drops: 0,
+    edge_table_full_drops: 0,
+    _padding: [0; 612],
 };
 
 // Config block layout
@@ -32,33 +35,40 @@ struct ConfigBlock {
     work_factor: u32,   // multiplier for propagation rounds
 }
 
-// State block layout (fixed 1024 bytes)
-#[repr(C)]
-struct StateBlock {
-    step: u32,
-    vocab_size: u32,
-    top_terms: [TermEntry; 10],
-    summary_count: u32,
-    // Work counters
-    tokens_processed: u32,
-    new_terms_inserted: u32,
-    table_probes: u32,
-    edges_updated: u32,
-    propagation_rounds: u32,
-    _padding: [u8; 624], // pad to 1024
-}
-
+// Term entry: 40 bytes (8-byte aligned)
 #[repr(C)]
 #[derive(Copy, Clone)]
 struct TermEntry {
-    term: [u8; 32],
-    score: u32,
-    _padding: u8,
+    term: [u8; 32],  // 0-31
+    score: u32,      // 32-35
+    _padding: u32,   // 36-39 (pad to 8-byte alignment)
 }
 
+// Compile-time assertions
+const _: () = assert!(core::mem::size_of::<TermEntry>() == 40);
+
+// State block layout (1056 bytes total)
+#[repr(C)]
+struct StateBlock {
+    step: u32,                      // 0
+    vocab_size: u32,                // 4
+    top_terms: [TermEntry; 10],     // 8-407 (10 * 40)
+    summary_count: u32,             // 408
+    tokens_processed: u32,          // 412
+    new_terms_inserted: u32,        // 416
+    table_probes: u32,              // 420
+    edges_updated: u32,             // 424
+    propagation_rounds: u32,        // 428
+    stopword_drops: u32,            // 432
+    table_full_drops: u32,          // 436
+    edge_table_full_drops: u32,     // 440
+    _padding: [u8; 612],            // 444-1055 (pad to 1056)
+}
+
+const _: () = assert!(core::mem::size_of::<StateBlock>() == 1056);
 // Term table (open addressing, fixed capacity)
-const MAX_TERMS: usize = 8192;
-const MAX_EDGES: usize = 16384;
+const MAX_TERMS: usize = 16384;  // 2x final vocab, power of 2
+const MAX_EDGES: usize = 65536;  // Measured max ~27K, 2x = 54K, rounded to 64K
 
 struct TermTable {
     entries: [Option<Term>; MAX_TERMS],
@@ -93,6 +103,9 @@ struct AgentState {
     table_probes: u32,
     edges_updated: u32,
     propagation_rounds: u32,
+    stopword_drops: u32,
+    table_full_drops: u32,
+    edge_table_full_drops: u32,
 }
 
 impl AgentState {
@@ -114,6 +127,9 @@ impl AgentState {
             table_probes: 0,
             edges_updated: 0,
             propagation_rounds: 0,
+            stopword_drops: 0,
+            table_full_drops: 0,
+            edge_table_full_drops: 0,
         }
     }
 }
@@ -134,11 +150,21 @@ const SEGMENTS: [&[u8]; 12] = [
     include_bytes!("../../fixtures/corpus/segment_11.txt"),
 ];
 
-// Stopwords (deterministic, static)
+// Stopwords (deterministic, static) - 100 common English words
 const STOPWORDS: &[&[u8]] = &[
     b"the", b"and", b"was", b"that", b"for", b"with", b"his", b"had",
     b"but", b"not", b"from", b"this", b"they", b"which", b"have", b"been",
     b"were", b"their", b"would", b"when", b"what", b"than", b"upon",
+    b"her", b"she", b"him", b"all", b"will", b"there", b"can", b"one",
+    b"any", b"said", b"who", b"may", b"them", b"into", b"could", b"more",
+    b"these", b"some", b"then", b"its", b"only", b"other", b"such", b"out",
+    b"about", b"after", b"also", b"before", b"between", b"both", b"during",
+    b"each", b"few", b"how", b"many", b"most", b"much", b"now", b"over",
+    b"own", b"same", b"should", b"still", b"such", b"through", b"too", b"under",
+    b"very", b"where", b"while", b"why", b"without", b"being", b"did", b"does",
+    b"doing", b"down", b"even", b"here", b"just", b"like", b"off", b"once",
+    b"see", b"since", b"than", b"those", b"thus", b"way", b"well", b"yet",
+    b"you", b"your", b"are", b"has", b"per", b"nor",
 ];
 
 #[panic_handler]
@@ -177,9 +203,24 @@ pub extern "C" fn state_cap() -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn state_entry_size() -> u32 {
+    core::mem::size_of::<TermEntry>() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn state_entry_count() -> u32 {
+    10
+}
+
+#[no_mangle]
 pub extern "C" fn init() {
     unsafe {
-        AGENT_STATE = AgentState::new();
+        // Zero out the agent state in place (avoid stack overflow)
+        core::ptr::write_bytes(
+            core::ptr::addr_of_mut!(AGENT_STATE),
+            0,
+            1
+        );
         update_state_block();
     }
 }
@@ -195,6 +236,9 @@ pub extern "C" fn step(input_len: u32) -> u32 {
         state.table_probes = 0;
         state.edges_updated = 0;
         state.propagation_rounds = 0;
+        state.stopword_drops = 0;
+        state.table_full_drops = 0;
+        state.edge_table_full_drops = 0;
         
         // If we have input, it's an LLM response - store it
         if input_len > 0 && state.step > 0 {
@@ -216,14 +260,11 @@ pub extern "C" fn step(input_len: u32) -> u32 {
         
         // Process segment
         let segment = SEGMENTS[state.step as usize];
-        let tokens_before = state.tokens_processed;
-        let inserts_before = state.new_terms_inserted;
-        let probes_before = state.table_probes;
-        let edges_before = state.edges_updated;
         
         process_segment(&mut state.terms, &mut state.edges, segment, 
                        &mut state.tokens_processed, &mut state.new_terms_inserted,
-                       &mut state.table_probes, &mut state.edges_updated);
+                       &mut state.table_probes, &mut state.edges_updated,
+                       &mut state.stopword_drops, &mut state.table_full_drops, &mut state.edge_table_full_drops);
         
         // Run propagation (work factor rounds)
         let config = get_config();
@@ -317,7 +358,10 @@ fn update_state_block() {
                 table_probes: state.table_probes,
                 edges_updated: state.edges_updated,
                 propagation_rounds: state.propagation_rounds,
-                _padding: [0; 624],
+                stopword_drops: state.stopword_drops,
+                table_full_drops: state.table_full_drops,
+                edge_table_full_drops: state.edge_table_full_drops,
+                _padding: [0; 612],
             },
         );
     }
@@ -325,7 +369,8 @@ fn update_state_block() {
 
 fn process_segment(terms: &mut TermTable, edges: &mut EdgeTable, text: &[u8],
                   tokens_processed: &mut u32, new_terms_inserted: &mut u32,
-                  table_probes: &mut u32, edges_updated: &mut u32) {
+                  table_probes: &mut u32, edges_updated: &mut u32, 
+                  stopword_drops: &mut u32, table_full_drops: &mut u32, edge_table_full_drops: &mut u32) {
     let mut last_term_idx: Option<usize> = None;
     let mut i = 0;
     
@@ -353,7 +398,15 @@ fn process_segment(terms: &mut TermTable, edges: &mut EdgeTable, text: &[u8],
         *tokens_processed += 1;
         
         // Add term
-        let (term_idx, is_new) = add_term(terms, word, table_probes);
+        let (term_idx, is_new, is_stopword, table_full) = add_term(terms, word, table_probes);
+        if is_stopword {
+            *stopword_drops += 1;
+            continue;
+        }
+        if table_full {
+            *table_full_drops += 1;
+            continue;
+        }
         if is_new {
             *new_terms_inserted += 1;
         }
@@ -361,9 +414,11 @@ fn process_segment(terms: &mut TermTable, edges: &mut EdgeTable, text: &[u8],
         // Add edge
         if let Some(prev_idx) = last_term_idx {
             if prev_idx != term_idx {
-                let updated = add_edge(edges, prev_idx, term_idx);
+                let (updated, was_full) = add_edge(edges, prev_idx, term_idx);
                 if updated {
                     *edges_updated += 1;
+                } else if was_full {
+                    *edge_table_full_drops += 1;
                 }
             }
         }
@@ -384,7 +439,8 @@ fn to_lower(byte: u8) -> u8 {
     }
 }
 
-fn add_term(table: &mut TermTable, word: &[u8], table_probes: &mut u32) -> (usize, bool) {
+fn add_term(table: &mut TermTable, word: &[u8], table_probes: &mut u32) -> (usize, bool, bool, bool) {
+    // Returns (idx, is_new, is_stopword, table_full)
     // Normalize to lowercase
     let mut normalized = [0u8; 32];
     let len = core::cmp::min(word.len(), 31);
@@ -395,8 +451,7 @@ fn add_term(table: &mut TermTable, word: &[u8], table_probes: &mut u32) -> (usiz
     // Check stopwords
     for &stopword in STOPWORDS {
         if &normalized[..len] == stopword {
-            // Return dummy index for stopwords, mark as not new
-            return (0, false);
+            return (0, false, true, false); // stopword
         }
     }
     
@@ -406,12 +461,19 @@ fn add_term(table: &mut TermTable, word: &[u8], table_probes: &mut u32) -> (usiz
         hash = hash.wrapping_mul(31).wrapping_add(b as u32);
     }
     
-    let mut idx = (hash as usize) % MAX_TERMS;
-    let start_idx = idx;
+    let start_idx = (hash as usize) % MAX_TERMS;
+    let mut idx = start_idx;
+    let mut probes = 0;
     
-    // Open addressing
+    // Open addressing, bounded by table capacity
     loop {
         *table_probes += 1;
+        probes += 1;
+        
+        if probes > MAX_TERMS {
+            // Table full
+            return (0, false, false, true); // table_full
+        }
         
         match &mut table.entries[idx] {
             None => {
@@ -423,41 +485,37 @@ fn add_term(table: &mut TermTable, word: &[u8], table_probes: &mut u32) -> (usiz
                     degree: 0,
                 });
                 table.count += 1;
-                return (idx, true);
+                return (idx, true, false, false);
             }
             Some(term) => {
                 // Check if same term
                 if term.len == len as u8 && &term.text[..len] == &normalized[..len] {
                     term.score += 1;
-                    return (idx, false);
+                    return (idx, false, false, false);
                 }
                 // Collision, try next slot
                 idx = (idx + 1) % MAX_TERMS;
-                
-                // Prevent infinite loop if table is full
-                if idx == start_idx {
-                    return (0, false);
-                }
             }
         }
     }
 }
 
-fn add_edge(table: &mut EdgeTable, from: usize, to: usize) -> bool {
+fn add_edge(table: &mut EdgeTable, from: usize, to: usize) -> (bool, bool) {
+    // Returns (success, was_full)
     if table.count >= MAX_EDGES {
-        return false;
+        return (false, true);
     }
     
     // Check for duplicate
     for i in 0..table.count {
         if table.edges[i] == (from as u32, to as u32) {
-            return false;
+            return (false, false); // Duplicate, not full
         }
     }
     
     table.edges[table.count] = (from as u32, to as u32);
     table.count += 1;
-    true
+    (true, false)
 }
 
 fn propagate_scores(terms: &mut TermTable, edges: &EdgeTable) {

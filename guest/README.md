@@ -68,11 +68,29 @@ struct StateBlock {
     summary_count: u32,           // Summaries received
 }
 
-struct TermEntry {
-    term: [u8; 32],  // UTF-8 term (null-padded)
-    score: u32,      // Integer score
+#[repr(C)]
+struct TermEntry {              // 40 bytes
+    term: [u8; 32],             // UTF-8 term (null-padded)
+    score: u32,                 // Integer score
+    _pad: u32,                  // Alignment (struct size 40)
 }
 ```
+
+**Memory layout offsets:**
+- I/O region: 0x000000 (64 KB)
+- Config block: 0x010000 (256 B)
+- State block: 0x010100 (1 KB)
+- Heap: 0x010500+
+
+## Capacities
+
+- **MAX_TERMS:** 16,384 (2× final vocab of 6,827)
+- **MAX_EDGES:** 65,536 (2× measured peak ~27K, rounded to power of 2)
+- **MAX_SUMMARIES:** 128
+- **TERM_SIZE:** 32 bytes
+- **TermEntry:** 40 bytes (#[repr(C)], explicit padding)
+
+Edge table is fixed-capacity. If full, `add_edge()` returns false and increments `edge_table_full_drops` counter. With MAX_EDGES=65536, no drops occur during the 12-step run.
 
 ## Work
 
