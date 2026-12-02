@@ -99,3 +99,208 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .cell-flash { animation: none; }
 }
+
+/* ===========================================================================
+ * Smalltalk-80 homage (?theme=smalltalk). A visual nod to the 1-bit Xerox
+ * environment: black, white and grays, halftone desktop, 2px frames with a
+ * hard shadow, striped title bars, square corners, system monospace type.
+ * Original CSS only: no fonts, images or assets from any other product.
+ * Meaning never rests on color alone: each tone has its own border style or
+ * pattern, selection is inverted, heatmap cells have distinct fills.
+ * ======================================================================== */
+:root[data-theme='smalltalk'] {
+  color-scheme: light;
+  --st-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace;
+  font-family: var(--st-mono);
+  background: #fff;
+  --font-sans: var(--st-mono);
+  --font-mono: var(--st-mono);
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-pill: 0;
+  --radius-bar: 0;
+  --chrono-flash: #000;
+  --chrono-flash-glow: transparent;
+
+  /* Surfaces */
+  --color-canvas: #fff;
+  --color-inset: #ececec;
+  --color-panel: #fff;
+  --color-raised: #fff;
+  --color-raised-strong: #d9d9d9;
+  --color-meter: #7a7a7a;
+
+  /* Lines */
+  --color-line: #000;
+  --color-line-strong: #000;
+  --color-line-hover: #000;
+
+  /* Text: black and dark grays only (all >= 7:1 on white) */
+  --color-title: #000;
+  --color-strong: #000;
+  --color-body: #000;
+  --color-label: #000;
+  --color-muted: #2b2b2b;
+  --color-faint: #404040;
+  --color-ghost: #555;
+  --color-on-fill: #fff;
+
+  /* Tones collapse to black text and lines on white; fills are black. */
+  --color-accent-100: #000; --color-accent-200: #000; --color-accent-300: #000; --color-accent-400: #000;
+  --color-accent-500: #333; --color-accent-600: #000; --color-accent-950: #fff;
+  --color-danger-100: #000; --color-danger-200: #000; --color-danger-300: #000; --color-danger-500: #000;
+  --color-danger-600: #333; --color-danger-700: #000; --color-danger-900: #fff; --color-danger-950: #fff;
+  --color-warn-200: #000; --color-warn-300: #000; --color-warn-500: #000; --color-warn-600: #000; --color-warn-950: #fff;
+  --color-ok-300: #000; --color-ok-400: #000; --color-ok-500: #000; --color-ok-600: #000; --color-ok-700: #000; --color-ok-950: #fff;
+  --color-info-200: #000; --color-info-700: #000; --color-info-950: #fff;
+
+  /* Heatmap: black grid lines, white cells; patterns below */
+  --color-cell-grid: #000;
+  --color-cell-unchanged: #fff;
+  --color-cell-changed: #000;
+  --color-cell-shared: #fff;
+  --color-cell-diverged: #fff;
+  --color-cell-diverged-changed: #000;
+  --color-cell-mark: #000;
+}
+
+/* Desktop: halftone gray. Text never sits on it directly. */
+[data-theme='smalltalk'] .ci-canvas {
+  background-color: #fff;
+  background-image: radial-gradient(circle, #000 0.9px, transparent 1.1px);
+  background-size: 3px 3px;
+}
+[data-theme='smalltalk'] .ci-menubar {
+  background-color: #fff;
+  border-bottom: 2px solid #000;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+[data-theme='smalltalk'] .ci-footer {
+  margin-top: 1rem;
+  padding: 1rem;
+  background-color: #fff;
+  border: 2px solid #000;
+  box-shadow: 4px 4px 0 #000;
+}
+
+/* Windows: 2px frame, hard offset shadow, striped title bar */
+[data-theme='smalltalk'] .ci-panel {
+  background-color: #fff;
+  border: 2px solid #000;
+  box-shadow: 4px 4px 0 #000;
+}
+[data-theme='smalltalk'] .ci-titlebar > div:first-child {
+  flex: 1 1 auto;
+}
+[data-theme='smalltalk'] .ci-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  letter-spacing: 0.12em;
+}
+[data-theme='smalltalk'] .ci-title::before,
+[data-theme='smalltalk'] .ci-title::after {
+  content: '';
+  height: 0.7rem;
+  background: repeating-linear-gradient(to bottom, #000 0 1px, transparent 1px 3px);
+}
+[data-theme='smalltalk'] .ci-title::before { flex: 0 0 1.25rem; }
+[data-theme='smalltalk'] .ci-title::after { flex: 1 1 auto; }
+
+/* Buttons: framed, hard shadow, pressed state moves into the shadow */
+[data-theme='smalltalk'] .ci-button {
+  border: 2px solid #000;
+  box-shadow: 2px 2px 0 #000;
+}
+[data-theme='smalltalk'] .ci-button:not(:disabled):active {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+[data-theme='smalltalk'] .ci-button-danger {
+  border: 4px double #fff;
+  outline: 2px solid #000;
+}
+[data-theme='smalltalk'] .ci-badge {
+  border: 2px solid #000;
+}
+
+/* Selection: inverted, as in the original */
+[data-theme='smalltalk'] .ci-selected,
+[data-theme='smalltalk'] .ci-selected * {
+  background-color: #000 !important;
+  color: #fff !important;
+  border-color: #000 !important;
+}
+[data-theme='smalltalk'] .ci-selected .ci-button,
+[data-theme='smalltalk'] .ci-selected .ci-button * {
+  background-color: #fff !important;
+  color: #000 !important;
+  border-color: #fff !important;
+}
+
+/* Tones: distinct border style plus, for crash and warning, a patterned strip */
+[data-theme='smalltalk'] .ci-tone {
+  position: relative;
+  background-color: #fff;
+  border-color: #000;
+}
+[data-theme='smalltalk'] .ci-tone-info { border: 2px dotted #000; }
+[data-theme='smalltalk'] .ci-tone-ok { border: 2px solid #000; }
+[data-theme='smalltalk'] .ci-tone-warn { border: 2px dashed #000; }
+[data-theme='smalltalk'] .ci-tone-danger { border: 4px double #000; }
+[data-theme='smalltalk'] .ci-tone.ci-tone-warn,
+[data-theme='smalltalk'] .ci-tone.ci-tone-danger {
+  padding-left: 1.75rem;
+}
+[data-theme='smalltalk'] .ci-tone.ci-tone-warn::before,
+[data-theme='smalltalk'] .ci-tone.ci-tone-danger::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0.9rem;
+  border-right: 2px solid #000;
+}
+[data-theme='smalltalk'] .ci-tone.ci-tone-warn::before {
+  background: repeating-linear-gradient(to bottom, #000 0 2px, #fff 2px 5px);
+}
+[data-theme='smalltalk'] .ci-tone.ci-tone-danger::before {
+  background: repeating-linear-gradient(45deg, #000 0 2px, #fff 2px 5px);
+}
+
+/* Crash notifier: double frame, black title bar */
+[data-theme='smalltalk'] .ci-notifier {
+  border: 4px double #000;
+}
+[data-theme='smalltalk'] .ci-titlebar-danger,
+[data-theme='smalltalk'] .ci-titlebar-danger * {
+  background-color: #000;
+  color: #fff;
+}
+
+/* Text marks where color used to carry the meaning */
+[data-theme='smalltalk'] .ci-mark-danger::before { content: '\2715\00a0'; }
+[data-theme='smalltalk'] .ci-mark-event::before { content: '\25b8\00a0'; }
+[data-theme='smalltalk'] .ci-key {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+/* Heatmap cells: four kinds, four fills that do not depend on color */
+[data-theme='smalltalk'] .ci-cell-shared {
+  background-image: conic-gradient(#000 25%, #fff 0 50%, #000 0 75%, #fff 0);
+  background-size: 2px 2px;
+}
+[data-theme='smalltalk'] .ci-cell-diverged {
+  background-image: repeating-linear-gradient(45deg, #000 0 1px, #fff 1px 3px);
+}
+[data-theme='smalltalk'] .ci-cell-diverged-changed {
+  background-image: repeating-linear-gradient(45deg, #fff 0 1px, #000 1px 3px);
+}
+[data-theme='smalltalk'] span.ci-cell {
+  outline: 1px solid #000;
+}

@@ -37,6 +37,57 @@ const DUMP = `(selector, props) => {
   return out;
 }`;
 
+// Runs in the page: WCAG 2 contrast of every visible text element in `selector`.
+// Colors are resolved by drawing them on a canvas (handles oklab/color-mix).
+// Text whose background is a pattern (background-image) is reported as such:
+// the theme must keep text off patterns. Disabled controls are exempt (WCAG).
+const CONTRAST = `(selector) => {
+  const root = selector === 'html' ? document.body : document.querySelector(selector);
+  const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const rgba = c => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const over = (top, bottom) => { const a = top[3]; return [0, 1, 2].map(i => top[i] * a + bottom[i] * (1 - a)).concat(1); };
+  const lum = c => { const l = c.slice(0, 3).map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const failures = [];
+  const patterned = [];
+  let checked = 0;
+  for (const el of root.querySelectorAll('*')) {
+    if (['SCRIPT', 'STYLE', 'OPTION', 'TITLE'].includes(el.tagName)) continue;
+    const text = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+    if (!text) continue;
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    if (el.closest('button:disabled, select:disabled, input:disabled')) continue;
+    const cs = getComputedStyle(el);
+    let fg = rgba(cs.color);
+    let opacity = 1;
+    for (let a = el; a; a = a.parentElement) opacity *= Number(getComputedStyle(a).opacity);
+    fg = [fg[0], fg[1], fg[2], fg[3] * opacity];
+    const layers = [];
+    let pattern = null;
+    for (let a = el; a; a = a.parentElement) {
+      const acs = getComputedStyle(a);
+      if (acs.backgroundImage !== 'none') { pattern = a; break; }
+      const bg = rgba(acs.backgroundColor);
+      if (bg[3] > 0) layers.push(bg);
+      if (bg[3] >= 1) break;
+    }
+    const label = (el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '')) + ' "' + text.slice(0, 40) + '"';
+    if (pattern) { patterned.push(label); continue; }
+    let bg = [255, 255, 255, 1];
+    for (let i = layers.length - 1; i >= 0; i--) bg = over(layers[i], bg);
+    const color = over(fg, bg);
+    const size = parseFloat(cs.fontSize);
+    const large = size >= 24 || (size >= 18.66 && Number(cs.fontWeight) >= 700);
+    const need = large ? 3 : 4.5;
+    const value = ratio(color, bg);
+    checked++;
+    if (value < need) failures.push({ label, ratio: Math.round(value * 100) / 100, need });
+  }
+  return { checked, failures, patterned };
+}`;
+
 const MASK = `(on) => {
   for (const el of document.querySelectorAll('body *')) {
     const own = [...el.childNodes].some(n => n.nodeType === 3 && /\\d/.test(n.textContent));
@@ -65,8 +116,10 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir }
   await page.send('Page.navigate', { url: pageUrl });
 
   const saved = [];
+  const contrast = [];
   const capture = async (state, selector) => {
     await sleep(150); // let React commit the last state change
+    contrast.push({ state, ...(await h.evaluate(`(${CONTRAST})(${JSON.stringify(selector)})`)) });
     const styles = await h.evaluate(`(${DUMP})(${JSON.stringify(selector)}, ${JSON.stringify(STYLE_PROPS)})`);
     writeFileSync(join(outDir, `${state}-${width}.styles.json`), `${JSON.stringify(styles, null, 1)}\n`);
     await h.evaluate(`(${MASK})(true)`);
@@ -122,5 +175,5 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir }
 
   page.ws.close();
   await browser.send('Target.disposeBrowserContext', { browserContextId });
-  return saved;
+  return { saved, contrast };
 }

@@ -70,10 +70,24 @@ try {
   await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
   if (VISUAL === 'baseline' || VISUAL === 'compare') {
     const out = VISUAL === 'baseline' ? BASELINE_DIR : (process.env.VISUAL_OUT ?? mkdtempSync(join(tmpdir(), `chrono-visual-${VISUAL_THEME}-`)));
+    const theme = VISUAL === 'baseline' ? 'default' : VISUAL_THEME;
+    const contrastFailures = [];
     for (const width of VISUAL_WIDTHS) {
-      await step(`visual ${VISUAL} (${VISUAL === 'baseline' ? 'default' : VISUAL_THEME} theme, ${width} px)`, async () =>
-        (await visualPass({ browser, cdpPort: CDP_PORT, url, theme: VISUAL === 'baseline' ? 'default' : VISUAL_THEME, width, outDir: out })).join(', '));
+      await step(`visual ${VISUAL} (${theme} theme, ${width} px)`, async () => {
+        const { saved, contrast } = await visualPass({ browser, cdpPort: CDP_PORT, url, theme, width, outDir: out });
+        const checked = contrast.reduce((n, c) => n + c.checked, 0);
+        const failing = contrast.flatMap(c => c.failures.map(f => `${c.state}-${width} ${f.label} ${f.ratio}:1 (needs ${f.need}:1)`));
+        const onPattern = contrast.flatMap(c => c.patterned.map(l => `${c.state}-${width} ${l}`));
+        contrastFailures.push(...failing, ...onPattern.map(l => `${l} sits on a pattern`));
+        return `${saved.join(', ')}; contrast: ${checked} text elements checked, ${failing.length} below WCAG AA, ${onPattern.length} on a pattern`;
+      });
     }
+    writeFileSync(join(out, `contrast-${theme}.txt`), `${contrastFailures.join('\n')}\n`);
+    if (contrastFailures.length) {
+      const unique = [...new Set(contrastFailures.map(f => f.replace(/^\S+ /, '')))];
+      console.log(`  contrast findings (${theme} theme, ${contrastFailures.length} total, ${unique.length} distinct; full list in ${join(out, `contrast-${theme}.txt`)}):\n    ${unique.slice(0, 12).join('\n    ')}`);
+    }
+    if (theme === 'smalltalk' && contrastFailures.length) throw new Error(`smalltalk theme: ${contrastFailures.length} contrast findings`);
     if (VISUAL === 'compare' && VISUAL_THEME === 'default') {
       const rows = [];
       let worst = 0;

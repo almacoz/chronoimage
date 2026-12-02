@@ -104,6 +104,10 @@ Live is optional. Locally, copy `.env.example` to `.env.local` at the repository
 
 ---
 
+## Smalltalk-80 theme (visual homage)
+
+Add `?theme=smalltalk` to the URL, or use the theme button in the header, for a look that nods to the 1-bit Smalltalk-80 environment: black, white and grays, a halftone background, framed windows with striped title bars, square corners and monospace type. It changes only colors, borders and type through CSS tokens; the logic and the agent are the same. Meaning does not depend on color: crash, warning and info notices have different border styles, selection is inverted, and the heatmap's cell kinds use different patterns. It is original CSS, with no fonts, images or other material from any Smalltalk system. The default theme stays the modern dark one.
+
 ## Limits
 
 - Snapshots only at step boundaries; nothing is captured mid-step.
