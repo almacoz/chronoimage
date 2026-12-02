@@ -27,7 +27,10 @@ export function Inspector({ view, chunkSize, chunkCount, recorded, edits, liveEd
   const { state, record, config } = view;
   const capture = record?.capture;
   const consumed = record?.consumed ?? null;
-  const rankLabel = config.strategy === 0 ? 'degree' : 'score';
+  // Right after a fork, B's live memory already has its edited config (not yet in a snapshot).
+  const effective = view.liveConfig ?? config;
+  const rankLabel = effective.strategy === 0 ? 'degree' : 'score';
+  const snapshotRank = config.strategy === 0 ? 'degree' : 'score';
   // Slots are unique; names need not be after a rename (a word seen again gets a new entry).
   const rows: Array<{ term: string; score: number; degree: number; slot?: number }> = view.terms ?? state.topTerms;
   return (
@@ -61,10 +64,10 @@ export function Inspector({ view, chunkSize, chunkCount, recorded, edits, liveEd
             </tbody>
           </table>
           <p className="mt-2 text-xs text-faint">
-            Top 10 over everything read so far, ranked by {rankLabel}, {view.terms ? "read from the agent's term table in the snapshot's chunks" : "read from the snapshot's state block"}.
+            Top 10 over everything read so far, ranked by {rankLabel}{view.liveConfig ? ' as the live instance will rank them' : ''}, {view.terms ? "read from the agent's term table in the snapshot's chunks" : "read from the snapshot's state block"}.
           </p>
           {view.live && view.terms ? (
-            <LiveEditor terms={view.terms} strategy={config.strategy} recorded={recorded} edits={edits} onApply={onEditTerm} />
+            <LiveEditor terms={view.terms} strategy={effective.strategy} recorded={recorded} edits={edits} onApply={onEditTerm} />
           ) : (
             <p className="mt-2 text-xs text-faint" id="live-unavailable-note">
               {liveEditReason
@@ -77,9 +80,14 @@ export function Inspector({ view, chunkSize, chunkCount, recorded, edits, liveEd
         <div>
           <h3 className="mb-2 text-xs font-semibold text-muted uppercase">Config block<Help term="config" label="the config block" /></h3>
           <div className="grid grid-cols-2 gap-3 rounded-md border border-line p-3" id="config-block">
-            <Stat label="strategy (in snapshot)" value={`${config.strategy} · ranks by ${rankLabel}`} />
+            <Stat label="strategy (in snapshot)" value={`${config.strategy} · ranks by ${snapshotRank}`} />
             <Stat label="work_factor (in snapshot)" value={int(config.workFactor)} />
           </div>
+          {view.liveConfig && (
+            <p className="mt-2 text-xs text-muted" id="config-live">
+              The live instance already runs with strategy {view.liveConfig.strategy}, work_factor {int(view.liveConfig.workFactor)}: the fork wrote it into this branch's memory; the next snapshot will show it.
+            </p>
+          )}
           <p className="mt-2 text-xs text-faint" id="config-read-only">Read-only, as captured in this snapshot; edit it in the Fork panel.</p>
         </div>
       </div>

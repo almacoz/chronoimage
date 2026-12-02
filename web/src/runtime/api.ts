@@ -197,6 +197,13 @@ export interface InspectView {
   terms: TermSlot[] | null;
   /** True if this is the branch's live instance at its latest step, editable now. */
   live: boolean;
+  /**
+   * The live instance's config when it differs from the snapshot's: right
+   * after a fork, B's edited config is in its memory but not yet in a snapshot
+   * (B shares the parent's snapshot of the fork step). Terms are then ranked
+   * by the live strategy, as the next step will rank them.
+   */
+  liveConfig: GuestConfig | null;
 }
 
 export interface ForkSummary {
@@ -767,10 +774,14 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     async inspect(branch, step) {
       const rt = runtimeFor(branch);
       const config = rt.configAt(step);
+      const live = liveEdit.available && step === rt.step && (rt.status === 'ready' || rt.status === 'blocked' || rt.status === 'running');
+      const running = { strategy: rt.strategy, workFactor: rt.workFactor };
+      const liveConfig = live && (running.strategy !== config.strategy || running.workFactor !== config.workFactor) ? running : null;
       return {
         branch, step, state: rt.stateAt(step), config, record: rt.stepRecords().filter(r => r.step === step).at(-1) ?? null,
-        terms: liveEdit.available ? topTen(rt.termsAt(step), config.strategy) : null,
-        live: liveEdit.available && step === rt.step && (rt.status === 'ready' || rt.status === 'blocked' || rt.status === 'running'),
+        terms: liveEdit.available ? topTen(rt.termsAt(step), (liveConfig ?? config).strategy) : null,
+        live,
+        liveConfig,
       };
     },
     async editTerm(branch, slot, patch) {

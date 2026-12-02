@@ -81,7 +81,12 @@ describe('live editing', () => {
     await api.boot();
     await api.run();
     await api.fork(DEFAULT_FORK_STEP, { strategy: 1 });
-    const tenth = (await api.inspect('fork-b', DEFAULT_FORK_STEP)).terms![9];
+    const view = await api.inspect('fork-b', DEFAULT_FORK_STEP);
+    // B shares main's snapshot of step 6 (strategy 0), but its live memory runs strategy 1.
+    expect(view.config.strategy).toBe(0);
+    expect(view.liveConfig).toEqual({ strategy: 1, workFactor: 500 });
+    expect(view.terms!.map(t => t.score)).toEqual([...view.terms!.map(t => t.score)].sort((x, y) => y - x));
+    const tenth = view.terms![9];
     await api.editTerm('fork-b', tenth.slot, { score: 1_000_000_000 });
     await expect(api.runBranches()).rejects.toMatchObject({ name: 'LiveRequired' });
     const state = await api.getState();
