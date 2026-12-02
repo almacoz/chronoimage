@@ -67,7 +67,7 @@ Requires WebAssembly, Web Workers, CompressionStream, and performance.now.
 - **Rust agent:** `#![no_std]`, integer-only arithmetic, no host imports
 - **Web:** Vite, React, TypeScript, Tailwind CSS, Comlink, @noble/hashes
 - **Tests:** Vitest, fast-check
-- **Corpus:** "Frankenstein; or, The Modern Prometheus" by Mary Shelley (public domain, Project Gutenberg)
+- **Corpus:** "Frankenstein; or, The Modern Prometheus" by Mary Shelley (1831 edition). Public domain. Digital edition by Standard Ebooks
 
 ---
 
@@ -95,4 +95,4 @@ MIT License - see LICENSE file
 
 ## Attribution
 
-Corpus: "Frankenstein; or, The Modern Prometheus" by Mary Shelley, from Project Gutenberg (https://www.gutenberg.org). Public domain.
+Corpus: "Frankenstein; or, The Modern Prometheus" by Mary Shelley (1831 edition). Public domain. Digital edition by Standard Ebooks (https://standardebooks.org/ebooks/mary-shelley/frankenstein).
