@@ -27,8 +27,10 @@
   --color-body: var(--color-zinc-200);
   --color-label: var(--color-zinc-300);
   --color-muted: var(--color-zinc-400);
-  --color-faint: var(--color-zinc-500);
-  --color-ghost: var(--color-zinc-600);
+  /* Between zinc-500 and zinc-400: zinc-500 measured 3.89-4.12:1 on the dark
+     surfaces, below WCAG AA (4.5:1) for this small text. */
+  --color-faint: oklch(62% 0.016 286);
+  --color-ghost: var(--color-zinc-600);          /* disabled text only (exempt from AA) */
   --color-on-fill: var(--color-white);           /* text on a filled button or badge */
 
   /* Tones: accent = selection and primary action, danger = crash and errors,

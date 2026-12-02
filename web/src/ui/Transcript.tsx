@@ -11,12 +11,12 @@ export function Transcript({ entries }: { entries: TranscriptEntry[] }) {
   }, [last]);
   return (
     <ol id="transcript" className="max-h-72 space-y-0.5 overflow-y-auto rounded-md bg-inset/70 p-2 font-mono text-[11px] leading-relaxed">
-      {entries.length === 0 && <li className="text-ghost">Nothing yet.</li>}
+      {entries.length === 0 && <li className="text-faint">Nothing yet.</li>}
       {entries.map(entry => {
         const { text, tone } = describeEntry(entry);
         return (
           <li key={entry.seq} className={tone === 'error' ? 'ci-mark-danger text-danger-300' : tone === 'event' ? 'ci-mark-event text-accent-200' : 'text-muted'}>
-            <span className="text-ghost">{(entry.at / 1000).toFixed(1).padStart(6)}s </span>{text}
+            <span className="text-faint">{(entry.at / 1000).toFixed(1).padStart(6)}s </span>{text}
           </li>
         );
       })}

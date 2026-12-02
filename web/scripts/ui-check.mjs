@@ -120,7 +120,7 @@ try {
       const unique = [...new Set(contrastFailures.map(f => f.replace(/^\S+ /, '')))];
       console.log(`  contrast findings (${theme} theme, ${contrastFailures.length} total, ${unique.length} distinct; full list in ${join(out, `contrast-${theme}.txt`)}):\n    ${unique.slice(0, 12).join('\n    ')}`);
     }
-    if (theme === 'smalltalk' && contrastFailures.length) throw new Error(`smalltalk theme: ${contrastFailures.length} contrast findings`);
+    if (contrastFailures.length) throw new Error(`${theme} theme: ${contrastFailures.length} contrast findings`);
     if (VISUAL === 'compare' && VISUAL_THEME === 'default') {
       const rows = [];
       let worst = 0;
@@ -212,6 +212,15 @@ try {
     return `${info.length} on the first screen, longest ${Math.max(...info.map(i => i.len))} characters`;
   });
 
+  await step('before any run the Fork editor is visible but disabled, with the reason', async () => {
+    const visible = await h.evaluate("document.getElementById('fork-editor').checkVisibility()");
+    const disabled = await h.evaluate("['fork-step', 'edit-strategy', 'edit-work-factor', 'fork-button'].map(id => document.getElementById(id).disabled)");
+    const reason = (await h.text('#fork-locked'))?.trim();
+    if (!visible || !disabled.every(Boolean)) throw new Error(`editor visible ${visible}, disabled ${disabled}`);
+    if (reason !== 'Run to step 6 or later to enable editing.') throw new Error(`reason: ${reason}`);
+    return reason;
+  });
+
   await step('crash at step 9: notifier with surviving storage', async () => {
     await h.click('#crash');
     await h.waitFor('notifier', "!!document.getElementById('notifier')");
@@ -253,6 +262,8 @@ try {
     if ((await h.evaluate("document.querySelectorAll('#inspector tbody tr').length")) !== 10) throw new Error('top 10 missing');
     const config = await h.text('#config-block');
     if (!config.includes('strategy (in snapshot)') || !config.includes('500')) throw new Error(`config block: ${config}`);
+    if (await h.evaluate("!!document.querySelector('#inspector select, #inspector input')")) throw new Error('the Inspector has an editable control');
+    if (!(await h.text('#config-read-only'))?.includes('edit it in the Fork panel')) throw new Error('read-only note missing');
     await h.click('button[data-step="13"]');
     await h.waitFor('final answer', "/final answer delivered/i.test(document.getElementById('inspector')?.textContent ?? '')");
     const info = await h.text('#inspector');

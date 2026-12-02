@@ -16,6 +16,7 @@
     "check:ui:smalltalk": "CHECK_THEME=smalltalk node scripts/ui-check.mjs",
     "check:visual": "VISUAL=compare VISUAL_MAX_PIXELS=100 node scripts/ui-check.mjs",
     "check:visual:baseline": "VISUAL=baseline node scripts/ui-check.mjs",
+    "check:contrast:smalltalk": "VISUAL=compare VISUAL_THEME=smalltalk VISUAL_ONLY=1 node scripts/ui-check.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",

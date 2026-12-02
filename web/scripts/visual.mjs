@@ -175,6 +175,10 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir }
   await h.waitFor('branches done', "[...document.querySelectorAll('#fork [data-branch]')].every(c => c.textContent.includes('· done ·'))", 120_000);
   await h.waitFor('effect panel', "!!document.getElementById('fork-effect')");
   await capture('fork', await panelOf('fork', 'fork'));
+  // Contrast only (no screenshot): the whole page with every collapsible panel open.
+  await h.evaluate(`(() => { document.querySelectorAll('details').forEach(d => { d.open = true; }); return true; })()`);
+  await sleep(150);
+  contrast.push({ state: 'all-open', ...(await h.evaluate(`(${CONTRAST})('html')`)) });
 
   page.ws.close();
   await browser.send('Target.disposeBrowserContext', { browserContextId });

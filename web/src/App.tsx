@@ -279,7 +279,7 @@ export default function App() {
                         onClick={() => { setSelectedBranch(b.id); setSelectedStep(null); }}
                         className={`rounded-md px-3 py-1 text-sm ${b.id === branch.id ? 'ci-selected bg-raised-strong text-title' : 'text-muted hover:text-body'}`}
                       >
-                        {BRANCH_LABEL[b.id]}{b.id !== 'main' && ` · strategy ${b.strategy}`}{b.id === 'fork-b' && (b.strategy !== state.branches[1]?.strategy || b.workFactor !== state.branches[1]?.workFactor) && ' · modified'} <span className="font-mono text-xs text-faint">· {b.status}</span>
+                        {BRANCH_LABEL[b.id]}{b.id !== 'main' && ` · strategy ${b.strategy}`}{b.id === 'fork-b' && (b.strategy !== state.branches[1]?.strategy || b.workFactor !== state.branches[1]?.workFactor) && ' · modified'} <span className="font-mono text-xs">· {b.status}</span>
                       </button>
                     ))}
                     <span className="ml-auto font-mono text-xs text-faint" id="status">

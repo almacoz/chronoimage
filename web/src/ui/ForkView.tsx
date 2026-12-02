@@ -65,7 +65,7 @@ function BranchColumn({ branch, summary, other, forkStep, modified }: {
                 <p className="mt-1 text-sm text-body">{a.response}</p>
               </li>
             ))}
-            {summary.answers.length === 0 && <li className="text-xs text-ghost">No answers yet.</li>}
+            {summary.answers.length === 0 && <li className="text-xs text-faint">No answers yet.</li>}
           </ol>
         </>
       )}
@@ -164,6 +164,9 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
   const modified = !sameConfig(edit, own);
   const recorded = state.mode === 'recorded';
   const reached = main.snapshotSteps.includes(forkStep);
+  // Visible before any run, but disabled: the edit applies to a snapshot that must exist.
+  const noRun = main.snapshotSteps.length === 0;
+  const locked = busy || !reached;
   const needsLive = (c: ForkEdit) => coverage?.options.find(o => sameConfig(o, c))?.needsLiveAtStep ?? null;
   const blocked = recorded && reached && coverage !== null ? needsLive(edit) ?? needsLive(own) : null;
   const checking = recorded && reached && coverage === null;
@@ -173,7 +176,7 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
   const workFactors = [...new Set([...FORK_WORK_FACTOR_CHOICES, own.workFactor])].sort((x, y) => x - y);
   const uncovered = recorded && coverage ? coverage.options.filter(o => o.needsLiveAtStep !== null) : [];
   const pct = summary ? (summary.shared / summary.chunkCount) * 100 : 0;
-  const select = 'rounded-md border px-2 py-1 font-mono text-sm';
+  const select = 'rounded-md border px-2 py-1 font-mono text-sm disabled:cursor-not-allowed disabled:opacity-50';
   const title = !reached
     ? `Run the agent to step ${forkStep} first`
     : state.crash ? 'Proceed from the crash first'
@@ -186,7 +189,7 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
           <span className="font-semibold text-strong">Edit and see the effect<Help term="fork" label="a fork" /></span>
           <label className="flex items-center gap-2">
             Fork at step
-            <select id="fork-step" className={`${select} border-line-strong bg-panel text-strong`} value={forkStep} disabled={busy} onChange={e => onForkStep(Number(e.target.value))}>
+            <select id="fork-step" className={`${select} border-line-strong bg-panel text-strong`} value={forkStep} disabled={busy || noRun} onChange={e => onForkStep(Number(e.target.value))}>
               {Array.from({ length: TOTAL_STEPS - 1 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
@@ -200,7 +203,7 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
               id="edit-strategy"
               className={`${select} ${edit.strategy !== own.strategy ? 'ci-tone-warn border-warn-500 bg-warn-950/40 text-warn-200' : 'border-line-strong bg-panel text-strong'}`}
               value={edit.strategy}
-              disabled={busy}
+              disabled={locked}
               onChange={e => onEdit({ ...edit, strategy: Number(e.target.value) })}
             >
               {[0, 1].map(s => {
@@ -215,7 +218,7 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
               id="edit-work-factor"
               className={`${select} ${edit.workFactor !== own.workFactor ? 'ci-tone-warn border-warn-500 bg-warn-950/40 text-warn-200' : 'border-line-strong bg-panel text-strong'}`}
               value={edit.workFactor}
-              disabled={busy}
+              disabled={locked}
               onChange={e => onEdit({ ...edit, workFactor: Number(e.target.value) })}
             >
               {workFactors.map(wf => {
@@ -226,6 +229,7 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
           </label>
           {modified ? <ModifiedBadge /> : <span className="text-xs text-faint" id="edit-same">Same as A: both branches should continue identically (a determinism check).</span>}
         </div>
+        {!reached && <p className="text-sm text-muted" id="fork-locked">Run to step {forkStep} or later to enable editing.</p>}
         {checking && <p className="text-xs text-muted" id="coverage-checking">Checking offline which configs for B can run on the recorded answers…</p>}
         {uncovered.length > 0 && coverage && (
           <div className="text-xs text-faint" id="needs-live-edits">

@@ -23,7 +23,10 @@ Developers building stateful agents (analysis, indexing, simulation) who lose co
 - All submission-facing text (UI, README, video narration or subtitles, descriptions) is in English.
 
 ## Tone and visuals
-Dark, calm, slightly spooky (Kiroween). No retro or nostalgic UI. Clear typography, generous spacing, motion only where it explains something (heatmap updates, branch split).
+Dark, calm, slightly spooky (Kiroween). Clear typography, generous spacing, motion only where it explains something (heatmap updates, branch split).
+- The modern dark theme is the default and the one the story is told in.
+- One opt-in homage theme is allowed (`?theme=smalltalk` or the header toggle): a nod to the 1-bit Smalltalk-80 look, original CSS only. It must not change behavior, and it meets the same accessibility checks (WCAG AA contrast, meaning never by color alone).
+- No third-party logos, screenshots, fonts or trademarks, in either theme or in any submission material.
 
 ## Honesty
 Every number shown is measured or derived from recorded real values and labeled as such. See `determinism-and-honesty.md`.

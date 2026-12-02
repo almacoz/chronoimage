@@ -57,6 +57,7 @@ export function Inspector({ view, chunkSize, chunkCount }: {
             <Stat label="strategy (in snapshot)" value={`${config.strategy} · ranks by ${rankLabel}`} />
             <Stat label="work_factor (in snapshot)" value={int(config.workFactor)} />
           </div>
+          <p className="mt-2 text-xs text-faint" id="config-read-only">Read-only, as captured in this snapshot; edit it in the Fork panel.</p>
         </div>
       </div>
 
