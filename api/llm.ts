@@ -9,15 +9,20 @@
  *   LLM_DISABLED   kill switch: any value except empty, 0, false, no, off
  *
  * Response contract (consumed by web/src/runtime/effects.ts LiveExecutor):
- *   200 { text, model, usage: { inputTokens, outputTokens } | null }
- *       model = id reported by the provider; usage = provider-reported
- *       prompt_tokens / completion_tokens, or null if the provider omitted them
+ *   200 { text, model, provider, finishReason, usage, cost, reasoningTokens }
+ *       (see ProxySuccess; every field except text and model may be null)
  *   4xx/5xx { error: { code: ProxyErrorCode, message } }
  *
  * Requirements: 8.1, 8.2, 8.6
  */
 
 export const MAX_TOKENS = 128;
+/**
+ * Sent with every request. OpenRouter's reasoning control: with it,
+ * qwen/qwen3.8-flash answered with finish_reason "stop" and 0 reasoning
+ * tokens (verified manually by the author, Dec 1, 2026). Change it only here.
+ */
+export const REASONING = Object.freeze({ enabled: false });
 export const MAX_REQUEST_BYTES = 2048;
 export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 const UPSTREAM_TIMEOUT_MS = 25_000;
@@ -47,10 +52,23 @@ export type ProxyErrorCode =
   | 'truncated_completion'
   | 'missing_model';
 
+/**
+ * Every optional field is copied from the provider reply when present and
+ * valid, and is null otherwise. Nothing is computed or estimated here.
+ */
 export interface ProxySuccess {
   text: string;
+  /** Model id reported by the provider. */
   model: string;
+  /** Upstream provider that served the request (OpenRouter top-level `provider`). */
+  provider: string | null;
+  /** choices[0].finish_reason as reported ("length" never gets here). */
+  finishReason: string | null;
   usage: { inputTokens: number; outputTokens: number } | null;
+  /** usage.cost as reported (OpenRouter reports it in USD credits). */
+  cost: number | null;
+  /** usage.completion_tokens_details.reasoning_tokens as reported. */
+  reasoningTokens: number | null;
 }
 
 export interface ProxyFailure {
@@ -157,12 +175,22 @@ function mapUpstreamStatus(status: number, body: unknown): ProxyError {
 
 interface ChatCompletion {
   model?: unknown;
+  provider?: unknown;
   choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown } }>;
   usage?: {
     prompt_tokens?: unknown;
     completion_tokens?: unknown;
+    cost?: unknown;
     completion_tokens_details?: { reasoning_tokens?: unknown };
   };
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function reportedCost(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function interpret(completion: ChatCompletion): ProxySuccess {
@@ -184,7 +212,8 @@ function interpret(completion: ChatCompletion): ProxySuccess {
       502,
       'truncated_completion',
       `The model stopped at max_tokens (${MAX_TOKENS}) before finishing (finish_reason "length").${spent} ` +
-        'Reasoning models can spend the whole budget before answering; choose a model that answers directly.',
+        'The request disables reasoning (REASONING in api/llm.ts); a model that ignores that, or answers at length, ' +
+        'can spend the whole budget. Choose a model that answers directly.',
     );
   }
 
@@ -198,7 +227,16 @@ function interpret(completion: ChatCompletion): ProxySuccess {
   if (typeof completion.model !== 'string' || completion.model.length === 0) {
     throw new ProxyError(502, 'missing_model', 'Provider reply does not say which model answered');
   }
-  return { text: content, model: completion.model, usage: normalized };
+  const reasoning = usage?.completion_tokens_details?.reasoning_tokens;
+  return {
+    text: content,
+    model: completion.model,
+    provider: nonEmptyString(completion.provider),
+    finishReason: nonEmptyString(choice.finish_reason),
+    usage: normalized,
+    cost: reportedCost(usage?.cost),
+    reasoningTokens: isCount(reasoning) ? reasoning : null,
+  };
 }
 
 async function complete(env: ProxyEnv, prompt: string, fetchImpl: typeof fetch): Promise<ProxySuccess> {
@@ -218,6 +256,7 @@ async function complete(env: ProxyEnv, prompt: string, fetchImpl: typeof fetch):
         model,
         messages: [{ role: 'user', content: prompt }],
         max_tokens: MAX_TOKENS,
+        reasoning: REASONING,
         stream: false,
       }),
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),

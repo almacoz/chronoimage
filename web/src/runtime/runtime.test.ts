@@ -71,6 +71,10 @@ function fixturesFrom(records: StepRecord[], log: EffectLog): FixtureSet {
       latencyMs: entry.latencyMs,
       model: entry.model,
       capturedAt: entry.capturedAt,
+      provider: entry.provider,
+      finishReason: entry.finishReason,
+      cost: entry.cost,
+      reasoningTokens: entry.reasoningTokens,
     };
   });
   return { formatVersion: 1, entries };

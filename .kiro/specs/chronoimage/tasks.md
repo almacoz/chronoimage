@@ -39,8 +39,8 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
   - _Requirements: 8.1, 8.3, 8.5, 8.7_
 
 - [ ] 7. LLM proxy `api/llm.ts`
-  - [x] 7.1 One OpenAI-compatible chat-completions client (OpenRouter by default): `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (no default), `LLM_DISABLED`; `max_tokens` 128, 2 KiB request cap; usage normalized or null; empty, missing or truncated (`finish_reason: "length"`) completions are typed errors; provider-reported model id; tests against a mock provider; local runs read the repo-root `.env.local`
-  - [ ] 7.2 Account actions (author): OpenRouter key with a per-key credit limit; `LLM_API_KEY` and `LLM_MODEL` in Vercel and in `.env.local`; provider privacy setting (no training on prompts)
+  - [x] 7.1 One OpenAI-compatible chat-completions client (OpenRouter by default): `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (no default), `LLM_DISABLED`; `max_tokens` 128, 2 KiB request cap; `reasoning: { enabled: false }` in one constant; usage normalized or null; provider, finish reason, cost and reasoning tokens stored as reported or null; empty, missing or truncated (`finish_reason: "length"`) completions are typed errors; provider-reported model id; tests against a mock provider only; local runs read the repo-root `.env.local`
+  - [ ] 7.2 Account actions (author): OpenRouter key with a per-key credit limit; `.env.local` with `LLM_API_KEY` and `LLM_MODEL=qwen/qwen3.8-flash` (done); one manual real call through the local proxy (author); privacy setting (no training on prompts); the same variables in Vercel at deploy time (Task 13)
   - _Requirements: 8.1, 8.2, 8.6_
 
 - [ ] 14. Gate 2: measure per-step compute; adjust work factor honestly
@@ -49,7 +49,8 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
   - Then **freeze** the guest module and the default `work_factor`: record the module SHA-256 and the value in design.md. Any later guest change invalidates the fixtures.
 
 - [ ] 8. Record fixtures through the Live path
-  - Only after Gate 2 (Task 14) has frozen the guest and the default `work_factor`; record the module hash and work factor with the fixtures
+  - Only after Gate 2 (Task 14) has frozen the guest (tag `guest-frozen`) and the default `work_factor`; record the module hash and work factor with the fixtures
+  - Validate every response before writing anything: non-empty content, `finishReason === "stop"`, `reasoningTokens` 0 or null. Abort the whole recording with a clear error on the first failure; never record a bad response and never write a partial fixture file
   - Base 12-step run, plus strategy-0 and strategy-1 suffixes from the default fork point; store model id and date
   - _Requirements: 8.4_
 

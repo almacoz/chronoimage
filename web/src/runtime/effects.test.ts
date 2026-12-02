@@ -28,6 +28,10 @@ async function fixture(prompt: string, response: string, seq = 0): Promise<Fixtu
     latencyMs: 123,
     model: TEST_MODEL,
     capturedAt: TEST_DATE,
+    provider: 'TestProvider',
+    finishReason: 'stop',
+    cost: 0.000012,
+    reasoningTokens: 0,
   };
 }
 
@@ -42,6 +46,10 @@ function entry(seq: number, overrides: Partial<LogEntry> = {}): LogEntry {
     origin: 'recorded',
     model: TEST_MODEL,
     capturedAt: TEST_DATE,
+    provider: null,
+    finishReason: null,
+    cost: null,
+    reasoningTokens: null,
     ...overrides,
   };
 }
@@ -113,7 +121,26 @@ describe('RecordedExecutor', () => {
       origin: 'recorded',
       model: TEST_MODEL,
       capturedAt: TEST_DATE,
+      provider: 'TestProvider',
+      finishReason: 'stop',
+      cost: 0.000012,
+      reasoningTokens: 0,
     });
+  });
+
+  it('treats missing reported fields as null and rejects wrongly typed ones', async () => {
+    const base = await fixture('p', 'r');
+    const withoutReported: Record<string, unknown> = { ...base };
+    for (const key of ['provider', 'finishReason', 'cost', 'reasoningTokens']) delete withoutReported[key];
+    const recorded = await RecordedExecutor.fromFixtureSet({ formatVersion: 1, entries: [withoutReported as unknown as FixtureEntry] });
+    expect(await recorded.execute({ prompt: 'p', hash: base.requestHash, seq: 0 })).toMatchObject({
+      provider: null, finishReason: null, cost: null, reasoningTokens: null,
+    });
+    for (const bad of [{ cost: '0.1' }, { cost: -1 }, { reasoningTokens: 1.5 }, { provider: 42 }, { finishReason: '' }]) {
+      await expect(
+        RecordedExecutor.fromFixtureSet({ formatVersion: 1, entries: [{ ...base, ...bad } as unknown as FixtureEntry] }),
+      ).rejects.toBeInstanceOf(IntegrityError);
+    }
   });
 
   it('raises LiveRequired on a miss instead of inventing a response', async () => {
@@ -197,6 +224,15 @@ describe('LiveExecutor', () => {
     expect((error as LiveUnavailableError).status).toBe(status);
   });
 
+  it('passes provider, finish reason, cost and reasoning tokens through as reported', async () => {
+    const reply = { text: 't', model: 'm', usage: null, provider: 'TestProvider', finishReason: 'stop', cost: 0.0000042, reasoningTokens: 0 };
+    const result = await new LiveExecutor({ fetch: fakeFetch(() => json(reply)).fetch }).execute({ prompt: 'p', hash: 'h', seq: 0 });
+    expect(result).toMatchObject({ provider: 'TestProvider', finishReason: 'stop', cost: 0.0000042, reasoningTokens: 0 });
+
+    const bare = await new LiveExecutor({ fetch: fakeFetch(() => json({ text: 't', model: 'm' })).fetch }).execute({ prompt: 'p', hash: 'h', seq: 0 });
+    expect(bare).toMatchObject({ usage: null, provider: null, finishReason: null, cost: null, reasoningTokens: null });
+  });
+
   it('keeps usage null when the provider did not report it (never estimated)', async () => {
     const live = new LiveExecutor({ fetch: fakeFetch(() => json({ text: 't', model: 'm', usage: null })).fetch });
     const result = await live.execute({ prompt: 'p', hash: 'h', seq: 0 });
@@ -223,8 +259,11 @@ describe('LiveExecutor', () => {
     const offline = new LiveExecutor({ fetch: fakeFetch(() => { throw new TypeError('Failed to fetch'); }).fetch });
     await expect(offline.execute({ prompt: 'p', hash: 'h', seq: 0 })).rejects.toBeInstanceOf(LiveUnavailableError);
 
-    const noUsage = new LiveExecutor({ fetch: fakeFetch(() => json({ text: 't', model: 'm' })).fetch });
-    await expect(noUsage.execute({ prompt: 'p', hash: 'h', seq: 0 })).rejects.toBeInstanceOf(LiveUnavailableError);
+    const badUsage = new LiveExecutor({ fetch: fakeFetch(() => json({ text: 't', model: 'm', usage: { inputTokens: 'x' } })).fetch });
+    await expect(badUsage.execute({ prompt: 'p', hash: 'h', seq: 0 })).rejects.toBeInstanceOf(LiveUnavailableError);
+
+    const badCost = new LiveExecutor({ fetch: fakeFetch(() => json({ text: 't', model: 'm', usage: null, cost: 'cheap' })).fetch });
+    await expect(badCost.execute({ prompt: 'p', hash: 'h', seq: 0 })).rejects.toBeInstanceOf(LiveUnavailableError);
 
     const notJson = new LiveExecutor({ fetch: fakeFetch(() => new Response('<html>', { status: 200 })).fetch });
     await expect(notJson.execute({ prompt: 'p', hash: 'h', seq: 0 })).rejects.toBeInstanceOf(LiveUnavailableError);

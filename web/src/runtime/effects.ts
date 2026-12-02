@@ -26,9 +26,26 @@ export interface EffectResult {
   /** Provider round trip as measured when the response was obtained live. */
   latencyMs: number;
   origin: Origin;
+  /** Model id reported by the provider. */
   model: string;
   /** ISO 8601 time at which the response was obtained from the provider. */
   capturedAt: string;
+  /** Upstream provider that answered, as reported; null if not reported. */
+  provider: string | null;
+  /** finish_reason as reported; null if not reported. */
+  finishReason: string | null;
+  /** usage.cost as reported (USD credits on OpenRouter); null if not reported. Never computed. */
+  cost: number | null;
+  /** Reasoning tokens as reported; null if not reported. Never estimated. */
+  reasoningTokens: number | null;
+}
+
+/** Fields that are copied as reported, or null; shown as "n/a" when null. */
+export interface ReportedFields {
+  provider: string | null;
+  finishReason: string | null;
+  cost: number | null;
+  reasoningTokens: number | null;
 }
 
 export interface LogEntry extends EffectResult {
@@ -54,6 +71,10 @@ export interface FixtureEntry {
   latencyMs: number;
   model: string;
   capturedAt: string;
+  provider: string | null;
+  finishReason: string | null;
+  cost: number | null;
+  reasoningTokens: number | null;
 }
 
 export interface FixtureSet {
@@ -119,6 +140,29 @@ function isUsage(value: unknown): value is Usage {
 
 function copyUsage(usage: Usage | null): Usage | null {
   return usage ? { ...usage } : null;
+}
+
+/**
+ * Validate the "as reported, or null" fields. A missing key is accepted as
+ * null; a present value of the wrong type is an error (it was not reported
+ * in a form we can show, and we never coerce or compute one).
+ */
+function reportedFields(source: Record<string, unknown>, fail: (message: string) => Error): ReportedFields {
+  const pick = (key: string) => (source[key] === undefined ? null : source[key]);
+  const provider = pick('provider');
+  const finishReason = pick('finishReason');
+  const cost = pick('cost');
+  const reasoningTokens = pick('reasoningTokens');
+  if (provider !== null && (typeof provider !== 'string' || provider.length === 0)) throw fail('invalid provider');
+  if (finishReason !== null && (typeof finishReason !== 'string' || finishReason.length === 0)) throw fail('invalid finishReason');
+  if (cost !== null && !(typeof cost === 'number' && Number.isFinite(cost) && cost >= 0)) throw fail('invalid cost');
+  if (reasoningTokens !== null && !isNonNegativeInteger(reasoningTokens)) throw fail('invalid reasoningTokens');
+  return {
+    provider: provider as string | null,
+    finishReason: finishReason as string | null,
+    cost: cost as number | null,
+    reasoningTokens: reasoningTokens as number | null,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -223,11 +267,12 @@ export class RecordedExecutor implements EffectExecutor {
         throw new IntegrityError(`${where}: requestHash does not match prompt`);
       }
       const key = fixtureKey(entry.seq, entry.requestHash);
+      const reported = reportedFields(entry as unknown as Record<string, unknown>, m => new IntegrityError(`${where}: ${m}`));
       const existing = byHash.get(key);
       if (existing && existing.response !== entry.response) {
         throw new IntegrityError(`${where}: two different responses recorded for one request at seq ${entry.seq}`);
       }
-      if (!existing) byHash.set(key, { ...entry, usage: copyUsage(entry.usage) });
+      if (!existing) byHash.set(key, { ...entry, ...reported, usage: copyUsage(entry.usage) });
     }
     return new RecordedExecutor(byHash);
   }
@@ -250,6 +295,10 @@ export class RecordedExecutor implements EffectExecutor {
       origin: 'recorded',
       model: fixture.model,
       capturedAt: fixture.capturedAt,
+      provider: fixture.provider,
+      finishReason: fixture.finishReason,
+      cost: fixture.cost,
+      reasoningTokens: fixture.reasoningTokens,
     };
   }
 }
@@ -322,12 +371,15 @@ export class LiveExecutor implements EffectExecutor {
     if (typeof data.model !== 'string' || data.model.length === 0) {
       throw new LiveUnavailableError('Proxy reply does not name the model', reply.status);
     }
-    if (data.usage !== null && !isUsage(data.usage)) {
+    const usage = data.usage === undefined ? null : data.usage;
+    if (usage !== null && !isUsage(usage)) {
       throw new LiveUnavailableError('Proxy reply has malformed usage', reply.status);
     }
+    const reported = reportedFields(body as Record<string, unknown>, m => new LiveUnavailableError(`Proxy reply has ${m}`, reply.status));
     return {
+      ...reported,
       response: data.text,
-      usage: copyUsage(data.usage),
+      usage: copyUsage(usage),
       latencyMs,
       origin: 'live',
       model: data.model,

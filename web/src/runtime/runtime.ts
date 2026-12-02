@@ -52,6 +52,11 @@ export interface ConsumedEffect {
   usage: LogEntry['usage'];
   latencyMs: number;
   response: string;
+  /** As reported by the provider, or null ("n/a"). */
+  provider: string | null;
+  finishReason: string | null;
+  cost: number | null;
+  reasoningTokens: number | null;
 }
 
 export interface StepRecord {
@@ -393,6 +398,10 @@ export class Runtime {
       usage: entry.usage ? { ...entry.usage } : null,
       latencyMs: entry.latencyMs,
       response: entry.response,
+      provider: entry.provider,
+      finishReason: entry.finishReason,
+      cost: entry.cost,
+      reasoningTokens: entry.reasoningTokens,
     };
   }
 

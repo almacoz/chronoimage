@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_BASE_URL, handleLlm, MAX_REQUEST_BYTES, MAX_TOKENS, type ProxyEnv } from '../../../api/llm.ts';
+import { DEFAULT_BASE_URL, handleLlm, MAX_REQUEST_BYTES, MAX_TOKENS, REASONING, type ProxyEnv } from '../../../api/llm.ts';
 import { EffectRouter, LiveExecutor, LiveUnavailableError, RecordedExecutor } from '../runtime/effects.js';
 import { Runtime } from '../runtime/runtime.js';
 
@@ -32,8 +32,9 @@ function provider(reply: (call: UpstreamCall) => Response | Promise<Response>) {
 
 function completion(overrides: {
   content?: unknown;
-  finishReason?: string;
+  finishReason?: unknown;
   model?: unknown;
+  provider?: unknown;
   usage?: unknown;
   choices?: unknown;
 } = {}): Response {
@@ -41,10 +42,11 @@ function completion(overrides: {
     id: 'cmpl-test',
     object: 'chat.completion',
     model: 'model' in overrides ? overrides.model : PROVIDER_MODEL,
+    provider: 'provider' in overrides ? overrides.provider : 'TestProvider',
     choices: overrides.choices ?? [
       {
         index: 0,
-        finish_reason: overrides.finishReason ?? 'stop',
+        finish_reason: 'finishReason' in overrides ? overrides.finishReason : 'stop',
         message: { role: 'assistant', content: 'content' in overrides ? overrides.content : 'A test summary.' },
       },
     ],
@@ -52,7 +54,13 @@ function completion(overrides: {
   if ('usage' in overrides) {
     if (overrides.usage !== undefined) body.usage = overrides.usage;
   } else {
-    body.usage = { prompt_tokens: 31, completion_tokens: 6, total_tokens: 37 };
+    body.usage = {
+      prompt_tokens: 31,
+      completion_tokens: 6,
+      total_tokens: 37,
+      cost: 0.0000075,
+      completion_tokens_details: { reasoning_tokens: 0 },
+    };
   }
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 }
@@ -99,7 +107,11 @@ describe('LLM proxy: request handling', () => {
     expect(JSON.parse(res.text)).toEqual({
       text: 'A test summary.',
       model: PROVIDER_MODEL, // what the provider says answered, not the env value
+      provider: 'TestProvider',
+      finishReason: 'stop',
       usage: { inputTokens: 31, outputTokens: 6 },
+      cost: 0.0000075,
+      reasoningTokens: 0,
     });
     expect(res.headers.get('cache-control')).toBe('no-store');
 
@@ -111,9 +123,12 @@ describe('LLM proxy: request handling', () => {
       model: 'vendor/test-model',
       messages: [{ role: 'user', content: 'Summarize this.' }],
       max_tokens: MAX_TOKENS,
+      reasoning: { enabled: false },
       stream: false,
     });
     expect(MAX_TOKENS).toBe(128);
+    expect(REASONING).toEqual({ enabled: false });
+    expect(Object.isFrozen(REASONING)).toBe(true);
   });
 
   it('uses LLM_BASE_URL when set (trailing slash trimmed) and refuses plain http to a remote host', async () => {
@@ -197,6 +212,28 @@ describe('LLM proxy: provider replies', () => {
     }
   });
 
+  it('copies provider, finish reason, cost and reasoning tokens only as reported', async () => {
+    const absent = await call(post('{"prompt":"p"}'), ENV, provider(() =>
+      completion({ provider: undefined, finishReason: null, usage: { prompt_tokens: 3, completion_tokens: 2 } }),
+    ).fetch);
+    expect(absent.status).toBe(200);
+    expect(JSON.parse(absent.text)).toMatchObject({ provider: null, finishReason: null, cost: null, reasoningTokens: null, usage: { inputTokens: 3, outputTokens: 2 } });
+
+    const malformed = await call(post('{"prompt":"p"}'), ENV, provider(() =>
+      completion({
+        provider: 42,
+        usage: { prompt_tokens: 3, completion_tokens: 2, cost: '0.01', completion_tokens_details: { reasoning_tokens: -1 } },
+      }),
+    ).fetch);
+    expect(JSON.parse(malformed.text)).toMatchObject({ provider: null, cost: null, reasoningTokens: null });
+
+    // Cost and reasoning tokens survive even when token counts are missing.
+    const partial = await call(post('{"prompt":"p"}'), ENV, provider(() =>
+      completion({ usage: { cost: 0.0000031, completion_tokens_details: { reasoning_tokens: 0 } } }),
+    ).fetch);
+    expect(JSON.parse(partial.text)).toMatchObject({ usage: null, cost: 0.0000031, reasoningTokens: 0 });
+  });
+
   it('turns finish_reason "length" into truncated_completion, even with some text', async () => {
     const res = await call(
       post('{"prompt":"p"}'),
@@ -213,13 +250,16 @@ describe('LLM proxy: provider replies', () => {
     expect(res.json.error.code).toBe('truncated_completion');
     expect(res.json.error.message).toContain('max_tokens (128)');
     expect(res.json.error.message).toContain('128 of 128 completion tokens as reasoning');
-    expect(res.json.error.message).toContain('choose a model that answers directly');
+    expect(res.json.error.message).toContain('The request disables reasoning');
+    expect(res.json.error.message).toContain('Choose a model that answers directly');
   });
 
   it('does not invent a reasoning figure when the provider gives none', async () => {
-    const res = await call(post('{"prompt":"p"}'), ENV, provider(() => completion({ content: '', finishReason: 'length' })).fetch);
+    const res = await call(post('{"prompt":"p"}'), ENV, provider(() =>
+      completion({ content: '', finishReason: 'length', usage: { prompt_tokens: 3, completion_tokens: 128 } }),
+    ).fetch);
     expect(res.json.error.code).toBe('truncated_completion');
-    expect(res.json.error.message).not.toContain('reasoning.');
+    expect(res.json.error.message).not.toContain('as reasoning');
     expect(res.json.error.message).not.toMatch(/reports \d+/);
   });
 
@@ -312,6 +352,10 @@ describe('LLM proxy ↔ LiveExecutor contract', () => {
       model: PROVIDER_MODEL,
       usage: { inputTokens: 31, outputTokens: 6 },
       origin: 'live',
+      provider: 'TestProvider',
+      finishReason: 'stop',
+      cost: 0.0000075,
+      reasoningTokens: 0,
     });
   });
 
