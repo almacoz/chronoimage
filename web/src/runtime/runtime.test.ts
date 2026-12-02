@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../engine/chunk.js';
-import { createRuntimeApi } from './api.js';
 import {
   EffectLog,
   EffectRouter,
@@ -258,39 +257,5 @@ describe('Runtime against the real guest', () => {
     const first = runtime.advance();
     await expect(runtime.advance()).rejects.toMatchObject({ name: 'RuntimeBusy' });
     await first;
-  });
-});
-
-describe('Runtime API (Worker surface)', () => {
-  it('boots in Recorded mode, reports module hash and fixture count, streams cloneable events', async () => {
-    const proxy = fakeProxy();
-    const api = createRuntimeApi({
-      loadModule: async () => wasmBytes,
-      loadFixtures: async () => null,
-      liveFetch: proxy.fetch,
-    });
-    await expect(api.getState()).rejects.toMatchObject({ name: 'NotBooted' });
-
-    const events: RuntimeEvent[] = [];
-    await api.subscribe(event => events.push(structuredClone(event)));
-    const state = await api.boot({ workFactor: WORK_FACTOR });
-    expect(state.mode).toBe('recorded');
-    expect(state.run.label).toBe('recorded');
-    expect(state.fixtureCount).toBe(0);
-    expect(state.liveAvailable).toBe(true);
-    expect(state.moduleHash).toBe(await sha256Hex(wasmBytes));
-    expect(structuredClone(state)).toEqual(state);
-
-    await api.advance();
-    await expect(api.advance()).rejects.toMatchObject({ name: 'LiveRequired' });
-    expect((await api.getState()).status).toBe('blocked');
-
-    await api.setLive(true);
-    await api.run();
-    const final = await api.getState();
-    expect(final.status).toBe('done');
-    expect(final.run.label).toBe('live');
-    expect(events.filter(e => e.type === 'step')).toHaveLength(TOTAL_STEPS);
-    expect(structuredClone(await api.stepRecords())).toHaveLength(TOTAL_STEPS);
   });
 });

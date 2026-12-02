@@ -127,6 +127,7 @@ export class Runtime {
   private readonly strategyValue: number;
   private readonly workFactorValue: number;
   private readonly stateRegion: { ptr: number; cap: number };
+  private readonly memoryLength: number;
   private forkOrigin: ForkOrigin | null = null;
   private guest: Guest | null;
   private log: EffectLog;
@@ -154,6 +155,7 @@ export class Runtime {
     this.log = options.log;
     this.guest = guest;
     this.stateRegion = guest.stateRegion();
+    this.memoryLength = guest.bytes().byteLength;
     this.router.onModeChange(change => this.emit({ type: 'mode', change }));
   }
 
@@ -257,6 +259,11 @@ export class Runtime {
 
   get chunkStore(): ChunkStore {
     return this.store;
+  }
+
+  /** Size of the guest's linear memory in bytes (fixed for the module). */
+  get memoryByteLength(): number {
+    return this.memoryLength;
   }
 
   get branch(): string {

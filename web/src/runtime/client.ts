@@ -2,12 +2,11 @@
  * UI-side handle to the Runtime Worker.
  */
 import { proxy, wrap, type Remote } from 'comlink';
-import type { RuntimeApi } from './api.js';
-import type { RuntimeEvent } from './runtime.js';
+import type { ApiEvent, RuntimeApi } from './api.js';
 
 export interface RuntimeClient {
   api: Remote<RuntimeApi>;
-  subscribe(listener: (event: RuntimeEvent) => void): Promise<void>;
+  subscribe(listener: (event: ApiEvent) => void): Promise<void>;
   terminate(): void;
 }
 
