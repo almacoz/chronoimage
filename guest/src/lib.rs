@@ -15,7 +15,7 @@ static mut CONFIG_BLOCK: ConfigBlock = ConfigBlock { strategy: 0, work_factor: 1
 static mut STATE_BLOCK: StateBlock = StateBlock {
     step: 0,
     vocab_size: 0,
-    top_terms: [TermEntry { term: [0; 32], score: 0, _padding: 0 }; 10],
+    top_terms: [TermEntry { term: [0; 32], score: 0, degree: 0 }; 10],
     summary_count: 0,
     tokens_processed: 0,
     new_terms_inserted: 0,
@@ -25,7 +25,8 @@ static mut STATE_BLOCK: StateBlock = StateBlock {
     stopword_drops: 0,
     table_full_drops: 0,
     edge_table_full_drops: 0,
-    _padding: [0; 612],
+    edge_dedup_full_drops: 0,
+    _padding: [0; 608],
 };
 
 // Config block layout
@@ -35,13 +36,19 @@ struct ConfigBlock {
     work_factor: u32,   // multiplier for propagation rounds
 }
 
+// State block layout version. Bump when any field of the state block or of
+// TermEntry changes meaning or position. v1: original. v2: TermEntry bytes
+// 36-39 hold `degree` (was padding); state block offset 444 holds
+// edge_dedup_full_drops (was padding); top_terms follow the strategy ranking.
+const STATE_LAYOUT_VERSION: u32 = 2;
+
 // Term entry: 40 bytes (8-byte aligned)
 #[repr(C)]
 #[derive(Copy, Clone)]
 struct TermEntry {
     term: [u8; 32],  // 0-31
-    score: u32,      // 32-35
-    _padding: u32,   // 36-39 (pad to 8-byte alignment)
+    score: u32,      // 32-35 propagated score
+    degree: u32,     // 36-39 co-occurrence degree (layout v2)
 }
 
 // Compile-time assertions
@@ -62,13 +69,25 @@ struct StateBlock {
     stopword_drops: u32,            // 432
     table_full_drops: u32,          // 436
     edge_table_full_drops: u32,     // 440
-    _padding: [u8; 612],            // 444-1055 (pad to 1056)
+    edge_dedup_full_drops: u32,     // 444 (layout v2)
+    _padding: [u8; 608],            // 448-1055 (pad to 1056)
 }
 
 const _: () = assert!(core::mem::size_of::<StateBlock>() == 1056);
 // Term table (open addressing, fixed capacity)
 const MAX_TERMS: usize = 16384;  // 2x final vocab, power of 2
-const MAX_EDGES: usize = 65536;  // Measured max ~27K, 2x = 54K, rounded to 64K
+// Edge list and dedup set. Measured: 31,580 unique directed edges after all
+// 12 segments (both strategies, any work factor). 2x = 63,160, next power of
+// two = 65,536.
+const MAX_EDGES: usize = 65536;
+const EDGE_SET_CAPACITY: usize = 65536;
+const EDGE_SET_BITS: u32 = 16; // log2(EDGE_SET_CAPACITY)
+const EDGE_SET_MAX_PROBES: usize = 128;
+const _: () = assert!(1usize << EDGE_SET_BITS == EDGE_SET_CAPACITY);
+// Edge keys pack two term ids (< MAX_TERMS = 2^14) into 28 bits, plus 1 so
+// that 0 can mean "empty slot".
+const TERM_ID_BITS: u32 = 14;
+const _: () = assert!(MAX_TERMS <= 1usize << TERM_ID_BITS);
 
 struct TermTable {
     entries: [Option<Term>; MAX_TERMS],
@@ -88,6 +107,23 @@ struct EdgeTable {
     count: usize,
 }
 
+/// Open-addressing set of edge keys (0 = empty), linear probing bounded by
+/// EDGE_SET_MAX_PROBES. Insertion never places a key further than the bound
+/// from its home slot, so a lookup within the bound is exact.
+struct EdgeSet {
+    slots: [u32; EDGE_SET_CAPACITY],
+    count: usize,
+}
+
+enum EdgeInsert {
+    Added,
+    Duplicate,
+    /// No free slot within EDGE_SET_MAX_PROBES; the edge is dropped.
+    DedupFull,
+    /// The edge list is full; the edge is dropped.
+    ListFull,
+}
+
 // Global state
 static mut AGENT_STATE: AgentState = AgentState::new();
 
@@ -102,6 +138,7 @@ struct AgentState {
     step: u32,
     terms: TermTable,
     edges: EdgeTable,
+    edge_set: EdgeSet,
     summaries: [[u8; 256]; 12],
     summary_lens: [usize; 12],
     // Per-step work counters (reset each step)
@@ -113,6 +150,7 @@ struct AgentState {
     stopword_drops: u32,
     table_full_drops: u32,
     edge_table_full_drops: u32,
+    edge_dedup_full_drops: u32,
 }
 
 impl AgentState {
@@ -127,6 +165,10 @@ impl AgentState {
                 edges: [(0, 0); MAX_EDGES],
                 count: 0,
             },
+            edge_set: EdgeSet {
+                slots: [0; EDGE_SET_CAPACITY],
+                count: 0,
+            },
             summaries: [[0u8; 256]; 12],
             summary_lens: [0; 12],
             tokens_processed: 0,
@@ -137,6 +179,7 @@ impl AgentState {
             stopword_drops: 0,
             table_full_drops: 0,
             edge_table_full_drops: 0,
+            edge_dedup_full_drops: 0,
         }
     }
 }
@@ -210,6 +253,23 @@ pub extern "C" fn state_cap() -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn state_layout_version() -> u32 {
+    STATE_LAYOUT_VERSION
+}
+
+extern "C" {
+    // Linker-provided: first address after the stack and all static data.
+    static __heap_base: u8;
+}
+
+/// End of the stack plus all static data (measured by the linker). The guest
+/// never allocates beyond it; memory size minus this value is the headroom.
+#[no_mangle]
+pub extern "C" fn heap_base() -> u32 {
+    unsafe { core::ptr::addr_of!(__heap_base) as u32 }
+}
+
+#[no_mangle]
 pub extern "C" fn state_entry_size() -> u32 {
     core::mem::size_of::<TermEntry>() as u32
 }
@@ -260,6 +320,7 @@ fn step_inner(input_len: u32) -> u32 {
         state.stopword_drops = 0;
         state.table_full_drops = 0;
         state.edge_table_full_drops = 0;
+        state.edge_dedup_full_drops = 0;
         
         // If we have input, it's an LLM response - store it
         if input_len > 0 && state.step > 0 {
@@ -281,22 +342,19 @@ fn step_inner(input_len: u32) -> u32 {
         
         // Process segment
         let segment = SEGMENTS[state.step as usize];
-        
-        process_segment(&mut state.terms, &mut state.edges, segment, 
-                       &mut state.tokens_processed, &mut state.new_terms_inserted,
-                       &mut state.table_probes, &mut state.edges_updated,
-                       &mut state.stopword_drops, &mut state.table_full_drops, &mut state.edge_table_full_drops);
-        
-        // Run propagation (work factor rounds)
+        process_segment(state, segment);
+
+        // Run propagation: work_factor rounds, the only part of a step whose
+        // cost depends on the work factor.
         let config = get_config();
         for _ in 0..config.work_factor {
             propagate_scores(&mut state.terms, &state.edges);
             state.propagation_rounds += 1;
         }
-        
-        // Generate prompt from real term state
+
+        // Generate prompt from real term state, ranked by the strategy
         let mut prompt_buf = [0u8; 512];
-        let prompt_len = generate_prompt_from_terms(state.step, &state.terms, config.strategy, &mut prompt_buf);
+        let prompt_len = generate_prompt_from_terms(&state.terms, config.strategy, &mut prompt_buf);
         
         // Write prompt to I/O buffer
         let io_addr = io_ptr();
@@ -327,41 +385,19 @@ fn update_state_block() {
         let state = &AGENT_STATE;
         let block_ptr = state_ptr() as *mut StateBlock;
         
-        // Get top 10 terms
+        // Top 10 terms, same ranking as the prompt (strategy-dependent)
         let mut top_terms = [TermEntry {
             term: [0; 32],
             score: 0,
-            _padding: 0,
+            degree: 0,
         }; 10];
-        
-        let mut scored_terms: [(i32, usize); 256] = [(0, 0); 256];
-        let mut scored_count = 0;
-        
-        for (idx, entry) in state.terms.entries.iter().enumerate() {
-            if let Some(term) = entry {
-                if scored_count < 256 {
-                    scored_terms[scored_count] = (term.score, idx);
-                    scored_count += 1;
-                }
-            }
-        }
-        
-        // Sort by score (bubble sort for no_std)
-        for i in 0..scored_count {
-            for j in i+1..scored_count {
-                if scored_terms[j].0 > scored_terms[i].0 {
-                    let tmp = scored_terms[i];
-                    scored_terms[i] = scored_terms[j];
-                    scored_terms[j] = tmp;
-                }
-            }
-        }
-        
-        for i in 0..core::cmp::min(10, scored_count) {
-            let term_idx = scored_terms[i].1;
-            if let Some(term) = &state.terms.entries[term_idx] {
+
+        let (ranked, ranked_count) = top_ten(&state.terms, get_config().strategy);
+        for i in 0..ranked_count {
+            if let Some(term) = &state.terms.entries[ranked[i]] {
                 top_terms[i].term[..term.len as usize].copy_from_slice(&term.text[..term.len as usize]);
                 top_terms[i].score = term.score as u32;
+                top_terms[i].degree = term.degree;
             }
         }
         
@@ -382,68 +418,103 @@ fn update_state_block() {
                 stopword_drops: state.stopword_drops,
                 table_full_drops: state.table_full_drops,
                 edge_table_full_drops: state.edge_table_full_drops,
-                _padding: [0; 612],
+                edge_dedup_full_drops: state.edge_dedup_full_drops,
+                _padding: [0; 608],
             },
         );
     }
 }
 
-fn process_segment(terms: &mut TermTable, edges: &mut EdgeTable, text: &[u8],
-                  tokens_processed: &mut u32, new_terms_inserted: &mut u32,
-                  table_probes: &mut u32, edges_updated: &mut u32, 
-                  stopword_drops: &mut u32, table_full_drops: &mut u32, edge_table_full_drops: &mut u32) {
+/// Ranking key per strategy. Strategy 0: co-occurrence degree. Strategy 1:
+/// propagated score. Integer only.
+fn rank_key(term: &Term, strategy: u32) -> i64 {
+    if strategy == 0 { term.degree as i64 } else { term.score as i64 }
+}
+
+/// Top 10 term ids over ALL terms: key descending, then term id (slot index)
+/// ascending. Deterministic, integer only, O(terms x 10).
+fn top_ten(terms: &TermTable, strategy: u32) -> ([usize; 10], usize) {
+    let mut ids = [0usize; 10];
+    let mut keys = [0i64; 10];
+    let mut count = 0usize;
+    for (id, entry) in terms.entries.iter().enumerate() {
+        let term = match entry {
+            Some(term) => term,
+            None => continue,
+        };
+        let key = rank_key(term, strategy);
+        // Ids arrive in ascending order, so on equal keys the earlier id
+        // already ranks higher: a newcomer must be strictly better.
+        if count == 10 && key <= keys[9] {
+            continue;
+        }
+        let mut pos = if count < 10 { count } else { 9 };
+        while pos > 0 && key > keys[pos - 1] {
+            if pos < 10 {
+                ids[pos] = ids[pos - 1];
+                keys[pos] = keys[pos - 1];
+            }
+            pos -= 1;
+        }
+        ids[pos] = id;
+        keys[pos] = key;
+        if count < 10 {
+            count += 1;
+        }
+    }
+    (ids, count)
+}
+
+fn process_segment(state: &mut AgentState, text: &[u8]) {
     let mut last_term_idx: Option<usize> = None;
     let mut i = 0;
-    
+
     while i < text.len() {
         // Skip whitespace and punctuation
         while i < text.len() && !is_alpha(text[i]) {
             i += 1;
         }
-        
         if i >= text.len() {
             break;
         }
-        
+
         // Extract word
         let start = i;
         while i < text.len() && is_alpha(text[i]) {
             i += 1;
         }
-        
         let word = &text[start..i];
         if word.len() < 3 || word.len() > 31 {
             continue;
         }
-        
-        *tokens_processed += 1;
-        
+        state.tokens_processed += 1;
+
         // Add term
-        let (term_idx, is_new, is_stopword, table_full) = add_term(terms, word, table_probes);
+        let (term_idx, is_new, is_stopword, table_full) = add_term(&mut state.terms, word, &mut state.table_probes);
         if is_stopword {
-            *stopword_drops += 1;
+            state.stopword_drops += 1;
             continue;
         }
         if table_full {
-            *table_full_drops += 1;
+            state.table_full_drops += 1;
             continue;
         }
         if is_new {
-            *new_terms_inserted += 1;
+            state.new_terms_inserted += 1;
         }
-        
-        // Add edge
+
+        // Add directed co-occurrence edge (previous term -> this term)
         if let Some(prev_idx) = last_term_idx {
             if prev_idx != term_idx {
-                let (updated, was_full) = add_edge(edges, prev_idx, term_idx);
-                if updated {
-                    *edges_updated += 1;
-                } else if was_full {
-                    *edge_table_full_drops += 1;
+                match add_edge(&mut state.edges, &mut state.edge_set, prev_idx, term_idx) {
+                    EdgeInsert::Added => state.edges_updated += 1,
+                    EdgeInsert::Duplicate => {}
+                    EdgeInsert::DedupFull => state.edge_dedup_full_drops += 1,
+                    EdgeInsert::ListFull => state.edge_table_full_drops += 1,
                 }
             }
         }
-        
+
         last_term_idx = Some(term_idx);
     }
 }
@@ -521,32 +592,46 @@ fn add_term(table: &mut TermTable, word: &[u8], table_probes: &mut u32) -> (usiz
     }
 }
 
-fn add_edge(table: &mut EdgeTable, from: usize, to: usize) -> (bool, bool) {
-    // Returns (success, was_full)
-    if table.count >= MAX_EDGES {
-        return (false, true);
-    }
-    
-    // Check for duplicate
-    for i in 0..table.count {
-        if table.edges[i] == (from as u32, to as u32) {
-            return (false, false); // Duplicate, not full
-        }
-    }
-    
-    table.edges[table.count] = (from as u32, to as u32);
-    table.count += 1;
-    (true, false)
+/// Fibonacci hashing of the packed (from, to) key: deterministic, no float.
+fn edge_home_slot(key: u32) -> usize {
+    (key.wrapping_mul(0x9E37_79B1) >> (32 - EDGE_SET_BITS)) as usize
 }
 
+fn add_edge(list: &mut EdgeTable, set: &mut EdgeSet, from: usize, to: usize) -> EdgeInsert {
+    // Term ids are slot indices < MAX_TERMS (2^14); +1 keeps 0 free for "empty".
+    let key = (((from as u32) << TERM_ID_BITS) | (to as u32)) + 1;
+    let home = edge_home_slot(key);
+    for probe in 0..EDGE_SET_MAX_PROBES {
+        let slot = (home + probe) & (EDGE_SET_CAPACITY - 1);
+        let current = set.slots[slot];
+        if current == key {
+            return EdgeInsert::Duplicate;
+        }
+        if current == 0 {
+            if list.count >= MAX_EDGES {
+                return EdgeInsert::ListFull;
+            }
+            set.slots[slot] = key;
+            set.count += 1;
+            list.edges[list.count] = (from as u32, to as u32);
+            list.count += 1;
+            return EdgeInsert::Added;
+        }
+    }
+    EdgeInsert::DedupFull
+}
+
+/// One propagation round: recompute every degree from the edge list, then
+/// score += degree / 10. Cost is O(MAX_TERMS + edges) per round, so a step
+/// costs a fixed base plus work_factor rounds. Integer only; saturating so a
+/// very large work factor cannot wrap the ranking.
 fn propagate_scores(terms: &mut TermTable, edges: &EdgeTable) {
-    // Count degrees
     for entry in terms.entries.iter_mut() {
         if let Some(term) = entry {
             term.degree = 0;
         }
     }
-    
+
     for i in 0..edges.count {
         let (from, to) = edges.edges[i];
         if let Some(term) = &mut terms.entries[from as usize] {
@@ -556,47 +641,24 @@ fn propagate_scores(terms: &mut TermTable, edges: &EdgeTable) {
             term.degree += 1;
         }
     }
-    
-    // Simple score propagation: score += degree / 10
+
     for entry in terms.entries.iter_mut() {
         if let Some(term) = entry {
-            term.score += (term.degree as i32) / 10;
+            term.score = term.score.saturating_add((term.degree / 10) as i32);
         }
     }
 }
 
-fn generate_prompt_from_terms(step: u32, terms: &TermTable, strategy: u32, buf: &mut [u8]) -> usize {
-    // Get top 10 non-stopword terms
-    let mut scored_terms: [(i32, usize); 256] = [(0, 0); 256];
-    let mut scored_count = 0;
-    
-    for (idx, entry) in terms.entries.iter().enumerate() {
-        if let Some(term) = entry {
-            if scored_count < 256 {
-                scored_terms[scored_count] = (term.score, idx);
-                scored_count += 1;
-            }
-        }
-    }
-    
-    // Sort by score (bubble sort for no_std)
-    for i in 0..scored_count {
-        for j in i+1..scored_count {
-            if scored_terms[j].0 > scored_terms[i].0 {
-                let tmp = scored_terms[i];
-                scored_terms[i] = scored_terms[j];
-                scored_terms[j] = tmp;
-            }
-        }
-    }
-    
+fn generate_prompt_from_terms(terms: &TermTable, strategy: u32, buf: &mut [u8]) -> usize {
+    let (ranked, ranked_count) = top_ten(terms, strategy);
+
     // Build prompt with top terms
     let prefix: &[u8] = if strategy == 0 {
         b"Segment analysis. Key terms: "
     } else {
         b"Thematic focus. Central concepts: "
     };
-    
+
     let mut pos = 0;
     for &b in prefix {
         if pos < buf.len() {
@@ -604,35 +666,23 @@ fn generate_prompt_from_terms(step: u32, terms: &TermTable, strategy: u32, buf: 
             pos += 1;
         }
     }
-    
-    // Add up to 10 top terms
-    let mut added = 0;
-    for i in 0..core::cmp::min(10, scored_count) {
-        if added >= 10 {
-            break;
-        }
-        
-        let term_idx = scored_terms[i].1;
-        if let Some(term) = &terms.entries[term_idx] {
-            if added > 0 && pos < buf.len() {
+
+    for i in 0..ranked_count {
+        if let Some(term) = &terms.entries[ranked[i]] {
+            if i > 0 && pos + 1 < buf.len() {
                 buf[pos] = b',';
-                pos += 1;
-                if pos < buf.len() {
-                    buf[pos] = b' ';
-                    pos += 1;
-                }
+                buf[pos + 1] = b' ';
+                pos += 2;
             }
-            
             for j in 0..term.len as usize {
                 if pos < buf.len() {
                     buf[pos] = term.text[j];
                     pos += 1;
                 }
             }
-            added += 1;
         }
     }
-    
+
     // Add instruction
     let suffix = b". Describe theme in max 25 words.";
     for &b in suffix {
@@ -641,6 +691,5 @@ fn generate_prompt_from_terms(step: u32, terms: &TermTable, strategy: u32, buf: 
             pos += 1;
         }
     }
-    
     pos
 }
