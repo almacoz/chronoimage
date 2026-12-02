@@ -56,21 +56,21 @@ Hard dates (Colombia time): deadline Fri Dec 4, 5:00 PM (2:00 PM PT). Target sub
   - Done Dec 2: 18 entries (12 base + 6 strategy-1); the strategy-0 branch reuses the base answers (same questions). Offline test covers base, crash/restore at every step, cold restart, journal replay and both branches
   - _Requirements: 8.4_
 
-- [ ] 9. UI: header (mode, work factor), timeline, Run/Pause/Step, state inspector
+- [x] 9. UI: header (mode, work factor), timeline, Run/Pause/Step, state inspector
   - In Recorded mode, choosing a work factor other than the frozen default shows a clear "needs Live" message (no recording matches it)
   - Usage the provider did not report is shown as "n/a"
   - _Requirements: 1.3, 6.4_
 
-- [ ] 10. Crash at N and the three-way recovery race
+- [x] 10. Crash at N and the three-way recovery race
   - Cold, replay, restore, state-hash check, derived tokens and LLM wait labeled
   - Repetitions (default 5, strategies interleaved), median and min–max shown (replaces the cancelled Task 16)
   - Per-step delta shown as measured: dirty chunk count and bytes; never described as "kilobyte-scale"
   - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5_
 
-- [ ] 11. Fork into two branches with side-by-side outputs
+- [x] 11. Fork into two branches with side-by-side outputs
   - _Requirements: 5.1, 5.2, 5.3, 5.4_
 
-- [ ] 12. Heatmap (changed chunks, shared versus diverged)
+- [x] 12. Heatmap (changed chunks, shared versus diverged)
   - _Requirements: 6.1, 6.2, 6.3_
 
 - [ ] 13. Deploy preview to Vercel; verify in a clean browser profile

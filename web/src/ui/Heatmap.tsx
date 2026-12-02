@@ -1,0 +1,57 @@
+import type { HeatmapView } from '../runtime/api.js';
+import { int } from './format.js';
+import { classifyCells, countKinds, gridShape, type CellKind } from './heatmapCells.js';
+
+const CELL_STYLE: Record<CellKind, string> = {
+  unchanged: 'bg-zinc-800',
+  changed: 'bg-violet-400',
+  shared: 'bg-zinc-700',
+  diverged: 'bg-amber-600',
+  'diverged-changed': 'bg-amber-300',
+};
+
+/** One cell per 4 KiB chunk (Requirement 6.1), from snapshot manifests (6.3). */
+export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSize: number }) {
+  if (!view) return <p className="text-sm text-zinc-500">No snapshot selected.</p>;
+  const diverged = view.comparison?.diverged ?? null;
+  const cells = classifyCells({ chunkCount: view.chunkCount, changed: view.changed, diverged });
+  const counts = countKinds(cells);
+  const { columns } = gridShape(view.chunkCount);
+  const legend: Array<[CellKind, string, number]> = diverged
+    ? [
+        ['shared', 'same in both branches', counts.shared],
+        ['diverged', 'differs between branches', counts.diverged + counts['diverged-changed']],
+        ['changed', `changed in step ${view.step}`, counts.changed + counts['diverged-changed']],
+      ]
+    : [
+        ['changed', `changed in step ${view.step}`, counts.changed],
+        ['unchanged', 'unchanged', counts.unchanged],
+      ];
+  return (
+    <div id="heatmap">
+      <div
+        className="grid gap-px rounded-md bg-zinc-950 p-1"
+        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+        role="img"
+        aria-label={`${view.chunkCount} chunks; ${view.changed.length} changed in step ${view.step}${diverged ? `; ${diverged.length} differ between branches` : ''}`}
+      >
+        {cells.map((kind, i) => (
+          <div key={i} data-kind={kind} className={`aspect-square ${CELL_STYLE[kind]} ${kind === 'diverged-changed' ? 'ring-1 ring-violet-300' : ''}`} title={`chunk ${i} (offset ${i * chunkSize}): ${kind}`} />
+        ))}
+      </div>
+      <ul className="mt-3 flex flex-wrap gap-4 text-xs text-zinc-400">
+        {legend.map(([kind, text, count]) => (
+          <li key={kind} className="flex items-center gap-1.5">
+            <span className={`inline-block h-3 w-3 rounded-sm ${CELL_STYLE[kind]}`} />
+            {text}: <span className="font-mono text-zinc-200">{int(count)}</span>
+          </li>
+        ))}
+      </ul>
+      {view.comparison && (
+        <p className="mt-2 text-xs text-zinc-500">
+          Branch comparison uses each branch's latest snapshot (strategy 0 at step {view.comparison.leftStep}, strategy 1 at step {view.comparison.rightStep}); the change marker shows {view.branch} step {view.step}.
+        </p>
+      )}
+    </div>
+  );
+}

@@ -218,7 +218,14 @@ All three end with a state-hash comparison against the uninterrupted run.
 └─────────────────────────────────────────────────────────────┘
 ```
 
-A second view, Benchmark, runs the sweep. A short guided path executes the real operations in sequence for the video.
+~~A second view, Benchmark, runs the sweep.~~ Cut on Dec 2 (author): the recovery race repeats each strategy (default 5) and shows the median and range instead. A short guided path executes the real operations in sequence for the video.
+
+**As built (Tasks 9–12, Dec 2):**
+- The UI drives a run one Worker call per step, so Pause only stops issuing calls. A single long `run()` call inside the Worker did not see a pause message until it finished (measured in headless Chrome: pause clicked at 5 ms, run still finished all 13 steps).
+- Timeline cells show, per step: guest compute, changed chunks and changed bytes (changed chunks × 4 KiB). Step 1 has no previous snapshot, so it shows the bytes it stored instead. The inspector adds capture time and mode, new stored bytes, manifest bytes and chunks hashed. Nothing is summarized as "small".
+- The race is run against the crashed run's surviving storage: cold restart (fresh runtime, steps 1..N, answers served from the recorded log, so the measured time is compute and capture only), journal replay (fresh runtime, log with hash checks) and restore (instantiate + full write). n per strategy is chosen in the UI (default 5), one warm-up pass is discarded, the order rotates each pass, every sample ends with a memory-hash check against snapshot N. The LLM wait, tokens and cost a real cold restart would re-spend are shown as derived from the recorded latency, usage and reported cost.
+- Measured on the default path: the two fork branches end with 4 of 2,048 chunks different (I/O buffer, config, state block and summaries; both strategies process the same text into the same term table, only ranking and prompts differ). The heatmap shows that as it is.
+- `npm run check:ui` builds the production bundle and walks this path in headless Chrome with a clean profile, failing on any console error.
 
 ## Benchmark protocol
 

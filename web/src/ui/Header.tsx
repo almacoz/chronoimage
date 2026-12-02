@@ -1,0 +1,67 @@
+import type { AppState } from '../runtime/api.js';
+import { WORK_FACTOR_CHOICES } from './constants.js';
+import { shortHash } from './format.js';
+import { Notice } from './Panel.js';
+
+export function Header({ state, disabled, onLive, onWorkFactor }: {
+  state: AppState | null;
+  disabled: boolean;
+  onLive: (on: boolean) => void;
+  onWorkFactor: (value: number) => void;
+}) {
+  const main = state?.branches[0];
+  const label = main?.run.label ?? state?.mode ?? 'recorded';
+  return (
+    <header className="border-b border-zinc-800 bg-zinc-950/80 backdrop-blur">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-zinc-50">ChronoImage</h1>
+          <p className="text-sm text-zinc-400">A WebAssembly agent whose whole memory is snapshotted after every step.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <span
+            id="run-label"
+            className={`rounded-full border px-3 py-1 font-mono text-xs font-semibold tracking-widest ${label === 'live' ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-300' : 'border-amber-500/60 bg-amber-950/50 text-amber-300'}`}
+            title="Live only if every LLM answer in this run came from the provider; otherwise Recorded."
+          >
+            {label === 'live' ? 'LIVE' : 'RECORDED'}
+          </span>
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input
+              id="live-toggle"
+              type="checkbox"
+              className="h-4 w-4 accent-emerald-500"
+              checked={state?.mode === 'live'}
+              disabled={disabled || !state?.liveAvailable}
+              onChange={e => onLive(e.target.checked)}
+            />
+            Live LLM
+          </label>
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            Work factor
+            <select
+              id="work-factor"
+              className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-sm text-zinc-100"
+              value={state?.workFactor ?? 500}
+              disabled={disabled}
+              onChange={e => onWorkFactor(Number(e.target.value))}
+            >
+              {WORK_FACTOR_CHOICES.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </label>
+          {state && <span className="font-mono text-xs text-zinc-500" title={`Guest module SHA-256 ${state.moduleHash}`}>module {shortHash(state.moduleHash)}</span>}
+        </div>
+      </div>
+      {state && (state.mode === 'recorded' && state.recordedLimitation || state.fallbackReason) && (
+        <div className="mx-auto max-w-7xl space-y-2 px-6 pb-4">
+          {state.mode === 'recorded' && state.recordedLimitation && (
+            <Notice tone="warn" id="needs-live"><strong>Needs Live.</strong> {state.recordedLimitation}</Notice>
+          )}
+          {state.fallbackReason && (
+            <Notice tone="warn" id="fallback">Switched to Recorded: {state.fallbackReason}</Notice>
+          )}
+        </div>
+      )}
+    </header>
+  );
+}
