@@ -163,7 +163,7 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen bg-canvas text-body"
+      className="ci-canvas min-h-screen bg-canvas text-body"
       onDragOver={e => { e.preventDefault(); setDragging(true); }}
       onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false); }}
       onDrop={onDrop}
@@ -216,7 +216,7 @@ export default function App() {
                         type="button"
                         data-branch-tab={b.id}
                         onClick={() => { setSelectedBranch(b.id); setSelectedStep(null); }}
-                        className={`rounded-md px-3 py-1 text-sm ${b.id === branch.id ? 'bg-raised-strong text-title' : 'text-muted hover:text-body'}`}
+                        className={`rounded-md px-3 py-1 text-sm ${b.id === branch.id ? 'ci-selected bg-raised-strong text-title' : 'text-muted hover:text-body'}`}
                       >
                         {BRANCH_LABEL[b.id]}{b.id !== 'main' && ` · strategy ${b.strategy}`} <span className="font-mono text-xs text-faint">· {b.status}</span>
                       </button>
@@ -301,7 +301,7 @@ export default function App() {
               </div>
             </div>
 
-            <footer className="space-y-1 border-t border-line pt-4 pb-8 text-xs text-faint" id="limits">
+            <footer className="ci-footer space-y-1 border-t border-line pt-4 pb-8 text-xs text-faint" id="limits">
               <p>Limits: snapshots are taken only at step boundaries; a snapshot or image restores only into the same agent module ({state.moduleHash.slice(0, 8)}…); the snapshot store and the effect log live in this tab's memory and are lost on reload unless saved as an image.</p>
               <p>
                 Recorded mode serves real answers captured once from the live provider ({state.fixtures.entries} answers{state.fixtures.recordedAt ? `, recorded ${state.fixtures.recordedAt.slice(0, 10)}` : ''}). Every number on this page is measured in this browser,

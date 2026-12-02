@@ -8,10 +8,10 @@ export function Panel({ title, subtitle, actions, children, id }: {
   id?: string;
 }) {
   return (
-    <section id={id} className="rounded-xl border border-line bg-panel/60 p-5">
-      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+    <section id={id} className="ci-panel rounded-xl border border-line bg-panel/60 p-5">
+      <header className="ci-titlebar mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold tracking-wide text-strong uppercase">{title}</h2>
+          <h2 className="ci-title text-sm font-semibold tracking-wide text-strong uppercase">{title}</h2>
           {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -41,7 +41,7 @@ export function Button({ children, onClick, disabled, variant = 'default', title
       title={title}
       onClick={onClick}
       disabled={disabled}
-      className={`rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${styles}`}
+      className={`ci-button ci-button-${variant} rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${styles}`}
     >
       {children}
     </button>
@@ -54,7 +54,7 @@ export function Notice({ tone = 'info', children, id }: { tone?: 'info' | 'warn'
     warn: 'border-warn-600/50 bg-warn-950/40 text-warn-200',
     error: 'border-danger-600/60 bg-danger-950/50 text-danger-200',
   }[tone];
-  return <div id={id} role={tone === 'error' ? 'alert' : 'status'} className={`rounded-md border px-3 py-2 text-sm ${styles}`}>{children}</div>;
+  return <div id={id} role={tone === 'error' ? 'alert' : 'status'} className={`ci-tone ci-tone-${tone === 'error' ? 'danger' : tone} rounded-md border px-3 py-2 text-sm ${styles}`}>{children}</div>;
 }
 
 export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {

@@ -88,7 +88,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
                   <td className="py-2 font-mono text-strong">{ms(s.medianMs, 2)}</td>
                   <td className="py-2 font-mono text-muted">{range(s.minMs, s.maxMs, v => ms(v, 2))}</td>
                   <td className="py-2 font-mono text-muted">{s.computeMedianMs === null ? '—' : ms(s.computeMedianMs, 1)}</td>
-                  <td className={`py-2 font-mono ${s.hashFailed ? 'text-danger-300' : 'text-ok-300'}`}>{s.hashOk}/{s.n} match</td>
+                  <td className={`py-2 font-mono ${s.hashFailed ? 'ci-mark-danger text-danger-300' : 'text-ok-300'}`}>{s.hashOk}/{s.n} match</td>
                   <td className="py-2">
                     <div className="h-2 rounded-bar bg-raised">
                       <div className={`h-2 rounded-bar ${s.strategy === 'restore' ? 'bg-ok-400' : 'bg-meter'}`} style={{ width: `${maxMedian ? Math.max(0.5, (s.medianMs / maxMedian) * 100) : 0}%` }} />

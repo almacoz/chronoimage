@@ -5,6 +5,10 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ChronoImage</title>
+    <script>
+      // Theme before first paint: ?theme=smalltalk selects the Smalltalk-80 homage; anything else is the default.
+      if (new URLSearchParams(location.search).get('theme') === 'smalltalk') document.documentElement.dataset.theme = 'smalltalk';
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -15,7 +15,7 @@ export function Transcript({ entries }: { entries: TranscriptEntry[] }) {
       {entries.map(entry => {
         const { text, tone } = describeEntry(entry);
         return (
-          <li key={entry.seq} className={tone === 'error' ? 'text-danger-300' : tone === 'event' ? 'text-accent-200' : 'text-muted'}>
+          <li key={entry.seq} className={tone === 'error' ? 'ci-mark-danger text-danger-300' : tone === 'event' ? 'ci-mark-event text-accent-200' : 'text-muted'}>
             <span className="text-ghost">{(entry.at / 1000).toFixed(1).padStart(6)}s </span>{text}
           </li>
         );

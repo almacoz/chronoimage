@@ -18,7 +18,7 @@ export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }
       {steps.map((step, i) => {
         const active = i === current;
         return (
-          <li key={step.id} data-demo-step={step.id} className={`rounded-lg border p-3 ${step.done ? 'border-ok-700/50 bg-ok-950/20' : active ? 'border-accent-500/60 bg-accent-950/30' : 'border-line bg-panel/40'}`}>
+          <li key={step.id} data-demo-step={step.id} className={`rounded-lg border p-3 ${step.done ? 'ci-tone-ok border-ok-700/50 bg-ok-950/20' : active ? 'ci-selected border-accent-500/60 bg-accent-950/30' : 'border-line bg-panel/40'}`}>
             <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-muted">
               <span className={`flex h-5 w-5 items-center justify-center rounded-pill font-mono ${step.done ? 'bg-ok-600 text-on-fill' : active ? 'bg-accent-600 text-on-fill' : 'bg-raised'}`}>{step.done ? '✓' : i + 1}</span>
               {step.title}

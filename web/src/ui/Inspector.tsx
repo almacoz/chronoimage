@@ -38,8 +38,8 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
               <tr className="text-left text-xs text-faint">
                 <th className="py-1 font-normal">#</th>
                 <th className="py-1 font-normal">term</th>
-                <th className={`py-1 text-right font-normal ${rankLabel === 'degree' ? 'text-accent-300' : ''}`}>degree</th>
-                <th className={`py-1 text-right font-normal ${rankLabel === 'score' ? 'text-accent-300' : ''}`}>score</th>
+                <th className={`py-1 text-right font-normal ${rankLabel === 'degree' ? 'ci-key text-accent-300' : ''}`}>degree</th>
+                <th className={`py-1 text-right font-normal ${rankLabel === 'score' ? 'ci-key text-accent-300' : ''}`}>score</th>
               </tr>
             </thead>
             <tbody className="font-mono">
@@ -67,7 +67,7 @@ export function Inspector({ view, chunkSize, chunkCount, editStrategy, onEditStr
                   Branch B strategy when forking here
                   <select
                     id="edit-strategy"
-                    className={`rounded-md border px-2 py-1 font-mono text-sm ${modified ? 'border-warn-500 bg-warn-950/40 text-warn-200' : 'border-line-strong bg-panel text-strong'}`}
+                    className={`rounded-md border px-2 py-1 font-mono text-sm ${modified ? 'ci-tone-warn border-warn-500 bg-warn-950/40 text-warn-200' : 'border-line-strong bg-panel text-strong'}`}
                     value={editStrategy}
                     onChange={e => onEditStrategy(Number(e.target.value))}
                   >

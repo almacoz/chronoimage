@@ -2,6 +2,7 @@ import type { AppState } from '../runtime/api.js';
 import { WORK_FACTOR_CHOICES } from './constants.js';
 import { shortHash } from './format.js';
 import { Notice } from './Panel.js';
+import { ThemeToggle } from './ThemeToggle.js';
 
 export function Header({ state, disabled, onLive, onWorkFactor }: {
   state: AppState | null;
@@ -12,7 +13,7 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
   const main = state?.branches[0];
   const label = main?.run.label ?? state?.mode ?? 'recorded';
   return (
-    <header className="border-b border-line bg-canvas/80 backdrop-blur">
+    <header className="ci-menubar border-b border-line bg-canvas/80 backdrop-blur">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-title">ChronoImage</h1>
@@ -21,7 +22,7 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
         <div className="flex flex-wrap items-center gap-4">
           <span
             id="run-label"
-            className={`rounded-pill border px-3 py-1 font-mono text-xs font-semibold tracking-widest ${label === 'live' ? 'border-ok-500/60 bg-ok-950/60 text-ok-300' : 'border-warn-500/60 bg-warn-950/50 text-warn-300'}`}
+            className={`ci-badge rounded-pill border px-3 py-1 font-mono text-xs font-semibold tracking-widest ${label === 'live' ? 'border-ok-500/60 bg-ok-950/60 text-ok-300' : 'border-warn-500/60 bg-warn-950/50 text-warn-300'}`}
             title="Live only if every LLM answer in this run came from the provider; otherwise Recorded."
           >
             {label === 'live' ? 'LIVE' : 'RECORDED'}
@@ -50,6 +51,7 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
             </select>
           </label>
           {state && <span className="font-mono text-xs text-faint" title={`Guest module SHA-256 ${state.moduleHash}`}>module {shortHash(state.moduleHash)}</span>}
+          <ThemeToggle />
         </div>
       </div>
       {state && (state.mode === 'recorded' && state.recordedLimitation || state.fallbackReason || state.liveUnavailableReason) && (

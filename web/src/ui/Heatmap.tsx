@@ -3,11 +3,11 @@ import { int } from './format.js';
 import { classifyCells, countKinds, gridShape, type CellKind } from './heatmapCells.js';
 
 const CELL_STYLE: Record<CellKind, string> = {
-  unchanged: 'bg-cell-unchanged',
-  changed: 'bg-cell-changed',
-  shared: 'bg-cell-shared',
-  diverged: 'bg-cell-diverged',
-  'diverged-changed': 'bg-cell-diverged-changed',
+  unchanged: 'ci-cell ci-cell-unchanged bg-cell-unchanged',
+  changed: 'ci-cell ci-cell-changed bg-cell-changed',
+  shared: 'ci-cell ci-cell-shared bg-cell-shared',
+  diverged: 'ci-cell ci-cell-diverged bg-cell-diverged',
+  'diverged-changed': 'ci-cell ci-cell-diverged-changed bg-cell-diverged-changed',
 };
 
 /** One cell per 4 KiB chunk (Requirement 6.1), from snapshot manifests (6.3). */
@@ -30,7 +30,7 @@ export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSi
   return (
     <div id="heatmap">
       <div
-        className="grid gap-px rounded-md bg-cell-grid p-1"
+        className="ci-cell-grid grid gap-px rounded-md bg-cell-grid p-1"
         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
         role="img"
         aria-label={`${view.chunkCount} chunks; ${view.changed.length} changed in step ${view.step}${diverged ? `; ${diverged.length} differ between branches` : ''}`}

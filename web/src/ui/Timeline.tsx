@@ -27,7 +27,7 @@ export function Timeline({ branch, chunkSize, selected, forkStep, crashStep, onS
                 disabled={!captured}
                 onClick={() => onSelect(step)}
                 className={`relative w-full rounded-md border px-1 py-2 text-left transition-colors disabled:cursor-default ${
-                  isSelected ? 'border-accent-400 bg-accent-950/60' : captured ? 'border-line-strong bg-raised/70 hover:border-line-hover' : 'border-line bg-panel/40'
+                  isSelected ? 'ci-selected border-accent-400 bg-accent-950/60' : captured ? 'border-line-strong bg-raised/70 hover:border-line-hover' : 'border-line bg-panel/40'
                 }`}
                 title={(step === TOTAL_STEPS ? 'Final answer stored. ' : '') + (record ? `Step ${step}: compute ${ms(record.computeMs)}, capture ${ms(record.capture.captureTimeMs)}, ${record.capture.dirtyChunkCount} chunks changed` : `Step ${step}: not run yet`)}
               >
