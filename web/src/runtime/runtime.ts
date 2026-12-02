@@ -390,7 +390,7 @@ export class Runtime {
       seq: entry.seq,
       origin: entry.origin,
       model: entry.model,
-      usage: { ...entry.usage },
+      usage: entry.usage ? { ...entry.usage } : null,
       latencyMs: entry.latencyMs,
       response: entry.response,
     };

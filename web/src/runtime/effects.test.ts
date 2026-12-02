@@ -135,6 +135,17 @@ describe('RecordedExecutor', () => {
     await expect(RecordedExecutor.fromFixtureSet({ formatVersion: 1, entries: [{ ...f, capturedAt: 'yesterday' }] })).rejects.toBeInstanceOf(IntegrityError);
   });
 
+  it('accepts usage null and serves it as null', async () => {
+    const f = { ...(await fixture('p', 'r')), usage: null };
+    const recorded = await RecordedExecutor.fromFixtureSet({ formatVersion: 1, entries: [f] });
+    expect((await recorded.execute({ prompt: 'p', hash: f.requestHash, seq: 0 })).usage).toBeNull();
+  });
+
+  it('rejects an empty recorded response', async () => {
+    const f = await fixture('p', '   ');
+    await expect(RecordedExecutor.fromFixtureSet({ formatVersion: 1, entries: [f] })).rejects.toBeInstanceOf(IntegrityError);
+  });
+
   it('rejects two different responses for one request at the same position', async () => {
     const a = await fixture('p', 'first');
     const b = await fixture('p', 'second');
@@ -154,7 +165,7 @@ describe('RecordedExecutor', () => {
 describe('LiveExecutor', () => {
   it('posts only the prompt and returns provider usage unchanged', async () => {
     const proxy = fakeFetch(() =>
-      json({ text: 'live answer', model: 'provider-model', usage: { input_tokens: 42, output_tokens: 9 } }),
+      json({ text: 'live answer', model: 'provider-model', usage: { inputTokens: 42, outputTokens: 9 } }),
     );
     let clock = 1000;
     const live = new LiveExecutor({ fetch: proxy.fetch, now: () => (clock += 250) });
@@ -186,6 +197,28 @@ describe('LiveExecutor', () => {
     expect((error as LiveUnavailableError).status).toBe(status);
   });
 
+  it('keeps usage null when the provider did not report it (never estimated)', async () => {
+    const live = new LiveExecutor({ fetch: fakeFetch(() => json({ text: 't', model: 'm', usage: null })).fetch });
+    const result = await live.execute({ prompt: 'p', hash: 'h', seq: 0 });
+    expect(result.usage).toBeNull();
+  });
+
+  it('rejects an empty text even if the proxy sent 200, so it never reaches the log', async () => {
+    const live = new LiveExecutor({ fetch: fakeFetch(() => json({ text: '  ', model: 'm', usage: null })).fetch });
+    await expect(live.execute({ prompt: 'p', hash: 'h', seq: 0 })).rejects.toBeInstanceOf(LiveUnavailableError);
+  });
+
+  it('surfaces the proxy error code and message', async () => {
+    const proxy = fakeFetch(() =>
+      json({ error: { code: 'truncated_completion', message: 'The model stopped at max_tokens (128)' } }, 502),
+    );
+    const error = (await new LiveExecutor({ fetch: proxy.fetch }).execute({ prompt: 'p', hash: 'h', seq: 0 }).catch(e => e)) as LiveUnavailableError;
+    expect(error).toBeInstanceOf(LiveUnavailableError);
+    expect(error.code).toBe('truncated_completion');
+    expect(error.status).toBe(502);
+    expect(error.message).toBe('Proxy returned HTTP 502 (truncated_completion): The model stopped at max_tokens (128)');
+  });
+
   it('treats network errors and malformed replies as live unavailable', async () => {
     const offline = new LiveExecutor({ fetch: fakeFetch(() => { throw new TypeError('Failed to fetch'); }).fetch });
     await expect(offline.execute({ prompt: 'p', hash: 'h', seq: 0 })).rejects.toBeInstanceOf(LiveUnavailableError);
@@ -209,7 +242,7 @@ describe('EffectRouter', () => {
   }
 
   it('starts in Recorded and does not call Live until toggled', async () => {
-    const proxy = fakeFetch(() => json({ text: 'live', model: 'm', usage: { input_tokens: 1, output_tokens: 1 } }));
+    const proxy = fakeFetch(() => json({ text: 'live', model: 'm', usage: { inputTokens: 1, outputTokens: 1 } }));
     const { router, hash } = await setup(new LiveExecutor({ fetch: proxy.fetch }));
     expect(router.mode).toBe('recorded');
     const result = await router.execute({ prompt: 'known prompt', hash: hash, seq: 0 });

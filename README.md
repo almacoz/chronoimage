@@ -25,7 +25,9 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 in Chrome, Edge, or Firefox (latest).
+Open http://localhost:5173 in Chrome, Edge, or Firefox (latest). The app needs a secure context (https or localhost) for Web Crypto.
+
+Live mode is optional. To use it locally, copy `.env.example` to `.env.local` at the repository root (it is gitignored) and set `LLM_API_KEY` and `LLM_MODEL`; `npm run dev` serves `/api/llm` from the same handler that runs on Vercel.
 
 **Note:** The in-memory snapshot store is lost on page reload. Use the Download button to save a `.chrono` image before closing.
 
@@ -65,8 +67,9 @@ Requires WebAssembly, Web Workers, CompressionStream, and performance.now.
 ## Dependencies
 
 - **Rust agent:** `#![no_std]`, integer-only arithmetic, no host imports
-- **Web:** Vite, React, TypeScript, Tailwind CSS, Comlink, @noble/hashes
-- **Tests:** Vitest, fast-check
+- **Web:** Vite, React, TypeScript, Tailwind CSS, Comlink; SHA-256 via the browser's Web Crypto API
+- **LLM (optional, Live mode only):** any OpenAI-compatible chat-completions provider through `api/llm.ts`; the deployment uses OpenRouter. The app works without it in Recorded mode.
+- **Tests:** Vitest, fast-check, @noble/hashes (reference SHA-256 in the capture-cost gate only)
 - **Corpus:** "Frankenstein; or, The Modern Prometheus" by Mary Shelley (1831 edition). Public domain. Digital edition by Standard Ebooks
 
 ---

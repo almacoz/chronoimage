@@ -34,11 +34,11 @@ function fakeProxy(options: { failFrom?: number; textFor?: (prompt: string, n: n
     calls.push(prompt);
     const n = calls.length;
     if (options.failFrom !== undefined && n >= options.failFrom) {
-      return new Response(JSON.stringify({ error: 'disabled' }), { status: 503 });
+      return new Response(JSON.stringify({ error: { code: 'disabled', message: 'test: disabled' } }), { status: 503 });
     }
     const text = options.textFor ? options.textFor(prompt, n) : `test summary for: ${prompt.slice(0, 40)}`;
     return new Response(
-      JSON.stringify({ text, model: TEST_MODEL, usage: { input_tokens: prompt.length, output_tokens: text.length } }),
+      JSON.stringify({ text, model: TEST_MODEL, usage: { inputTokens: prompt.length, outputTokens: text.length } }),
       { status: 200 },
     );
   }) as typeof fetch;
@@ -231,7 +231,7 @@ describe('Runtime against the real guest', () => {
     expect(runtime.mode).toBe('recorded');
     expect(proxy.calls).toHaveLength(4);
     expect(runtime.runLabel()).toEqual({ label: 'recorded', liveEffects: 3, recordedEffects: EFFECT_STEPS - 3 });
-    expect(events).toContainEqual({ type: 'mode', change: { mode: 'recorded', fallbackReason: 'Proxy returned HTTP 503' } });
+    expect(events).toContainEqual({ type: 'mode', change: { mode: 'recorded', fallbackReason: 'Proxy returned HTTP 503 (disabled): test: disabled' } });
     expect(await runtime.memoryHash()).toBe(await live.runtime.memoryHash());
   });
 

@@ -1,0 +1,281 @@
+/**
+ * LLM proxy: one OpenAI-compatible chat-completions client (OpenRouter by default).
+ * The browser sends { prompt }; the key never leaves this function.
+ *
+ * Environment (read only here; never logged, never returned):
+ *   LLM_API_KEY    provider key
+ *   LLM_BASE_URL   default https://openrouter.ai/api/v1
+ *   LLM_MODEL      model id, required, no default
+ *   LLM_DISABLED   kill switch: any value except empty, 0, false, no, off
+ *
+ * Response contract (consumed by web/src/runtime/effects.ts LiveExecutor):
+ *   200 { text, model, usage: { inputTokens, outputTokens } | null }
+ *       model = id reported by the provider; usage = provider-reported
+ *       prompt_tokens / completion_tokens, or null if the provider omitted them
+ *   4xx/5xx { error: { code: ProxyErrorCode, message } }
+ *
+ * Requirements: 8.1, 8.2, 8.6
+ */
+
+export const MAX_TOKENS = 128;
+export const MAX_REQUEST_BYTES = 2048;
+export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
+const UPSTREAM_TIMEOUT_MS = 25_000;
+const MAX_UPSTREAM_MESSAGE = 200;
+
+export interface ProxyEnv {
+  LLM_API_KEY?: string;
+  LLM_BASE_URL?: string;
+  LLM_MODEL?: string;
+  LLM_DISABLED?: string;
+}
+
+export type ProxyErrorCode =
+  | 'method_not_allowed'
+  | 'disabled'
+  | 'not_configured'
+  | 'request_too_large'
+  | 'bad_request'
+  | 'upstream_unreachable'
+  | 'upstream_timeout'
+  | 'upstream_credit_limit'
+  | 'upstream_rate_limited'
+  | 'upstream_error'
+  | 'upstream_bad_response'
+  | 'missing_content'
+  | 'empty_completion'
+  | 'truncated_completion'
+  | 'missing_model';
+
+export interface ProxySuccess {
+  text: string;
+  model: string;
+  usage: { inputTokens: number; outputTokens: number } | null;
+}
+
+export interface ProxyFailure {
+  error: { code: ProxyErrorCode; message: string };
+}
+
+class ProxyError extends Error {
+  readonly status: number;
+  readonly code: ProxyErrorCode;
+  constructor(status: number, code: ProxyErrorCode, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function isDisabled(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const normalized = value.trim().toLowerCase();
+  return !['', '0', 'false', 'no', 'off'].includes(normalized);
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function baseUrl(env: ProxyEnv): string {
+  const raw = (env.LLM_BASE_URL ?? '').trim() || DEFAULT_BASE_URL;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ProxyError(503, 'not_configured', 'LLM_BASE_URL is not a valid URL');
+  }
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) {
+    throw new ProxyError(503, 'not_configured', 'LLM_BASE_URL must use https');
+  }
+  return url.href.replace(/\/+$/, '');
+}
+
+/** Read at most `limit` bytes of the body; anything longer is rejected without buffering it all. */
+async function readBounded(request: Request, limit: number): Promise<Uint8Array> {
+  const declared = request.headers.get('content-length');
+  if (declared !== null && Number(declared) > limit) {
+    throw new ProxyError(413, 'request_too_large', `Request body exceeds ${limit} bytes`);
+  }
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      throw new ProxyError(413, 'request_too_large', `Request body exceeds ${limit} bytes`);
+    }
+    parts.push(value);
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    body.set(part, offset);
+    offset += part.byteLength;
+  }
+  return body;
+}
+
+async function readPrompt(request: Request): Promise<string> {
+  const bytes = await readBounded(request, MAX_REQUEST_BYTES);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new ProxyError(400, 'bad_request', 'Body must be UTF-8 JSON');
+  }
+  const prompt = (parsed as { prompt?: unknown } | null)?.prompt;
+  if (typeof prompt !== 'string' || prompt.trim().length === 0) {
+    throw new ProxyError(400, 'bad_request', 'Body must be { "prompt": non-empty string }');
+  }
+  return prompt;
+}
+
+function upstreamMessage(body: unknown): string {
+  const message = (body as { error?: { message?: unknown } } | null)?.error?.message;
+  return typeof message === 'string' ? `: ${message.slice(0, MAX_UPSTREAM_MESSAGE)}` : '';
+}
+
+function mapUpstreamStatus(status: number, body: unknown): ProxyError {
+  const detail = upstreamMessage(body);
+  if (status === 402) {
+    return new ProxyError(402, 'upstream_credit_limit', `Provider credit limit reached (HTTP 402)${detail}`);
+  }
+  if (status === 429) {
+    return new ProxyError(429, 'upstream_rate_limited', `Provider rate limit (HTTP 429)${detail}`);
+  }
+  if (status === 401 || status === 403) {
+    return new ProxyError(502, 'upstream_error', `Provider rejected the request (HTTP ${status}); check LLM_API_KEY${detail}`);
+  }
+  return new ProxyError(502, 'upstream_error', `Provider returned HTTP ${status}${detail}`);
+}
+
+interface ChatCompletion {
+  model?: unknown;
+  choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown } }>;
+  usage?: {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    completion_tokens_details?: { reasoning_tokens?: unknown };
+  };
+}
+
+function interpret(completion: ChatCompletion): ProxySuccess {
+  const choice = Array.isArray(completion.choices) ? completion.choices[0] : undefined;
+  if (!choice) throw new ProxyError(502, 'upstream_bad_response', 'Provider reply has no choices');
+
+  const usage = completion.usage;
+  const normalized =
+    usage && isCount(usage.prompt_tokens) && isCount(usage.completion_tokens)
+      ? { inputTokens: usage.prompt_tokens, outputTokens: usage.completion_tokens }
+      : null;
+
+  if (choice.finish_reason === 'length') {
+    const reasoning = usage?.completion_tokens_details?.reasoning_tokens;
+    const spent = isCount(reasoning) && normalized
+      ? ` The provider reports ${reasoning} of ${normalized.outputTokens} completion tokens as reasoning.`
+      : '';
+    throw new ProxyError(
+      502,
+      'truncated_completion',
+      `The model stopped at max_tokens (${MAX_TOKENS}) before finishing (finish_reason "length").${spent} ` +
+        'Reasoning models can spend the whole budget before answering; choose a model that answers directly.',
+    );
+  }
+
+  const content = choice.message?.content;
+  if (typeof content !== 'string') {
+    throw new ProxyError(502, 'missing_content', 'Provider reply has no text content');
+  }
+  if (content.trim().length === 0) {
+    throw new ProxyError(502, 'empty_completion', 'Provider returned an empty completion');
+  }
+  if (typeof completion.model !== 'string' || completion.model.length === 0) {
+    throw new ProxyError(502, 'missing_model', 'Provider reply does not say which model answered');
+  }
+  return { text: content, model: completion.model, usage: normalized };
+}
+
+async function complete(env: ProxyEnv, prompt: string, fetchImpl: typeof fetch): Promise<ProxySuccess> {
+  const key = env.LLM_API_KEY?.trim();
+  const model = env.LLM_MODEL?.trim();
+  if (!key || !model) {
+    throw new ProxyError(503, 'not_configured', 'Live LLM is not configured on this deployment');
+  }
+  const url = `${baseUrl(env)}/chat/completions`;
+
+  let reply: Response;
+  try {
+    reply = await fetchImpl(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        max_tokens: MAX_TOKENS,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new ProxyError(504, 'upstream_timeout', `Provider did not answer within ${UPSTREAM_TIMEOUT_MS} ms`);
+    }
+    throw new ProxyError(502, 'upstream_unreachable', 'Provider unreachable');
+  }
+
+  let body: unknown = null;
+  try {
+    body = await reply.json();
+  } catch {
+    body = null;
+  }
+  if (!reply.ok) throw mapUpstreamStatus(reply.status, body);
+  if (body === null || typeof body !== 'object') {
+    throw new ProxyError(502, 'upstream_bad_response', 'Provider reply is not JSON');
+  }
+  return interpret(body as ChatCompletion);
+}
+
+/** Remove every occurrence of the key from an outgoing body, whatever produced it. */
+function redact(text: string, key: string | undefined): string {
+  const secret = key?.trim();
+  if (!secret || secret.length < 8) return text;
+  return text.split(secret).join('[redacted]');
+}
+
+function respond(status: number, payload: ProxySuccess | ProxyFailure, env: ProxyEnv): Response {
+  return new Response(redact(JSON.stringify(payload), env.LLM_API_KEY), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+/** Pure handler: everything external (env, upstream fetch) is passed in. */
+export async function handleLlm(request: Request, env: ProxyEnv, fetchImpl: typeof fetch = fetch): Promise<Response> {
+  try {
+    if (request.method !== 'POST') {
+      throw new ProxyError(405, 'method_not_allowed', 'Use POST');
+    }
+    if (isDisabled(env.LLM_DISABLED)) {
+      throw new ProxyError(503, 'disabled', 'Live LLM is switched off on this deployment (LLM_DISABLED)');
+    }
+    const prompt = await readPrompt(request);
+    return respond(200, await complete(env, prompt, fetchImpl), env);
+  } catch (error) {
+    if (error instanceof ProxyError) {
+      return respond(error.status, { error: { code: error.code, message: error.message } }, env);
+    }
+    return respond(500, { error: { code: 'upstream_error', message: 'Unexpected proxy error' } }, env);
+  }
+}
+
+/** Vercel Function entry (Web handler). */
+export function POST(request: Request): Promise<Response> {
+  return handleLlm(request, process.env as ProxyEnv);
+}

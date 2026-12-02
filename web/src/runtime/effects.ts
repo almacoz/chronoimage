@@ -17,8 +17,12 @@ export interface Usage {
 /** Result of fulfilling one `llm` effect. */
 export interface EffectResult {
   response: string;
-  /** Provider-reported usage (recorded entries carry the usage of the original live call). */
-  usage: Usage;
+  /**
+   * Provider-reported usage (recorded entries carry the usage of the original
+   * live call). null when the provider did not report it; shown as "n/a",
+   * never estimated.
+   */
+  usage: Usage | null;
   /** Provider round trip as measured when the response was obtained live. */
   latencyMs: number;
   origin: Origin;
@@ -46,7 +50,7 @@ export interface FixtureEntry {
   requestHash: string;
   prompt: string;
   response: string;
-  usage: Usage;
+  usage: Usage | null;
   latencyMs: number;
   model: string;
   capturedAt: string;
@@ -79,13 +83,16 @@ export class LiveRequiredError extends Error {
   }
 }
 
-/** The live path failed (proxy unreachable, disabled, limited, malformed reply). */
+/** The live path failed (proxy unreachable, disabled, limited, malformed or unusable reply). */
 export class LiveUnavailableError extends Error {
   readonly status: number | null;
-  constructor(reason: string, status: number | null = null) {
+  /** Proxy error code (api/llm.ts ProxyErrorCode) when the proxy sent one. */
+  readonly code: string | null;
+  constructor(reason: string, status: number | null = null, code: string | null = null) {
     super(reason);
     this.name = 'LiveUnavailable';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -108,6 +115,10 @@ function isUsage(value: unknown): value is Usage {
   if (typeof value !== 'object' || value === null) return false;
   const usage = value as Record<string, unknown>;
   return isNonNegativeInteger(usage.inputTokens) && isNonNegativeInteger(usage.outputTokens);
+}
+
+function copyUsage(usage: Usage | null): Usage | null {
+  return usage ? { ...usage } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -136,7 +147,8 @@ export class EffectLog {
     if (entry.seq !== this.entries.length) {
       throw new IntegrityError(`Log entry seq ${entry.seq} does not follow ${this.entries.length - 1}`);
     }
-    this.entries.push(Object.freeze({ ...entry, usage: Object.freeze({ ...entry.usage }) }));
+    const usage = entry.usage ? Object.freeze({ ...entry.usage }) : null;
+    this.entries.push(Object.freeze({ ...entry, usage }));
   }
 
   /** New log holding entries [0, cursor). Used when a branch takes its own suffix. */
@@ -148,7 +160,7 @@ export class EffectLog {
   }
 
   toArray(): LogEntry[] {
-    return this.entries.map(entry => ({ ...entry, usage: { ...entry.usage } }));
+    return this.entries.map(entry => ({ ...entry, usage: copyUsage(entry.usage) }));
   }
 }
 
@@ -191,13 +203,18 @@ export class RecordedExecutor implements EffectExecutor {
       if (typeof entry.prompt !== 'string' || typeof entry.response !== 'string') {
         throw new IntegrityError(`${where}: prompt and response must be strings`);
       }
+      if (entry.response.trim().length === 0) {
+        throw new IntegrityError(`${where}: empty response`);
+      }
       if (typeof entry.model !== 'string' || entry.model.length === 0) {
         throw new IntegrityError(`${where}: missing model id`);
       }
       if (typeof entry.capturedAt !== 'string' || Number.isNaN(Date.parse(entry.capturedAt))) {
         throw new IntegrityError(`${where}: missing or invalid capture date`);
       }
-      if (!isUsage(entry.usage)) throw new IntegrityError(`${where}: invalid usage`);
+      if (entry.usage !== null && !isUsage(entry.usage)) {
+        throw new IntegrityError(`${where}: usage must be null or { inputTokens, outputTokens }`);
+      }
       if (typeof entry.latencyMs !== 'number' || !(entry.latencyMs >= 0)) {
         throw new IntegrityError(`${where}: invalid latency`);
       }
@@ -210,7 +227,7 @@ export class RecordedExecutor implements EffectExecutor {
       if (existing && existing.response !== entry.response) {
         throw new IntegrityError(`${where}: two different responses recorded for one request at seq ${entry.seq}`);
       }
-      if (!existing) byHash.set(key, { ...entry, usage: { ...entry.usage } });
+      if (!existing) byHash.set(key, { ...entry, usage: copyUsage(entry.usage) });
     }
     return new RecordedExecutor(byHash);
   }
@@ -228,7 +245,7 @@ export class RecordedExecutor implements EffectExecutor {
     if (!fixture) throw new LiveRequiredError(request.hash);
     return {
       response: fixture.response,
-      usage: { ...fixture.usage },
+      usage: copyUsage(fixture.usage),
       latencyMs: fixture.latencyMs,
       origin: 'recorded',
       model: fixture.model,
@@ -247,10 +264,13 @@ export interface LiveExecutorOptions {
 }
 
 /**
- * Proxy contract (implemented in Task 7, api/llm.ts):
+ * Proxy contract (api/llm.ts):
  *   request  POST { prompt: string }
- *   response 200  { text: string, model: string, usage: { input_tokens: number, output_tokens: number } }
- *   any other status (503 kill switch, 429 limited, 413 too large, ...) means live is unavailable.
+ *   response 200  { text: string, model: string, usage: { inputTokens, outputTokens } | null }
+ *   other    { error: { code, message } } with 4xx/5xx; any of these, a network
+ *            error or a malformed body means live is unavailable, and the
+ *            proxy's message becomes the fallback reason.
+ * An empty text is rejected here too, so it can never reach the log.
  */
 export class LiveExecutor implements EffectExecutor {
   private readonly endpoint: string;
@@ -278,30 +298,36 @@ export class LiveExecutor implements EffectExecutor {
     } catch (error) {
       throw new LiveUnavailableError(`Proxy unreachable: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (!reply.ok) {
-      throw new LiveUnavailableError(`Proxy returned HTTP ${reply.status}`, reply.status);
-    }
     let body: unknown;
     try {
       body = await reply.json();
     } catch {
-      throw new LiveUnavailableError('Proxy returned a body that is not JSON', reply.status);
+      throw new LiveUnavailableError(`Proxy returned HTTP ${reply.status} with a body that is not JSON`, reply.status);
+    }
+    if (!reply.ok) {
+      const error = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+      const code = typeof error?.code === 'string' ? error.code : null;
+      const message = typeof error?.message === 'string' ? error.message : null;
+      const reason = message
+        ? `Proxy returned HTTP ${reply.status} (${code ?? 'error'}): ${message}`
+        : `Proxy returned HTTP ${reply.status}`;
+      throw new LiveUnavailableError(reason, reply.status, code);
     }
     const latencyMs = this.now() - start;
 
-    const data = body as { text?: unknown; model?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown } };
-    if (
-      typeof data.text !== 'string' ||
-      typeof data.model !== 'string' ||
-      data.model.length === 0 ||
-      !isNonNegativeInteger(data.usage?.input_tokens) ||
-      !isNonNegativeInteger(data.usage?.output_tokens)
-    ) {
-      throw new LiveUnavailableError('Proxy reply is missing text, model or usage', reply.status);
+    const data = body as { text?: unknown; model?: unknown; usage?: unknown };
+    if (typeof data.text !== 'string' || data.text.trim().length === 0) {
+      throw new LiveUnavailableError('Proxy reply has no text', reply.status);
+    }
+    if (typeof data.model !== 'string' || data.model.length === 0) {
+      throw new LiveUnavailableError('Proxy reply does not name the model', reply.status);
+    }
+    if (data.usage !== null && !isUsage(data.usage)) {
+      throw new LiveUnavailableError('Proxy reply has malformed usage', reply.status);
     }
     return {
       response: data.text,
-      usage: { inputTokens: data.usage.input_tokens, outputTokens: data.usage.output_tokens },
+      usage: copyUsage(data.usage),
       latencyMs,
       origin: 'live',
       model: data.model,
