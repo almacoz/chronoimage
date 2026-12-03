@@ -9,6 +9,7 @@ import { DemoBar, GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
 import { Help } from './ui/Help.js';
 import { applyLang, initialLang, LangContext, type Lang } from './ui/i18n.js';
 import { Header } from './ui/Header.js';
+import { AutosaveBar } from './ui/AutosavePanel.js';
 import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel, type SavedImage } from './ui/ImagePanel.js';
 import { Inspector } from './ui/Inspector.js';
@@ -66,7 +67,7 @@ const en = {
   },
   image: { title: 'Image', subtitle: 'Save a snapshot as a portable file, or resume from one in any window.' },
   transcript: { title: 'Transcript', subtitle: 'What happened in this session, in order, as measured.' },
-  limits: (module: string) => `Limits: snapshots are taken only at step boundaries; a snapshot or image restores only into the same agent module (${module}…); the snapshot store and the effect log live in this tab's memory and are lost on reload unless saved as an image.`,
+  limits: (module: string) => `Limits: snapshots are taken only at step boundaries; a snapshot or image restores only into the same agent module (${module}…); the snapshot store and the effect log live in this tab's memory; after a reload only the main branch's latest step survives (autosaved in this browser), and forks are not autosaved. Save an image to keep more.`,
   recorded: (n: number, date: string | null) => `Recorded mode serves real answers captured once from the live provider (${n} answers${date ? `, recorded ${date}` : ''}). Every number on this page is measured in this browser, reported by the provider, or labeled as derived from recorded values.`,
   credit: 'After Smalltalk-80 (Xerox PARC, 1980), whose image kept a whole running system in one file that could be saved and resumed; its Inspector, Transcript and notifier name the panels here. ChronoImage revives the image for one WebAssembly agent; it does not revive the language, the live object system or the windowed environment.',
 };
@@ -74,7 +75,7 @@ const STATUS_ES: Record<string, string> = { ready: 'lista', running: 'corriendo'
 const BUSY_ES: Record<string, string> = {
   'Loading the agent': 'Cargando el agente', Running: 'Ejecutando', Crashing: 'Provocando el fallo', Racing: 'Compitiendo', Restoring: 'Restaurando',
   Forking: 'Bifurcando', 'Running both branches': 'Ejecutando ambas ramas', 'Saving the image': 'Guardando la imagen', 'Starting a new run': 'Iniciando una nueva ejecución',
-  'Verifying the image': 'Verificando la imagen', 'Switching mode': 'Cambiando de modo', Stepping: 'Avanzando un paso',
+  'Verifying the image': 'Verificando la imagen', 'Resuming the saved run': 'Reanudando la ejecución guardada', 'Clearing the saved state': 'Borrando el estado guardado', 'Switching mode': 'Cambiando de modo', Stepping: 'Avanzando un paso',
 };
 const es: typeof en = {
   branch: { main: 'Ejecución principal', 'fork-a': 'Rama A', 'fork-b': 'Rama B' },
@@ -121,7 +122,7 @@ const es: typeof en = {
   },
   image: { title: 'Imagen', subtitle: 'Guarda un snapshot como archivo portable, o reanuda desde uno en cualquier ventana.' },
   transcript: { title: 'Transcript', subtitle: 'Lo que pasó en esta sesión, en orden, tal como se midió.' },
-  limits: (module: string) => `Límites: los snapshots se toman solo entre pasos; un snapshot o una imagen solo se restaura en el mismo módulo del agente (${module}…); el almacén de snapshots y el registro de efectos viven en la memoria de esta pestaña y se pierden al recargar, salvo que se guarden como imagen.`,
+  limits: (module: string) => `Límites: los snapshots se toman solo entre pasos; un snapshot o una imagen solo se restaura en el mismo módulo del agente (${module}…); el almacén de snapshots y el registro de efectos viven en la memoria de esta pestaña; tras recargar solo sobrevive el último paso de la rama principal (autoguardado en este navegador) y las bifurcaciones no se autoguardan. Guarda una imagen para conservar más.`,
   recorded: (n: number, date: string | null) => `El modo Grabado sirve respuestas reales capturadas una vez del proveedor en vivo (${n} respuestas${date ? `, grabadas el ${date}` : ''}). Cada número de esta página se midió en este navegador, lo informó el proveedor o está marcado como derivado de valores grabados.`,
   credit: 'Inspirado en Smalltalk-80 (Xerox PARC, 1980), cuya imagen guardaba un sistema completo en ejecución en un archivo que se podía guardar y reanudar; su Inspector, su Transcript y su notifier dan nombre a los paneles. ChronoImage revive la imagen para un agente WebAssembly; no revive el lenguaje, el sistema de objetos vivos ni el entorno de ventanas.',
 };
@@ -243,6 +244,15 @@ export default function App() {
   const newRun = (workFactor?: number) => {
     resetView();
     return call('Starting a new run', api => api.boot(workFactor === undefined ? undefined : { workFactor }));
+  };
+  // Resume what the browser saved. Only on the user's click. The view is reset only if it worked,
+  // so a refused image leaves the current session (race table, selection) as it was.
+  const resumeSaved = async () => {
+    const result = await call('Resuming the saved run', api => api.resumeAutosave());
+    if (result && result.autosave.status.kind === 'idle' && result.autosave.resumed) {
+      resetView();
+      setSelectedStep(result.autosave.resumed.step);
+    }
   };
   const importFile = (file: File) => {
     resetView();
@@ -373,6 +383,12 @@ export default function App() {
 
         {state && main && branch && (
           <>
+            <AutosaveBar
+              autosave={state.autosave}
+              busy={busyAction}
+              onResume={() => void resumeSaved()}
+              onClear={() => void call('Clearing the saved state', api => api.clearAutosave())}
+            />
             <Panel title={c.guided.title} subtitle={c.guided.subtitle}>
               <GuidedDemo steps={demo} busy={busyAction} />
             </Panel>

@@ -7,7 +7,7 @@ const en = {
   title: (n: number) => `Agent instance discarded at step ${n}`,
   notifier: 'notifier',
   crashed: (chunks: string, size: string, snapshots: number, answers: string) =>
-    `The live guest instance and its memory are gone. Surviving storage: chunk store with ${chunks} chunks (${size}), ${snapshots} snapshots, effect log with ${answers} answers. All of it lives in this tab and is lost on reload.`,
+    `The live guest instance and its memory are gone. Surviving storage: chunk store with ${chunks} chunks (${size}), ${snapshots} snapshots, effect log with ${answers} answers. All of it lives in this tab; after a reload only the main branch's latest step survives (autosaved in this browser).`,
   proceedTitle: 'Restore snapshot into a fresh instance and continue',
   proceed: (n: number) => `Proceed: restore snapshot ${n}`,
   inspect: (n: number) => `Inspect snapshot ${n}`,
@@ -17,7 +17,7 @@ const es: typeof en = {
   title: (n: number) => `Instancia del agente descartada en el paso ${n}`,
   notifier: 'notifier',
   crashed: (chunks: string, size: string, snapshots: number, answers: string) =>
-    `La instancia viva del agente y su memoria ya no existen. Lo que sobrevive: almacén de chunks con ${chunks} chunks (${size}), ${snapshots} snapshots y registro de efectos con ${answers} respuestas. Todo vive en esta pestaña y se pierde al recargar.`,
+    `La instancia viva del agente y su memoria ya no existen. Lo que sobrevive: almacén de chunks con ${chunks} chunks (${size}), ${snapshots} snapshots y registro de efectos con ${answers} respuestas. Todo vive en esta pestaña; tras recargar solo sobrevive el último paso de la rama principal (autoguardado en este navegador).`,
   proceedTitle: 'Restaurar el snapshot en una instancia nueva y continuar',
   proceed: (n: number) => `Proceed: restaurar el snapshot ${n}`,
   inspect: (n: number) => `Inspeccionar el snapshot ${n}`,
