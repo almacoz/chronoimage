@@ -40,6 +40,15 @@ const REQUIRED_EXPORTS: ReadonlyArray<keyof GuestExports> = [
   'config_ptr', 'config_cap', 'state_ptr', 'state_cap', 'state_layout_version',
 ];
 
+/**
+ * The same list with each export's kind. moduleInspect.ts checks a module that came
+ * inside an image against it before anything is instantiated, so the check and
+ * instantiate() cannot drift apart. Extra exports are allowed (the frozen module
+ * has three more).
+ */
+export const REQUIRED_GUEST_EXPORTS: ReadonlyArray<{ name: string; kind: 'function' | 'memory' }> =
+  REQUIRED_EXPORTS.map(name => ({ name, kind: name === 'memory' ? 'memory' : 'function' }));
+
 export function decodeResult(word: number): StepResult {
   const value = word >>> 0;
   const status = value >>> 24;
