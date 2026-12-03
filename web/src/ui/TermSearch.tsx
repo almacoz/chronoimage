@@ -2,8 +2,8 @@ import { useState } from 'react';
 import type { BranchId } from '../runtime/api.js';
 import type { TermSearch as Result } from '../runtime/termSearch.js';
 import { int } from './format.js';
-import { explainError } from './errorExplain.js';
-import { useCopy, useLang } from './i18n.js';
+import { InlineError } from './InlineError.js';
+import { useCopy } from './i18n.js';
 import { Button } from './Panel.js';
 import type { UiError } from './useRuntime.js';
 const en = {
@@ -49,7 +49,6 @@ const COPY = { en, es };
  */
 export function TermSearch({ branch, onSearch }: { branch: BranchId; onSearch: (branch: BranchId, word: string) => Promise<Result | UiError> }) {
   const c = useCopy(COPY);
-  const lang = useLang();
   const [word, setWord] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<UiError | null>(null);
@@ -79,7 +78,7 @@ export function TermSearch({ branch, onSearch }: { branch: BranchId; onSearch: (
         </label>
         <Button id="term-search-go" disabled={busy || word.trim() === ''} onClick={() => void run()}>{c.search}</Button>
       </div>
-      {error && <p className="text-xs text-danger-200" role="alert" id="term-search-error" title={`${error.name}: ${error.message}`}>{explainError(error, lang).text}</p>}
+      {error && <InlineError error={error} id="term-search-error" />}
       {result && result.slot === null && <p id="term-search-absent" data-word={result.word} className="text-sm text-body">{c.absent(result.word)}</p>}
       {result && result.slot !== null && (
         <div id="term-search-result" data-word={result.word} data-slot={result.slot} data-chunk={result.chunk} className="space-y-2">

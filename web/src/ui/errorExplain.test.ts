@@ -41,3 +41,37 @@ describe('errors in plain words', () => {
     }
   });
 });
+
+// P1.1 (closing review): the editor and the search used to show "That cannot be done right now." for every refusal. One case per rule, with
+// the text the runtime raises (checked against api.ts and runtime.ts), in both languages.
+describe('edit and search refusals say what to do', () => {
+  const invalid = (message: string) => ({ name: 'InvalidAction', message });
+  const cases: Array<[string, string, string, string]> = [
+    ['a word that already exists', '"life" is already a term in this memory; pick a word the agent has not seen', '«life» is already a word in this memory: pick one the agent has not seen.', '«life» ya es una palabra de esta memoria: elige una que el agente no haya visto.'],
+    ['a word with the wrong shape', 'A term is 3 to 31 lowercase letters a-z, as the agent stores them', 'A word is 3 to 31 lowercase letters without accents (a–z), as the agent stores them.', 'Una palabra son de 3 a 31 letras minúsculas sin tildes (a–z), como las guarda el agente.'],
+    ['a score out of range', 'Score must be an integer from 0 to 2147483647', 'The score is a whole number from 0 to 2,147,483,647.', 'El score es un número entero de 0 a 2,147,483,647.'],
+    ['a search that is not one word', 'Search for one word of 1 to 31 lowercase letters', 'Search for one word, lowercase letters a–z only.', 'Busca una sola palabra, solo letras minúsculas a–z.'],
+    ['a branch that already finished', 'The run has finished; there is no next step to use the edit', 'This branch has already finished: there is no step left that would use the edit. Fork at an earlier step and fix the value in branch B.', 'Esta rama ya terminó: no queda un paso que use la edición. Bifurca en un paso anterior y corrige el valor en la rama B.'],
+    ['an edit that changes nothing', 'Nothing to change', 'You changed nothing: type another name or another score.', 'No cambiaste nada: escribe otro nombre u otro score.'],
+    ['a row that has no word any more', 'No term in slot 99 at step 6', 'That word is no longer in that row of the memory.', 'Esa palabra ya no está en esa fila de la memoria.'],
+    ['live editing off', 'Live editing is unavailable: layout check failed: boom', 'Live editing is not available: layout check failed: boom.', 'La edición en vivo no está disponible: falló la comprobación de la disposición: boom.'],
+    ['the search off', 'The memory search is unavailable: layout check failed: boom', 'The memory search is not available: layout check failed: boom.', 'La búsqueda en la memoria no está disponible: falló la comprobación de la disposición: boom.'],
+  ];
+  for (const [what, message, en, es] of cases) {
+    it(`${what}: the sentence in English and in Spanish, the technical text in the detail`, () => {
+      expect(explainError(invalid(message), 'en').text).toBe(en);
+      expect(explainError(invalid(message), 'es').text).toBe(es);
+      expect(explainError(invalid(message), 'es').detail).toBe(`InvalidAction: ${message}`);
+    });
+  }
+  it('a refusal that is not on the list is never just "cannot be done": it says where the reason is, and uses the translated runtime text when there is one', () => {
+    const unknown = explainError(invalid('Something the runtime says that nobody listed'), 'es');
+    expect(unknown.text).not.toBe('Eso no se puede hacer ahora.');
+    expect(unknown.text).toContain('detalle técnico');
+    expect(unknown.detail).toBe('InvalidAction: Something the runtime says that nobody listed');
+    expect(explainError(invalid('Something the runtime says that nobody listed'), 'en').text).toContain('technical detail');
+    // A message that RUNTIME_ES translates is shown translated.
+    expect(explainError(invalid('Live is unavailable'), 'es').text).toBe('El modo en vivo no está disponible');
+  });
+});
+

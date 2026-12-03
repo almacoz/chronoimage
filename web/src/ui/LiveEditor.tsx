@@ -2,8 +2,8 @@ import { useState } from 'react';
 import type { LiveEdit } from '../runtime/runtime.js';
 import type { TermPatch, TermSlot } from '../runtime/termTable.js';
 import { Help } from './Help.js';
-import { explainError } from './errorExplain.js';
-import { useCopy, useLang } from './i18n.js';
+import { InlineError } from './InlineError.js';
+import { useCopy } from './i18n.js';
 import { Button } from './Panel.js';
 import type { UiError } from './useRuntime.js';
 
@@ -53,7 +53,6 @@ export function LiveEditor({ terms, strategy, recorded, edits, onApply }: {
   onApply: (slot: number, patch: TermPatch) => Promise<UiError | null>;
 }) {
   const c = useCopy(COPY);
-  const lang = useLang();
   const [slot, setSlot] = useState<number | null>(null);
   const [name, setName] = useState('');
   const [score, setScore] = useState('');
@@ -108,7 +107,7 @@ export function LiveEditor({ terms, strategy, recorded, edits, onApply }: {
           {applying ? c.waiting : c.write}
         </Button>
       </div>
-      {error && <p className="text-xs text-danger-200" role="alert" id="live-error" title={`${error.name}: ${error.message}`}>{explainError(error, lang).text}</p>}
+      {error && <InlineError error={error} id="live-error" />}
       <ul className="list-disc space-y-1 pl-4 text-xs text-muted">
         <li>
           {strategy === 0 ? c.byDegree : c.byScore}

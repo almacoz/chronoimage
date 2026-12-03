@@ -955,6 +955,45 @@ try {
     return `${reasonA.slice(0, 90)} | ${reasonB.slice(0, 110)}`;
   });
 
+  // ---- Closing review, P1.1: a refused edit or search says why, in both languages ----
+  await step('the editor and the search explain their refusals (a word that already exists, a bad shape, a search of two words), in English and Spanish', async () => {
+    const s = await openFresh('edit-refusals');
+    try {
+      await stepTo(s.h, 6);
+      await s.h.evaluate("document.querySelector('#inspector-panel > details').open = true");
+      await s.h.waitFor('live editor', "!!document.getElementById('live-editor')");
+      const type = (id, value) => s.h.evaluate(`(() => { const el = document.getElementById('${id}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)}); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      await s.h.evaluate(`(() => { const s = document.getElementById('live-term'); const o = [...s.options].find(x => x.textContent === 'father'); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+      // "life" is a word the agent already has at step 6.
+      await type('live-name', 'life');
+      await s.h.click('#live-apply');
+      await s.h.waitFor('the refusal', "!!document.getElementById('live-error')");
+      const en = await s.h.text('#live-error');
+      if (en !== '«life» is already a word in this memory: pick one the agent has not seen.') throw new Error(`English refusal: ${en}`);
+      await s.h.click('#lang-es');
+      await s.h.waitFor('Spanish refusal', "document.getElementById('live-error')?.textContent === '«life» ya es una palabra de esta memoria: elige una que el agente no haya visto.'");
+      // The technical text is one click away, not in a tooltip.
+      const detail = await s.h.evaluate("document.querySelector('#live-error').parentElement.querySelector('details > div').textContent");
+      if (!detail.startsWith('InvalidAction: "life" is already a term')) throw new Error(`technical detail: ${detail}`);
+      await type('live-name', 'ab');
+      await s.h.click('#live-apply');
+      await s.h.waitFor('shape refusal', "document.getElementById('live-error')?.textContent.startsWith('Una palabra son de 3 a 31 letras minúsculas')");
+      await s.h.click('#lang-en');
+      await s.h.waitFor('English shape refusal', "document.getElementById('live-error')?.textContent.startsWith('A word is 3 to 31 lowercase letters')");
+      // The search: two words is not a word.
+      await type('term-search', 'two words');
+      await s.h.click('#term-search-go');
+      await s.h.waitFor('search refusal', "!!document.getElementById('term-search-error')");
+      const search = await s.h.text('#term-search-error');
+      if (search !== 'Search for one word, lowercase letters a–z only.') throw new Error(`search refusal: ${search}`);
+      for (const id of ['live-error', 'term-search-error']) {
+        if (/cannot be done right now|no se puede hacer ahora/.test(await s.h.text(`#${id}`))) throw new Error(`#${id} is the generic sentence`);
+      }
+      return `"life": "${en}"; Spanish and English follow the language; "ab" and "two words" each have their own sentence; the technical text is in a folded detail`;
+    } finally {
+      await s.close();
+    }
+  });
   // ---- Spec 3, N7: a name edit on the main run, followed through the Inspector, the question and the plain error ----
   await step('live edit of a name (father to zebrafish): the table and the editor show it, the next question carries it, and the run stops with one dialog', async () => {
     const s = await openFresh('name-edit');
