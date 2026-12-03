@@ -75,13 +75,13 @@ If the checkpoint is not green by Dec 3, 18:00: do not start. Add to README Limi
 - [x] 13. Real test in `check:ui`
   - Export with the frozen module; open a fresh context whose bundled module is the frozen one plus a custom section (served by Chrome `Fetch` interception); consent notice appears, nothing runs before Confirm; Confirm; run to the end; final hash equals the original run's; Cancel path changes nothing
   - _Requirements: 21.1, 23.2_
-- [ ] 14. Docs for Phase B: README (format version 2, consent, caps and why, the proxy stays closed), `docs/kiro-usage.md`, visual baselines if the UI changed (reason written)
+- [x] 14. Docs for Phase B: README (format version 2, consent, caps and why, the proxy stays closed), `docs/kiro-usage.md`, visual baselines if the UI changed (reason written)
   - _Requirements: 17.6, 24.2_
-- [ ] 15. **Checkpoint B**: all suites green as in Task 8, report to the author.
+- [x] 15. **Checkpoint B**: all suites green as in Task 8, report to the author.
 
 ## Close
 
-- [ ] 16. Optional MCP (original Task 24): enable only if it helps verify the UI or look up docs; record what it allowed and what it did not in `docs/kiro-usage.md`, or record that none was enabled
+- [x] 16. Optional MCP (original Task 24): enable only if it helps verify the UI or look up docs; record what it allowed and what it did not in `docs/kiro-usage.md`, or record that none was enabled
   - _Requirements: 24.3_
 - [ ] 17. Final run of `npm test`, `check:ui`, `check:ui:smalltalk`; update `docs/kiro-usage.md` with each step, dated, including the real problems
 - [ ] 18. Freeze by Fri Dec 4, 17:00 (Colombia). After the author submits, no more edits.
