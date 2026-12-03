@@ -9,6 +9,22 @@
  * `graceMs`. Measured actions still never overlap the check: while one runs, the
  * check is parked.
  */
+/**
+ * One task turn of the event loop, through a MessageChannel: the same task source as
+ * the messages the Worker receives, so a message queued before it (a click) runs
+ * first, and without the 4 ms clamp of nested setTimeout.
+ */
+function taskTurn(): Promise<void> {
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+}
+
 export class ForegroundGate {
   private running = 0;
   private backgroundBusy = false;
@@ -58,11 +74,17 @@ export class ForegroundGate {
   }
 
   private async yieldPoint(): Promise<number> {
+    // Give the event loop one task turn first. A click reaches the Worker as a message
+    // (a task); between two steps the check's own awaits resolve as microtasks, so
+    // without this turn the message is not received until the whole check ends and
+    // `running` is never raised (Kiro measured it in Chrome: 1.6 to 1.7 s for a click
+    // landing while the check runs). The turn itself is not counted as parked time.
+    await taskTurn();
     if (this.running === 0) return 0;
-    const t = performance.now();
+    const parkedFrom = performance.now();
     this.release();
     await this.acquire();
-    return performance.now() - t;
+    return performance.now() - parkedFrom;
   }
 
   private release(): void {

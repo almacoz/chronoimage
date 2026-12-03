@@ -57,6 +57,40 @@ describe('ForegroundGate', () => {
     expect(performance.now() - actionEnd).toBeGreaterThanOrEqual(75);
   });
 
+  it('an action that arrives as a message while the background awaits only microtasks still gets in (as in the browser Worker)', async () => {
+    // In Chrome the click reaches the Worker as a message event (a task). The check's own awaits
+    // resolve as microtasks there, so unless a yield point gives the event loop a task turn, the
+    // message is not even received until the whole check ends: the action never registers and
+    // the check never parks. In Node, WebCrypto resolves through the event loop, which hid this
+    // (found by Kiro in Chrome, Dec 3: 1.7 s for a click that lands while the check runs).
+    const gate = new ForegroundGate(0);
+    const busyWait = (ms: number) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end) { /* the guest computing a step */ }
+    };
+    let backgroundDoneAt = 0;
+    const background = gate.background(async yieldPoint => {
+      for (let i = 0; i < 30; i++) {
+        busyWait(10);
+        await Promise.resolve(); // microtask only, like a capture whose hashing is already resolved
+        await yieldPoint();
+      }
+      backgroundDoneAt = performance.now();
+    });
+    const channel = new MessageChannel();
+    const actionRanAt = new Promise<number>(resolve => {
+      channel.port1.onmessage = () => {
+        void gate.foreground(async () => resolve(performance.now()));
+      };
+    });
+    await new Promise(resolve => setTimeout(resolve, 0)); // let the background start
+    channel.port2.postMessage('click'); // queued as a task while the background runs
+    const ranAt = await actionRanAt;
+    await background;
+    channel.port1.close();
+    expect(ranAt).toBeLessThan(backgroundDoneAt); // the action got in before the check finished
+  });
+
   it('a yield point with no action waiting returns 0 and does not park', async () => {
     const gate = new ForegroundGate(1000);
     const parked = await gate.background(async yieldPoint => (await yieldPoint()) + (await yieldPoint()));
