@@ -23,7 +23,8 @@ import { Guest } from './guest.js';
 import { exportImage, ModuleMismatchError, openImage } from './image.js';
 import { ModuleRejectedError } from './moduleInspect.js';
 import { Runtime } from './runtime.js';
-import { buildModule, withCustomSection } from './wasmBuilder.js';
+import { buildModule, replaceFunctionBody, returnsConstant, withCustomSection } from './wasmBuilder.js';
+import { inspectModule } from './moduleInspect.js';
 
 type Api = ReturnType<typeof createRuntimeApi>;
 
@@ -42,6 +43,8 @@ let finalHash: string;
 let stubImage: Uint8Array;
 /** An image whose module is the real agent code, but whose saved memory is a fresh instance that never ran init: no state block to parse. */
 let blankImage: Uint8Array;
+/** An image of the real agent code whose `state_cap` says the state block is 16 bytes: everything restores, and only the state block cannot be read. */
+let shortStateImage: Uint8Array;
 
 const loaders = (module: Uint8Array, overrides: Partial<Loaders> = {}): Loaders => ({
   loadModule: async () => module,
@@ -128,6 +131,13 @@ beforeAll(async () => {
   const { snapshot } = await engine.capture(guest.bytes(), 3, 0);
   blankImage = (await exportImage({
     store, snapshot, log: new EffectLog(), moduleSha256: foreignHash, strategy: 0, workFactor: DEFAULT_WORK_FACTOR, module: foreign,
+  })).bytes;
+
+  // The real agent with one function changed. Restoring needs nothing from state_cap, so only the explicit state check can notice.
+  const shortState = replaceFunctionBody(wasm, 'state_cap', returnsConstant(16));
+  shortStateImage = (await exportImage({
+    store: run.chunkStore, snapshot: run.snapshot(3)!, log: run.effectLog, moduleSha256: await sha256Hex(shortState),
+    strategy: 0, workFactor: DEFAULT_WORK_FACTOR, module: shortState,
   })).bytes;
 }, 120_000);
 
@@ -226,6 +236,28 @@ describe('opening an image that carries another module', () => {
     expect((await api.advance()).branches[0].step).toBe(3);
   }, 60_000);
 
+  it('a module that restores fine but whose state block cannot be read is rejected by the explicit state check, not by anything earlier', async () => {
+    // The module is a valid agent in every other way: it passes the static inspection, compiles, instantiates, and restores.
+    const shortState = replaceFunctionBody(wasm, 'state_cap', returnsConstant(16));
+    expect(() => inspectModule(shortState)).not.toThrow();
+    expect(WebAssembly.validate(shortState.slice().buffer)).toBe(true);
+    const guest = await Guest.instantiate(await WebAssembly.compile(shortState.slice().buffer));
+    expect(guest.stateRegion().cap).toBe(16);
+
+    const api = await page();
+    await api.advance();
+    const before = await api.memoryHash('main');
+    const pending = await openForeign(api, shortStateImage);
+    const error = await api.confirmForeignModule(pending.token).catch(e => e);
+    expect(error).toBeInstanceOf(ModuleRejectedError);
+    expect((error as ModuleRejectedError).check).toBe('state');
+    expect((error as ModuleRejectedError).message).toContain('state block does not parse after restoring the image');
+    const state = await api.getState();
+    expect(state.module).toMatchObject({ sha256: frozenHash, foreign: false });
+    expect(state.pendingModule).toBeNull();
+    expect(state.branches[0].step).toBe(1);
+    expect(await api.memoryHash('main')).toBe(before);
+  }, 60_000);
   it('a guest that cannot be built over the saved memory, and a saved memory with no state block to parse, are both ModuleRejected "state"', async () => {
     const api = await page();
     for (const image of [stubImage, blankImage]) {
