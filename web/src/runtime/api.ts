@@ -509,8 +509,8 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     for (let seq = 0; seq < snapshot.effectLogCursor; seq++) {
       if (asked.has(seq)) continue;
       return imported
-        ? `The steps before step ${imported.step + 1} are not in this run: it was resumed from an image at step ${imported.step}, and an image does not carry the steps before it. Cold restart and journal replay need them; run from the start to race.`
-        : `The questions before step ${crash.step} are not available, so cold restart and journal replay cannot be rebuilt; run from the start to race.`;
+        ? `The steps before step ${imported.step + 1} are not in this run: it was resumed from an image at step ${imported.step}, and an image does not carry the steps before it. Starting from zero and replaying with the saved answers need them; run from the start to race.`
+        : `The questions before step ${crash.step} are not available, so starting from zero and replaying with the saved answers cannot be rebuilt; run from the start to race.`;
     }
     return null;
   };

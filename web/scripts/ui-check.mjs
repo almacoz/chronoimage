@@ -289,7 +289,21 @@ try {
     await h.waitFor('race results', "!!document.getElementById('race-results')", 120_000);
     const rows = await raceRows(h);
     assertRaceHashes(rows, 5);
-    return `\n    ${rows.join('\n    ')}`;
+    // Spec 3, N3: names that explain themselves, and one sentence above the table made of this run's own medians.
+    const names = await h.evaluate("[...document.querySelectorAll('#race-results tr[data-strategy]')].map(r => r.dataset.strategy + '=' + r.querySelector('td div').firstChild.textContent.trim())");
+    const wantNames = ['cold=Start from zero', 'replay=Replay with the saved answers', 'restore=Paste the copy'];
+    if (JSON.stringify(names) !== JSON.stringify(wantNames)) throw new Error(`race names: ${JSON.stringify(names)}`);
+    const conclusion = await h.text('#race-conclusion');
+    const m = /^All three reach the same state \(equal fingerprints\)\. Replaying takes ([\d.]+ (?:ms|s)); pasting the copy takes ([\d.]+ (?:ms|s))\. Starting from zero would also wait ([\d.]+ (?:ms|s)) for the AI(?: and cost (\$[\d.]+))? \(derived from the recorded answers\)\.$/.exec(conclusion ?? '');
+    if (!m) throw new Error(`race conclusion: ${conclusion}`);
+    // Every figure in the sentence is one the table or the derived box shows: nothing typed in.
+    const table = await h.text('#race-results');
+    for (const [label, value] of [['replay median', m[1]], ['restore median', m[2]], ['LLM wait', m[3]]]) {
+      if (!table.includes(value) || table.indexOf(value) === table.indexOf(conclusion)) throw new Error(`the ${label} in the sentence (${value}) is not in the table`);
+    }
+    const size = await h.evaluate("getComputedStyle(document.querySelector('#derived-cold p')).fontSize");
+    if (parseFloat(size) < 14) throw new Error(`the cost box text is small: ${size}`);
+    return `\n    ${rows.join('\n    ')}\n    "${conclusion}"`;
   });
 
   await step('pause stops a running run after the current step', async () => {

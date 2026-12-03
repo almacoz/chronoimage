@@ -6,7 +6,7 @@ One commit per task, no push, no merge. After each task: `tsc`, `eslint`, `npm t
 - [x] N0. This spec, committed
 - [x] N1. Header, hook, three-step strip with SVG, "More detail" (Req 25)
 - [x] N2. Guided demo as an audit case and plain panel subtitles (Req 26)
-- [ ] N3. Recovery race: names, one-sentence conclusion, readable cost (Req 27)
+- [x] N3. Recovery race: names, one-sentence conclusion, readable cost (Req 27)
 - [x] N4. Memory panel: legend and "no earlier step" after a resume (Req 28). Failing test first
 - [x] N5. Autosave strip after Resume (Req 29). Failing test first
 - [ ] N6. Fork in plain words, strategies checked against the guest (Req 30)

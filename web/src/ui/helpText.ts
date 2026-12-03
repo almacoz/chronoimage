@@ -9,9 +9,9 @@ const en = {
   snapshot: `The agent's whole memory after a step, kept as one SHA-256 per ${KIB} chunk. Only chunks not already stored add bytes.`,
   chunk: `A ${KIB} slice of the agent's memory, named by its SHA-256. Identical chunks are stored once and shared by snapshots and branches.`,
   heatmap: `One cell per ${KIB} chunk, read from snapshot manifests. The legend says which cells changed in the step or differ between branches.`,
-  cold: 'Redo steps 1..N on a fresh instance. The race serves the answers this run already got; a real restart would ask the LLM again.',
-  replay: 'Redo steps 1..N on a fresh instance, feeding back each logged LLM answer after checking its request hash. No LLM call.',
-  restore: 'Write every chunk of snapshot N into a fresh instance and continue from there. No step is re-run and no LLM call is made.',
+  cold: 'Redo steps 1..N on a new agent. Here it is served the answers this run already got; a real restart would ask the AI again.',
+  replay: 'Redo steps 1..N on a new agent, feeding back each saved answer after checking the question. No AI call, but every step is recomputed.',
+  restore: 'Write every piece (chunk) of the copy of step N into a new agent and continue. No step is re-run and no AI call is made.',
   fork: 'Two new instances restored from one snapshot. They share chunks until they write different bytes; B can get an edited config.',
   config: "Two numbers in the agent's memory: strategy and work_factor. The agent reads them at every step, so an edit changes what follows.",
   workFactor: `Propagation rounds per step: more rounds, more compute. Answers were recorded at ${DEFAULT_WORK_FACTOR}; other values may ask unrecorded questions.`,
@@ -29,9 +29,9 @@ const es: Record<HelpTerm, string> = {
   snapshot: `Toda la memoria del agente tras un paso, guardada como un SHA-256 por chunk de ${KIB}. Solo suman bytes los chunks nuevos.`,
   chunk: `Un trozo de ${KIB} de la memoria, nombrado por su SHA-256. Los chunks idénticos se guardan una vez; snapshots y ramas los comparten.`,
   heatmap: `Una celda por chunk de ${KIB}, leída de los manifiestos. La leyenda indica qué celdas cambiaron en el paso o difieren entre ramas.`,
-  cold: 'Rehace los pasos 1..N en una instancia nueva. La carrera usa las respuestas ya obtenidas; un reinicio real volvería a preguntar al LLM.',
-  replay: 'Rehace los pasos 1..N en una instancia nueva y devuelve cada respuesta del registro tras verificar el hash de la petición. Sin LLM.',
-  restore: 'Escribe todos los chunks del snapshot N en una instancia nueva y sigue desde ahí. No repite ningún paso ni llama al LLM.',
+  cold: 'Rehace los pasos 1..N en un agente nuevo. Aquí recibe las respuestas ya obtenidas; un reinicio real volvería a preguntarle a la IA.',
+  replay: 'Rehace los pasos 1..N en un agente nuevo, con cada respuesta guardada tras comprobar la pregunta. Sin IA, pero recalcula cada paso.',
+  restore: 'Escribe todos los trozos (chunks) de la copia del paso N en un agente nuevo y sigue desde ahí. No repite ningún paso ni llama a la IA.',
   fork: 'Dos instancias nuevas restauradas desde un snapshot. Comparten chunks hasta que escriben bytes distintos; B puede recibir otra config.',
   config: 'Dos números en la memoria del agente: strategy y work_factor. El agente los lee en cada paso, así que editarlos cambia lo que sigue.',
   workFactor: `Rondas de propagación por paso: más rondas, más cómputo. Se grabó con ${DEFAULT_WORK_FACTOR}; otros valores pueden hacer preguntas no grabadas.`,
@@ -52,13 +52,13 @@ export const HELP: Record<Lang, Record<HelpTerm, string>> = { en, es };
 /** What the "?" button explains, for its accessible name ("What is …?"). */
 export const HELP_LABEL: Record<Lang, Record<HelpTerm, string>> = {
   en: {
-    text: 'the text the agent reads', snapshot: 'a snapshot', chunk: 'a chunk', heatmap: 'the memory heatmap', cold: 'cold restart',
-    replay: 'journal replay', restore: 'chronoimage restore', fork: 'a fork', config: 'the config block', workFactor: 'the work factor',
+    text: 'the text the agent reads', snapshot: 'a snapshot', chunk: 'a chunk', heatmap: 'the memory heatmap', cold: 'starting from zero',
+    replay: 'replaying with the saved answers', restore: 'pasting the copy', fork: 'a fork', config: 'the config block', workFactor: 'the work factor',
     mode: 'Recorded versus Live', image: 'a .chrono image', module: 'the module hash', liveEdit: 'a live edit', derived: 'derived from recorded values',
   },
   es: {
-    text: 'el texto que lee el agente', snapshot: 'un snapshot', chunk: 'un chunk', heatmap: 'el mapa de memoria', cold: 'el reinicio en frío',
-    replay: 'la repetición del registro', restore: 'la restauración ChronoImage', fork: 'una bifurcación', config: 'el config block', workFactor: 'el work factor',
+    text: 'el texto que lee el agente', snapshot: 'un snapshot', chunk: 'un chunk', heatmap: 'el mapa de memoria', cold: 'empezar de cero',
+    replay: 'repetir con las respuestas guardadas', restore: 'pegar la copia', fork: 'una bifurcación', config: 'el config block', workFactor: 'el work factor',
     mode: 'Grabado frente a En vivo', image: 'una imagen .chrono', module: 'el hash del módulo', liveEdit: 'una edición en vivo', derived: 'derivado de valores grabados',
   },
 };

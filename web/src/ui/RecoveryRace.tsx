@@ -7,14 +7,15 @@ import { Help } from './Help.js';
 import type { HelpTerm } from './helpText.js';
 import { runtimeText, useCopy, useLang } from './i18n.js';
 import { Button, Stat } from './Panel.js';
+import { raceHeadline } from './raceHeadline.js';
 
 const HELP_TERM: Record<RecoveryStrategy, HelpTerm> = { cold: 'cold', replay: 'replay', restore: 'restore' };
 
 const en = {
   names: {
-    cold: { title: 'Cold restart', what: 'steps 1..N from scratch; the answers this run already got, served instantly' },
-    replay: { title: 'Journal replay', what: 'steps 1..N, every answer from the effect log after its hash check' },
-    restore: { title: 'ChronoImage restore', what: 'new instance + write all chunks of snapshot N' },
+    cold: { title: 'Start from zero', what: 'Redoes the steps. In real life it asks the AI everything again; here the answers this run already got are served instantly.' },
+    replay: { title: 'Replay with the saved answers', what: 'Log replay, the method durable-execution tools use: it does not pay the AI, but it recomputes every step.' },
+    restore: { title: 'Paste the copy', what: 'ChronoImage: repeats nothing. A new agent gets the saved pieces (chunks) written back and is checked by their fingerprints.' },
   } as Record<RecoveryStrategy, { title: string; what: string }>,
   raceBlocked: 'Race all three is not available for this run',
   crashAt: 'Crash at step',
@@ -29,12 +30,17 @@ const en = {
   stale: (step: number) => `Previous measurement (crash at step ${step}). The run has moved on since; crash again to measure the current state.`,
   intro: (step: number, cursor: number, n: number) =>
     `Recovering the state at step ${step} (${cursor} answers before it). n = ${n} per strategy, one warm-up pass discarded, order rotated each pass. Times measured with performance.now() in this browser's Worker.`,
+  conclusion: {
+    same: (replay: string, restore: string) => `All three reach the same state (equal fingerprints). Replaying takes ${replay}; pasting the copy takes ${restore}.`,
+    notSame: (replay: string, restore: string) => `The three methods do not all reach the same state (see the table). Replaying took ${replay}; pasting the copy took ${restore}.`,
+    cold: (wait: string, cost: string | null) => ` Starting from zero would also wait ${wait} for the AI${cost ? ` and cost ${cost}` : ''} (derived from the recorded answers).`,
+  },
   head: { strategy: 'strategy', median: 'median', range: 'range', compute: 'guest compute (median)', hash: 'state hash' },
   stopped: (k: number, n: number) => `stopped ${k}/${n}`,
   match: (k: number, n: number) => `${k}/${n} match`,
   edited: (steps: string) =>
-    `This run was edited live at step ${steps}. Only its snapshots hold the edit: cold restart and journal replay rebuild the run from the beginning and its log, without it. Where the edit changed a question they stop; otherwise their memory ends up different. Restore brings the edited state back.`,
-  derivedTitle: 'A real cold restart would also re-spend (derived from recorded values)',
+    `This run was edited live at step ${steps}. Only its snapshots hold the edit: starting from zero and replaying with the saved answers rebuild the run from the beginning and its log, without it. Where the edit changed a question they stop; otherwise their memory ends up different. Pasting the copy brings the edited state back.`,
+  derivedTitle: 'Starting from zero for real would also re-spend (derived from recorded values)',
   wait: 'LLM wait (sum of recorded latency)',
   input: 'input tokens (recorded usage)',
   output: 'output tokens (recorded usage)',
@@ -42,13 +48,13 @@ const en = {
   answersBefore: (n: number, step: number) => `${n} answers before step ${step}`,
   withoutUsage: (n: number) => `; ${n} without reported usage, so tokens show ${NA}`,
   withoutCost: (n: number) => `; ${n} without reported cost, so cost shows ${NA}`,
-  derivedEnd: ' Journal replay and restore re-spend none of it. The measured cold-restart time above excludes these waits.',
+  derivedEnd: ' Replaying with the saved answers and pasting the copy re-spend none of it. The measured time of starting from zero above excludes these waits.',
 };
 const es: typeof en = {
   names: {
-    cold: { title: 'Reinicio en frío', what: 'pasos 1..N desde cero; las respuestas que esta ejecución ya obtuvo, servidas al instante' },
-    replay: { title: 'Repetición del registro', what: 'pasos 1..N, cada respuesta del registro de efectos tras verificar su hash' },
-    restore: { title: 'Restauración ChronoImage', what: 'instancia nueva + escribir todos los chunks del snapshot N' },
+    cold: { title: 'Empezar de cero', what: 'Rehace los pasos. En la vida real vuelve a preguntarle todo a la IA; aquí se sirven al instante las respuestas que esta ejecución ya obtuvo.' },
+    replay: { title: 'Repetir con las respuestas guardadas', what: 'Repetición del registro, el método de la ejecución durable: no paga la IA, pero recalcula todos los pasos.' },
+    restore: { title: 'Pegar la copia', what: 'ChronoImage: no repite nada. Un agente nuevo recibe de vuelta los trozos (chunks) guardados y se comprueba con sus huellas.' },
   },
   raceBlocked: 'Competir las tres no está disponible para esta ejecución',
   crashAt: 'Fallo en el paso',
@@ -63,12 +69,17 @@ const es: typeof en = {
   stale: (step: number) => `Medición anterior (fallo en el paso ${step}). La ejecución ya siguió; vuelve a provocar el fallo para medir el estado actual.`,
   intro: (step: number, cursor: number, n: number) =>
     `Recuperando el estado del paso ${step} (${cursor} respuestas antes). n = ${n} por estrategia, una pasada de calentamiento descartada, orden rotado en cada pasada. Tiempos medidos con performance.now() en el Worker de este navegador.`,
+  conclusion: {
+    same: (replay: string, restore: string) => `Las tres llegan al mismo estado (huellas iguales). Repetir tarda ${replay}; pegar la copia tarda ${restore}.`,
+    notSame: (replay: string, restore: string) => `Los tres métodos no llegan todos al mismo estado (mira la tabla). Repetir tardó ${replay}; pegar la copia tardó ${restore}.`,
+    cold: (wait: string, cost: string | null) => ` Empezar de cero además esperaría ${wait} a la IA${cost ? ` y costaría ${cost}` : ''} (derivado de las respuestas grabadas).`,
+  },
   head: { strategy: 'estrategia', median: 'mediana', range: 'rango', compute: 'cómputo del agente (mediana)', hash: 'hash del estado' },
   stopped: (k: number, n: number) => `detenida ${k}/${n}`,
   match: (k: number, n: number) => `${k}/${n} coinciden`,
   edited: (steps: string) =>
-    `Esta ejecución se editó en vivo en el paso ${steps}. Solo sus snapshots guardan la edición: el reinicio en frío y la repetición del registro reconstruyen la ejecución desde el principio y su registro, sin ella. Donde la edición cambió una pregunta se detienen; si no, su memoria termina distinta. La restauración devuelve el estado editado.`,
-  derivedTitle: 'Un reinicio en frío real además volvería a gastar (derivado de valores grabados)',
+    `Esta ejecución se editó en vivo en el paso ${steps}. Solo sus snapshots guardan la edición: empezar de cero y repetir con las respuestas guardadas reconstruyen la ejecución desde el principio y su registro, sin ella. Donde la edición cambió una pregunta se detienen; si no, su memoria termina distinta. Pegar la copia devuelve el estado editado.`,
+  derivedTitle: 'Empezar de cero de verdad además volvería a gastar (derivado de valores grabados)',
   wait: 'espera del LLM (suma de latencias grabadas)',
   input: 'tokens de entrada (uso grabado)',
   output: 'tokens de salida (uso grabado)',
@@ -76,7 +87,7 @@ const es: typeof en = {
   answersBefore: (n: number, step: number) => `${n} respuestas antes del paso ${step}`,
   withoutUsage: (n: number) => `; ${n} sin uso informado, así que los tokens muestran ${NA}`,
   withoutCost: (n: number) => `; ${n} sin costo informado, así que el costo muestra ${NA}`,
-  derivedEnd: ' La repetición del registro y la restauración no vuelven a gastar nada de eso. El tiempo medido del reinicio en frío no incluye estas esperas.',
+  derivedEnd: ' Repetir con las respuestas guardadas y pegar la copia no vuelven a gastar nada de eso. El tiempo medido de empezar de cero no incluye estas esperas.',
 };
 const COPY = { en, es };
 
@@ -99,6 +110,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
   const editedBefore = race ? main.edits.filter(e => e.step <= race.step) : [];
   // The table measured a crash that is no longer the current state (restored, or crashed elsewhere since).
   const stale = race !== null && state.crash?.step !== race.step;
+  const headline = race ? raceHeadline(race, c.conclusion) : null;
 
   return (
     <div className="space-y-4" id="recovery">
@@ -155,6 +167,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
       {race && (
         <div className="space-y-3" id="race-results" data-stale={stale ? '' : undefined}>
           {stale && <p id="race-stale" className="ci-tone ci-tone-info rounded-md border border-info-700/50 bg-info-950/40 px-3 py-2 text-sm text-info-200">{c.stale(race.step)}</p>}
+          {headline && <p id="race-conclusion" className="text-base text-strong">{headline}</p>}
           <p className="text-xs text-faint">{c.intro(race.step, race.cursor, race.repetitions)}</p>
           <table className="w-full text-sm">
             <thead>
@@ -195,14 +208,14 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
             </p>
           )}
           <div className="rounded-md border border-line bg-inset/50 p-3" id="derived-cold">
-            <div className="mb-2 text-xs font-semibold text-muted uppercase">{c.derivedTitle}<Help term="derived" /></div>
+            <div className="mb-2 text-sm font-semibold text-strong">{c.derivedTitle}<Help term="derived" /></div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Stat label={c.wait} value={ms(race.derivedCold.llmWaitMs, 0)} />
               <Stat label={c.input} value={int(race.derivedCold.inputTokens)} />
               <Stat label={c.output} value={int(race.derivedCold.outputTokens)} />
               <Stat label={c.cost} value={usd(race.derivedCold.cost)} />
             </div>
-            <p className="mt-2 text-xs text-faint">
+            <p className="mt-2 text-sm text-muted">
               {c.answersBefore(race.derivedCold.effects, race.step)}
               {race.derivedCold.effectsWithoutUsage > 0 && c.withoutUsage(race.derivedCold.effectsWithoutUsage)}
               {race.derivedCold.effectsWithoutCost > 0 && c.withoutCost(race.derivedCold.effectsWithoutCost)}.
