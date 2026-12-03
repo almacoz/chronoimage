@@ -8,6 +8,37 @@ Built for the Kiroween 2026 Hackathon (Resurrection category). Deployment instru
 
 ---
 
+## Why bring this back now
+
+Smalltalk-80 kept a whole running system in one image file: stop it, copy it, move it, resume it exactly where it was. Most of today's tooling went the other way, source files that are compiled and run, where a stopped program loses its state. That was a good trade for most software, but it left a gap for the programs we are now writing the most: **long-running AI agents**. They take many steps, call a paid and non-deterministic model along the way, and when they crash the usual answer is to start over and pay for every step again.
+
+ChronoImage is a small, working answer to that gap, and it is built from things that were not available to Smalltalk's images:
+
+- **A sandbox.** The agent is a WebAssembly module with fixed memory and no host imports, so its image is just its memory: portable across windows and machines, and isolated from the host. Smalltalk images were tied to one VM and carried arbitrary code with them.
+- **Content-addressed chunks.** Memory is split into 4 KiB chunks identified by SHA-256, so every restore is checked chunk by chunk, snapshots share what did not change, and a failed restore leaves nothing half-written.
+- **An effect log for the model.** The one non-deterministic thing the agent does, asking an LLM, is recorded and replayed after a hash check, so a restored agent does not ask (or pay) again and a replay that diverges is detected, not silently accepted.
+- **A single portable file.** A `.chrono` image is verified end to end before it changes anything, and resumes in a clean window.
+
+### Where this could be useful
+
+These are the uses the demo points at, shown here on one small agent. They are not yet proven on a production agent.
+
+- **Recovering a crashed agent without re-spending.** The page measures it: restoring step 9 takes about 2.4 ms, and a real cold restart would also re-spend 11.14 s of LLM wait and 688 tokens (derived from recorded values).
+- **Skipping the work that built the state.** Restoring costs the same however much computation produced the memory. Measured in the app at work factor 1000, recovering step 12: restore 2.80 ms, journal replay 1.01 s, cold restart 1.07 s, all 5/5 state hashes matching (at work factor 500, step 9: 2.5 ms against about 0.37 s). Replay grows with the steps and the work; restore does not. This matters most for agents whose state is a large derived structure, such as an index, a graph or a parsed codebase, that is slow to rebuild.
+- **Trying another strategy from the middle of a run.** Fork at step 6, change one setting, and compare the two branches; the branches share 2,044 of 2,048 chunks, and no step before the fork is recomputed.
+- **Handing a run to someone else.** Attach a `.chrono` file to a bug report or a review and the other person resumes the agent at that step, with the same state hash.
+- **Inspecting and correcting a live agent.** The Inspector reads any snapshot and can write into the running agent's memory, as Smalltalk's Inspector did, with no restart.
+
+### What is not new
+
+The ingredients have precedent, and we do not claim otherwise. Saving a whole running system in an image is Smalltalk's. Recording a program's external effects and replaying them after a crash is the idea behind durable-execution systems, and snapshot and restore of whole machines or processes is long established in virtual machines and in tools such as CRIU and Firecracker. Checkpoint-based time travel and record-and-replay for AI agents also exist already: LangGraph saves a checkpoint of its declared state at every super-step and can replay or fork from one, Temporal rebuilds a workflow by replaying its event history, and open-source tools such as Rewind and Agent VCR record agent runs so a failure can be forked and replayed. Those capture calls, traces or the state a developer declared, and re-run code after the restore point. What this project adds is the combination, for an AI agent, in a form anyone can open in a browser: a verified, portable image of the agent's whole memory plus its effect log, restored without re-executing anything, with fork and live inspection on top.
+
+### What would make it practical
+
+The limits below are also the next steps: images that survive changes to the agent's code (today an image restores only into the exact same module), images with authenticity and not only integrity (today they carry SHA-256 digests, not a signature), more effect kinds than one LLM call, and snapshots inside a step. Each is listed under Limits.
+
+---
+
 ## What you can do on the page
 
 1. **Run.** The agent reads *Frankenstein* in 12 segments into one cumulative term graph. After each segment it asks an LLM for a one-sentence theme from its current top 10 terms, ranked with integer arithmetic over everything read so far. A snapshot is taken after every step; the timeline shows each step's compute time and how many chunks changed.
@@ -123,6 +154,7 @@ Add `?theme=smalltalk` to the URL, or use the theme button in the header, for a 
 - Fixed 8 MiB memory, no growth; one effect kind (`llm`).
 - Recorded answers exist for the frozen module, the work factors listed above and the fork at step 6; anything else needs Live. The fork panel says which edits those are.
 - An image carries the effect log up to its step; after resuming, later answers come from the recording or from Live.
+- An image is checked for integrity (SHA-256 digests inside the file), not authenticity: it is not signed, so a file made by someone else that passes the checks is accepted, including the effect log it carries.
 - No benchmark page: the planned benchmark sweep (Requirement 9) was cut in favour of repetitions in the recovery race.
 - Measured on one machine; other hardware gives other numbers, which the page measures again.
 
