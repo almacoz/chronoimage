@@ -21,6 +21,16 @@ export const AUTOSAVE_RECORD_VERSION = 1;
  */
 export const AUTOSAVE_QUIET_MS = 250;
 
+/**
+ * The quiet-period wait restarts at every step, so a run whose steps come faster
+ * than AUTOSAVE_QUIET_MS never saves until it stops (the author's review, Dec 3).
+ * This caps how long the first unsaved step may wait. 1 s is the starting value
+ * the author named; its cost is measured in Gate A1 (docs/kiro-usage.md) and the
+ * decision rule was fixed before measuring: if the overhead of a Run with autosave
+ * is more than about 2 %, report it and decide together, no change to the rule.
+ */
+export const AUTOSAVE_MAX_WAIT_MS = 1000;
+
 export interface AutosaveMeta {
   recordVersion: typeof AUTOSAVE_RECORD_VERSION;
   /** ISO time of the save. */
@@ -223,6 +233,9 @@ export class AutosaveController {
   private savePromise: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly quietMs: number;
+  private readonly maxWaitMs: number;
+  /** When the oldest unsaved step finished (performance.now), or null if nothing is unsaved. */
+  private dirtySince: number | null = null;
   /** Something newer than the last save exists. */
   private dirty = false;
   /** "Clear saved state" is running: nothing may be scheduled or written until it is done. */
@@ -232,8 +245,15 @@ export class AutosaveController {
   private lastError: AutosaveView['lastError'] = null;
   private resumed: AutosaveView['resumed'] = null;
 
-  constructor(store: AutosaveStore | null, source: AutosaveSource, onChange: () => void = () => undefined, quietMs: number = AUTOSAVE_QUIET_MS) {
+  constructor(
+    store: AutosaveStore | null,
+    source: AutosaveSource,
+    onChange: () => void = () => undefined,
+    quietMs: number = AUTOSAVE_QUIET_MS,
+    maxWaitMs: number = AUTOSAVE_MAX_WAIT_MS,
+  ) {
     this.quietMs = quietMs;
+    this.maxWaitMs = maxWaitMs;
     this.store = store;
     this.source = source;
     this.onChange = onChange;
@@ -268,6 +288,7 @@ export class AutosaveController {
    */
   trigger(): void {
     if (!this.canSave()) return;
+    if (!this.dirty) this.dirtySince = performance.now();
     this.dirty = true;
     if (!this.savePromise) this.arm();
   }
@@ -276,15 +297,18 @@ export class AutosaveController {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.dirty = false;
+    this.dirtySince = null;
   }
 
   private arm(): void {
     if (this.timer) clearTimeout(this.timer);
+    // Wait for quiet, but never longer than maxWaitMs after the oldest unsaved step.
+    const untilCap = this.dirtySince === null ? this.quietMs : Math.max(0, this.dirtySince + this.maxWaitMs - performance.now());
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.canSave() && !this.savePromise && this.dirty) this.savePromise = this.runSave();
       this.onChange();
-    }, this.quietMs);
+    }, Math.min(this.quietMs, untilCap));
     this.onChange();
   }
 
@@ -394,12 +418,13 @@ export class AutosaveController {
 
   private async runSave(): Promise<void> {
     this.dirty = false;
+    this.dirtySince = null;
     this.onChange();
     try {
       await this.saveOnce();
     } finally {
       this.savePromise = null;
-      // Something finished while this save ran: it waits its own quiet period.
+      // Something finished while this save ran: it waits its own quiet period (and its own cap).
       if (this.dirty && this.canSave()) this.arm();
       else this.onChange();
     }

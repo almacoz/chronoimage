@@ -19,7 +19,8 @@ import {
 const HASH = 'a'.repeat(64);
 /** A short quiet period, so the tests do not wait the real 250 ms each time. */
 const QUIET = 20;
-const make = (store: MemoryStore | null, src: AutosaveSource) => new AutosaveController(store, src, undefined, QUIET);
+/** The cap is far above the quiet period here so the older tests never meet it. */
+const make = (store: MemoryStore | null, src: AutosaveSource, maxWait = QUIET * 100) => new AutosaveController(store, src, undefined, QUIET, maxWait);
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 function record(step: number, bytes = 16): AutosaveRecord {
@@ -78,6 +79,48 @@ describe('AutosaveController', () => {
     await c.whenIdle();
     expect(store.written.map(r => r.meta.step)).toEqual([4]);
     expect(state.calls).toBe(1);
+  });
+
+  it('steps that come faster than the quiet period still get saved: the first unsaved step waits at most the cap', async () => {
+    const store = new MemoryStore();
+    const { state, src } = source();
+    const CAP = QUIET * 3; // 60 ms; steps arrive every 5 ms, far inside the 20 ms quiet period
+    const c = make(store, src, CAP);
+    await c.start();
+    const t0 = performance.now();
+    let step = 0;
+    while (performance.now() - t0 < CAP * 4) {
+      state.step = ++step;
+      c.trigger();
+      await sleep(5);
+    }
+    // The stream never went quiet, yet saves happened during it.
+    const duringStream = store.written.length;
+    expect(duringStream).toBeGreaterThanOrEqual(2);
+    expect(duringStream).toBeLessThanOrEqual(5); // a handful, not one per step
+    for (const record of store.written) expect(record.meta.step).toBeGreaterThan(1);
+    const steps = store.written.map(r => r.meta.step);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b)); // each save is of a later step than the one before
+    // And the last step is saved once the stream does go quiet.
+    await c.whenIdle();
+    expect(store.written.at(-1)!.meta.step).toBe(step);
+  });
+
+  it('without the cap the same stream is not saved at all while it lasts (the defect the cap fixes)', async () => {
+    const store = new MemoryStore();
+    const { state, src } = source();
+    const c = make(store, src, 1_000_000);
+    await c.start();
+    const t0 = performance.now();
+    let step = 0;
+    while (performance.now() - t0 < QUIET * 8) {
+      state.step = ++step;
+      c.trigger();
+      await sleep(5);
+    }
+    expect(store.written).toHaveLength(0);
+    await c.whenIdle();
+    expect(store.written.map(r => r.meta.step)).toEqual([step]);
   });
 
   it('a step that finishes while a save is in flight waits its own quiet period and is saved after it, not alongside it', async () => {

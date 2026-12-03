@@ -16,8 +16,18 @@
 // One warm-up run per condition is discarded. Prints what it measured; nothing
 // is estimated and nothing is written to a file.
 //
-//   node scripts/gate-a1.mjs            n = 12 runs per condition
+//   node scripts/gate-a1.mjs            n = 12 runs per condition, both paths, work factor 500
 //   GATE_RUNS=20 node scripts/gate-a1.mjs
+//   GATE_WF=1000 GATE_PATHS=run node scripts/gate-a1.mjs
+//        a Run at work factor 1000 lasts longer than AUTOSAVE_MAX_WAIT_MS (1 s), so the cap
+//        actually fires; at 500 a Run lasts about 540 ms and it cannot (measured Dec 3).
+//
+// Decision rule for the cap, fixed before measuring (Dec 3, author's review): overhead =
+// (median on - median off) / median off, on the Run path. More than about 2 %, at either
+// work factor: report it and decide together; the rule is not changed after the numbers.
+//
+// After the timed runs, a separate probe (3 runs, autosave on) records WHICH steps were
+// saved during a Run. It runs apart so its observer cannot disturb the timings above.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,6 +36,13 @@ import { build, preview } from 'vite';
 import { connect, pageHelpers, sleep } from './cdp.mjs';
 
 const RUNS = Number(process.env.GATE_RUNS ?? 12);
+const WF = Number(process.env.GATE_WF ?? 500);
+const PATHS = (process.env.GATE_PATHS ?? 'run,click').split(',');
+// GATE_CAP_MS replaces the default cap (1000) in the copy of the Worker bundle that Chrome receives, for
+// this measurement only; the app is not changed. It exists to exercise the cap, because a 13-step Run
+// (about 540 ms at work factor 500, about 960 ms at 1000) is shorter than the shipped 1 s cap.
+const CAP_MS = process.env.GATE_CAP_MS ? Number(process.env.GATE_CAP_MS) : null;
+const CAP_DEFAULT = 'r=250,i=1e3){this.quietMs=r,this.maxWaitMs=i';
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const PORT = 9351;
 const WITHOUT_IDB = "Object.defineProperty(self, 'indexedDB', { value: undefined, configurable: true });";
@@ -49,7 +66,7 @@ try {
   }
   const browser = await connect(version.webSocketDebuggerUrl, 'browser');
 
-  async function oneRun(autosaveOn, mode) {
+  async function oneRun(autosaveOn, mode, probeSaves = false) {
     const { result: { browserContextId } } = await browser.send('Target.createBrowserContext', {});
     const { result: { targetId } } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
     const target = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(t => t.id === targetId);
@@ -57,17 +74,21 @@ try {
     const h = pageHelpers(page);
     try {
       await page.send('Runtime.enable');
-      if (!autosaveOn) {
+      if (!autosaveOn || CAP_MS !== null) {
         await page.send('Fetch.enable', { patterns: [{ urlPattern: '*runtime.worker-*.js', requestStage: 'Response' }] });
         page.ws.addEventListener('message', async ({ data }) => {
           const msg = JSON.parse(data);
           if (msg.method !== 'Fetch.requestPaused') return;
           const body = await page.send('Fetch.getResponseBody', { requestId: msg.params.requestId });
-          const original = body.result.base64Encoded ? Buffer.from(body.result.body, 'base64').toString('utf8') : body.result.body;
+          let code = body.result.base64Encoded ? Buffer.from(body.result.body, 'base64').toString('utf8') : body.result.body;
+          if (CAP_MS !== null) {
+            if (!code.includes(CAP_DEFAULT)) throw new Error('GATE_CAP_MS: the cap constant was not found in the Worker bundle, so the measurement would use the wrong value');
+            code = code.replace(CAP_DEFAULT, `r=250,i=${CAP_MS}){this.quietMs=r,this.maxWaitMs=i`);
+          }
           await page.send('Fetch.fulfillRequest', {
             requestId: msg.params.requestId, responseCode: 200,
             responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }],
-            body: Buffer.from(`${WITHOUT_IDB}\n${original}`).toString('base64'),
+            body: Buffer.from(`${autosaveOn ? '' : `${WITHOUT_IDB}\n`}${code}`).toString('base64'),
           });
         });
       }
@@ -75,7 +96,17 @@ try {
       await h.waitFor('ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
       const state = await h.evaluate("document.getElementById('autosave-strip') ? 'on' : document.getElementById('autosave-unavailable') ? 'off' : 'unknown'");
       if (state !== (autosaveOn ? 'on' : 'off')) throw new Error(`autosave is "${state}" but the condition is ${autosaveOn ? 'on' : 'off'}`);
+      if (WF !== 500) {
+        await h.setSelect('#work-factor', WF);
+        await h.waitFor('work factor applied', `document.getElementById('work-factor').value === '${WF}' && document.getElementById('status')?.textContent.includes('Main run: ready, step 0')`, 30_000);
+      }
       await h.evaluate("document.querySelector('#transcript-panel > details').open = true");
+      if (probeSaves) {
+        // Only in the separate probe: which steps does the strip report as saved, in order?
+        await h.evaluate(`(() => { window.__saved = []; const strip = document.getElementById('autosave-strip');
+          new MutationObserver(() => { const m = /saved step (\\d+) at/.exec(document.getElementById('autosave-status')?.textContent ?? ''); if (m && window.__saved.at(-1) !== Number(m[1])) window.__saved.push(Number(m[1])); })
+            .observe(strip, { subtree: true, childList: true, characterData: true }); return true; })()`);
+      }
       // Timed inside the page (performance.now). Polling from outside (every 100 ms) would quantize each
       // step to about 100 ms and hide a difference of a few ms.
       const stepMs = await h.evaluate(`(async () => {
@@ -111,7 +142,8 @@ try {
       const lines = await h.evaluate("[...document.querySelectorAll('#transcript li')].map(l => l.textContent)");
       const perStep = lines.filter(l => /main (step|final answer)/.test(l)).map(l => ({ compute: Number(l.match(/compute ([\d.]+) ms/)?.[1] ?? NaN), capture: Number(l.match(/capture ([\d.]+) ms/)?.[1] ?? NaN) }));
       const exportWrite = saves?.match(/export ([\d.]+) ms \+ write ([\d.]+) ms/);
-      return { wall, stepMs, compute: perStep.map(s => s.compute), capture: perStep.map(s => s.capture), exportMs: exportWrite ? Number(exportWrite[1]) : null, writeMs: exportWrite ? Number(exportWrite[2]) : null, steps: perStep.length };
+      const savedSteps = probeSaves ? await h.evaluate('window.__saved') : null;
+      return { savedSteps, wall, stepMs, compute: perStep.map(s => s.compute), capture: perStep.map(s => s.capture), exportMs: exportWrite ? Number(exportWrite[1]) : null, writeMs: exportWrite ? Number(exportWrite[2]) : null, steps: perStep.length };
     } finally {
       page.ws.close();
       await browser.send('Target.disposeBrowserContext', { browserContextId });
@@ -120,7 +152,7 @@ try {
 
   // Warm-up (discarded), then ABAB, for each path.
   const results = {};
-  for (const mode of ['run', 'click']) {
+  for (const mode of PATHS) {
     await oneRun(true, mode);
     await oneRun(false, mode);
     const runs = { on: [], off: [] };
@@ -131,8 +163,8 @@ try {
     results[mode] = runs;
   }
 
-  console.log(`GATE A1 (Chrome headless ${version.Browser}; 13 steps per run; n = ${RUNS} per condition and path, interleaved; 1 warm-up run per condition discarded)`);
-  for (const mode of ['run', 'click']) {
+  console.log(`GATE A1 (Chrome headless ${version.Browser}; work factor ${WF}; cap ${CAP_MS ?? 1000} ms${CAP_MS === null ? '' : ' (OVERRIDDEN for this measurement only)'}; 13 steps per run; n = ${RUNS} per condition and path, interleaved; 1 warm-up run per condition discarded)`);
+  for (const mode of PATHS) {
     const runs = results[mode];
     const on = runs.on.map(r => r.wall);
     const off = runs.off.map(r => r.wall);
@@ -151,7 +183,12 @@ try {
       console.log(`  per-step latency median, off: ${perStep(runs.off).map(v => fmt(v)).join(' ')}`);
     }
   }
-  const runs = results.run;
+  const runs = results[PATHS[0]];
+  if (PATHS.includes('run')) {
+    const probe = [];
+    for (let i = 0; i < 3; i++) probe.push((await oneRun(true, 'run', true)).savedSteps);
+    console.log(`\nsteps reported as saved during a Run, 3 separate runs with autosave on: ${probe.map(p => `[${p.join(', ')}]`).join(' ')}`);
+  }
   const exp = runs.on.map(r => r.exportMs).filter(v => v !== null);
   const wr = runs.on.map(r => r.writeMs).filter(v => v !== null);
   console.log(`\nlast save of each "on" Run (step 13): export ${stats(exp)}; IndexedDB write ${stats(wr)}`);
