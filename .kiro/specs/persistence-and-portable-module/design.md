@@ -171,7 +171,7 @@ file ≤ 16 MiB  →  outer digest  →  inflate with a running size cap  →  t
 → else: ModuleMismatch (as today)
 ```
 
-`inspectModule` is a small pure TypeScript walk over the WebAssembly binary sections (about 40 lines, no dependency): section ids and sizes; the import section must be absent or empty; the start section (id 8) must be absent; exactly one memory entry with the "has maximum" flag only (not shared, not 64-bit), initial = maximum, ≤ 128 pages; the export names and kinds are compared to the list in `guest.ts` (`REQUIRED_EXPORTS`). After the walk, `WebAssembly.validate` is called; compiling is only done after consent. I rely on a hand-written section walk because the JavaScript API cannot report a memory's maximum.
+`inspectModule` is a small pure TypeScript walk over the WebAssembly binary sections (about 40 lines, no dependency): section ids and sizes; the import section must be absent or empty; the start section (id 8) must be absent; exactly one memory entry with the "has maximum" flag only (not shared, not 64-bit), initial = maximum, ≤ 128 pages; every name in `guest.ts` (`REQUIRED_EXPORTS`, exported for this) must be exported with its kind; extra exports are allowed (the frozen module exports three more). After the walk, `WebAssembly.validate` is called; compiling is only done after consent. I rely on a hand-written section walk because the JavaScript API cannot report a memory's maximum.
 
 ### Caps (proposed, with reasons)
 
