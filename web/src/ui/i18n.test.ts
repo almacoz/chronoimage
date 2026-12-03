@@ -59,6 +59,7 @@ describe('interface language', () => {
       real(() => buildModule({ memory: { flags: 1, min: 128, max: 128 }, memoryCount: 2 })),
       real(() => buildModule({ exports: [{ name: 'memory', kind: 2 }] })),
       new PromptNotAllowedError('x').message,
+      'Recorded responses are not used for a module loaded from an image. Turn Live on to run it.',
       new ModuleRejectedError('compile', 'The module does not compile: CompileError: wasm validation').message,
       new ModuleRejectedError('state', 'The module cannot run the saved state: Guest state layout v0').message,
       new ModuleRejectedError('state', "The module's state block does not parse after restoring the image: bad magic").message,

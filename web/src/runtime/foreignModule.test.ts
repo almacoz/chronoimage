@@ -246,7 +246,7 @@ describe('running a module from a file', () => {
     const pending = await openForeign(api);
     const { state } = await api.confirmForeignModule(pending.token);
     expect(state.fixtures.moduleMatches).toBe(false);
-    expect(state.recordedLimitation).toContain('different agent module');
+    expect(state.recordedLimitation).toBe('Recorded responses are not used for a module loaded from an image. Turn Live on to run it.');
     await expect(api.run()).rejects.toMatchObject({ name: 'LiveRequired' });
     const stopped = await api.getState();
     expect(stopped.branches[0].status).toBe('blocked');
@@ -254,6 +254,22 @@ describe('running a module from a file', () => {
     expect(stopped.branches[0].step).toBeLessThan(13);
   }, 60_000);
 
+  it('the recordings are refused even when the module from the file IS the one they were recorded for, and the page says so', async () => {
+    // The page bundles the variant; the image is of the frozen agent, whose hash equals the fixtures' moduleSha256.
+    const frozenPage = await page();
+    for (let i = 0; i < 3; i++) await frozenPage.advance();
+    const image = (await frozenPage.exportImage('main', 3)).bytes;
+    const api = await page({ loadModule: async () => foreign });
+    const pending = await openForeign(api, image);
+    expect(pending.moduleSha256).toBe(frozenHash);
+    expect(fixtures.moduleSha256).toBe(frozenHash);
+    const { state } = await api.confirmForeignModule(pending.token);
+    expect(state.fixtures.moduleMatches).toBe(false);
+    expect(state.recordedLimitation).toBe('Recorded responses are not used for a module loaded from an image. Turn Live on to run it.');
+    await expect(api.run()).rejects.toMatchObject({ name: 'LiveRequired' });
+    // "New run" is the bundled (variant) agent again; its own recordings do not match either, and the page says that instead.
+    expect((await api.boot()).recordedLimitation).toContain('different agent module');
+  }, 60_000);
   it('with Live on it finishes with the same final memory hash as an uninterrupted run of the same module', async () => {
     // Live is a fake proxy that replays the recorded answers from the effect position the image stopped at.
     const api = await page({ liveFetch: replayProxy(cursor7) });

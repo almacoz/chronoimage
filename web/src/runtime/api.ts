@@ -512,12 +512,14 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   const fixtureInfo = (): FixtureInfo => ({
     entries: bundled?.recorded.size ?? 0,
     workFactor: fixtureSet?.workFactor ?? null,
-    moduleMatches: fixtureSet?.moduleSha256 === hash,
+    // A module from a file never uses the recordings, even if its hash happens to equal theirs (its router has none).
+    moduleMatches: !foreign && fixtureSet?.moduleSha256 === hash,
     recordedAt: fixtureSet?.recordedAt ?? null,
     forkStep: fixtureSet?.forkStep ?? null,
   });
 
   const recordedLimitation = (): string | null => {
+    if (foreign) return 'Recorded responses are not used for a module loaded from an image. Turn Live on to run it.';
     const info = fixtureInfo();
     if (info.entries === 0) return 'No recorded responses are deployed. Turn Live on to run the agent.';
     if (!info.moduleMatches) return 'The recorded responses belong to a different agent module. Turn Live on to run this one.';
