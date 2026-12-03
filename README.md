@@ -1,6 +1,6 @@
 # ChronoImage
 
-**A WebAssembly agent whose whole memory is an image you can snapshot, crash, restore, fork and carry to another window.**
+**Inspect, rewind and hand over an AI agent's whole memory: Smalltalk-80's image, rescued for auditing AI agents.**
 
 Smalltalk-80 kept an entire running system in one image file that you could save, carry to another machine, resume and inspect. ChronoImage rescues that idea for an AI agent: a small Rust agent compiled to WebAssembly runs in the browser, and after every step its complete 8 MiB memory is captured. When it crashes you restore it instead of starting over; when you want to try another strategy you fork it; when you want to move it you save a `.chrono` file and drop it into a clean window, where it resumes. The AI model itself is never touched: what is captured is the memory of the program that uses it. It has limits, listed below, but it works end to end.
 

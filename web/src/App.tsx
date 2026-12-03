@@ -12,6 +12,7 @@ import { Help } from './ui/Help.js';
 import { bytes, int } from './ui/format.js';
 import { applyLang, initialLang, LangContext, runtimeText, type Lang } from './ui/i18n.js';
 import { Header } from './ui/Header.js';
+import { HowItWorks } from './ui/HowItWorks.js';
 import { AutosaveBar } from './ui/AutosavePanel.js';
 import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel, type SavedImage } from './ui/ImagePanel.js';
@@ -148,6 +149,21 @@ export default function App() {
   const [race, setRace] = useState<RaceResult | null>(null);
   const [forkSummary, setForkSummary] = useState<ForkSummary | null>(null);
   const [exported, setExported] = useState<SavedImage | null>(null);
+  // "How it works": the chunks that changed in the main branch's latest step, as measured in this run.
+  const [latestChange, setLatestChange] = useState<{ step: number; changed: number[]; chunkCount: number; previous: boolean } | null>(null);
+  const mainStep = state?.branches[0]?.step ?? 0;
+  const moduleSha = state?.module.sha256;
+  useEffect(() => {
+    if (mainStep < 1) return;
+    let alive = true;
+    void query(async api => {
+      const h = await api.heatmap('main', mainStep);
+      if (alive) setLatestChange({ step: mainStep, changed: h.changed, chunkCount: h.chunkCount, previous: h.previous });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [mainStep, moduleSha, query]);
   const [forkStepChoice, setForkStepChoice] = useState(DEFAULT_FORK_STEP);
   // Branch B's edit; a null work factor means "same as the main run".
   const [editStrategy, setEditStrategy] = useState(1);
@@ -385,6 +401,7 @@ export default function App() {
         onWorkFactor={value => { setEditWorkFactor(null); void newRun(value); }}
         onLang={setLang}
       />
+      <HowItWorks chunkCount={state?.chunkCount ?? null} changed={latestChange && latestChange.step === mainStep && latestChange.previous ? latestChange.changed : null} changedStep={latestChange && latestChange.step === mainStep && latestChange.previous ? latestChange.step : null} />
       {state && main && <DemoBar steps={demo} busy={busyAction} />}
       {dragging && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent-950/70 text-lg text-accent-100">{c.drop}</div>

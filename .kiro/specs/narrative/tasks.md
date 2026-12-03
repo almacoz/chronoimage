@@ -4,11 +4,11 @@ One commit per task, no push, no merge. After each task: `tsc`, `eslint`, `npm t
 
 ## P1 (target Dec 3, 18:00)
 - [x] N0. This spec, committed
-- [ ] N1. Header, hook, three-step strip with SVG, "More detail" (Req 25)
+- [x] N1. Header, hook, three-step strip with SVG, "More detail" (Req 25)
 - [ ] N2. Guided demo as an audit case and plain panel subtitles (Req 26)
 - [ ] N3. Recovery race: names, one-sentence conclusion, readable cost (Req 27)
-- [ ] N4. Memory panel: legend and "no earlier step" after a resume (Req 28). Failing test first
-- [ ] N5. Autosave strip after Resume (Req 29). Failing test first
+- [x] N4. Memory panel: legend and "no earlier step" after a resume (Req 28). Failing test first
+- [x] N5. Autosave strip after Resume (Req 29). Failing test first
 - [ ] N6. Fork in plain words, strategies checked against the guest (Req 30)
 - [ ] N7. Live edit: browser check of the refresh, next question with highlights, plain LiveRequired, which edits matter (Req 31)
 - [ ] N8. Search the memory over time (Req 32)

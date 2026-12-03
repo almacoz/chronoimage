@@ -9,6 +9,10 @@ import { Notice } from './Panel.js';
 import { ThemeToggle } from './ThemeToggle.js';
 
 const en = {
+  hook: "Inspect, rewind and hand over an AI agent's whole memory: Smalltalk-80's image, rescued for auditing AI agents.",
+  trace: 'A trace shows what an agent said. An image shows what it had in memory when it said it.',
+  untouched: 'The AI model is never touched: we capture the memory of the program that uses it.',
+  moreDetail: 'More detail',
   tagline: "A WebAssembly agent whose whole memory is snapshotted after every step: Smalltalk's image idea, brought back. Smalltalk saved the whole running system in one file and resumed it later; today's compiled-file tooling gave that up, so a stopped program loses its state.",
   labelTitle: 'Live only if every LLM answer in this run came from the provider; otherwise Recorded.',
   live: 'LIVE',
@@ -24,6 +28,10 @@ const en = {
   liveOff: (reason: string): ReactNode => `Live is off: ${reason}. Recorded mode needs no network.`,
 };
 const es: typeof en = {
+  hook: 'Inspecciona, rebobina y entrega la memoria completa de un agente de IA: la imagen de Smalltalk-80, rescatada para auditar agentes.',
+  trace: 'Una traza muestra lo que el agente dijo. Una imagen muestra lo que tenía en memoria cuando lo dijo.',
+  untouched: 'No tocamos la IA: capturamos la memoria del programa que la usa.',
+  moreDetail: 'Más detalle',
   tagline: 'Un agente WebAssembly cuya memoria completa se guarda en un snapshot después de cada paso: la idea de la imagen de Smalltalk, recuperada. Smalltalk guardaba todo el sistema en ejecución en un solo archivo y lo reanudaba después; las herramientas actuales, basadas en archivos compilados, perdieron eso, y un programa detenido pierde su estado.',
   labelTitle: 'En vivo solo si todas las respuestas del LLM de esta ejecución vinieron del proveedor; si no, Grabado.',
   live: 'EN VIVO',
@@ -55,9 +63,15 @@ export function Header({ state, disabled, onLive, onWorkFactor, onLang }: {
   return (
     <header className="ci-menubar border-b border-line bg-canvas/80 backdrop-blur">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-        <div>
+        <div className="max-w-3xl space-y-1">
           <h1 className="text-xl font-semibold tracking-tight text-title">ChronoImage</h1>
-          <p className="text-sm text-muted">{c.tagline}</p>
+          <p id="hook" className="text-base text-balance text-strong">{c.hook}</p>
+          <p id="hook-trace" className="text-sm text-body">{c.trace}</p>
+          <p id="hook-untouched" className="text-xs text-muted">{c.untouched}</p>
+          <details id="more-detail" className="text-sm text-muted">
+            <summary className="cursor-pointer text-xs text-label">{c.moreDetail}</summary>
+            <p className="mt-1">{c.tagline}</p>
+          </details>
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <span
