@@ -506,8 +506,14 @@ try {
     await h.waitFor('ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0') && document.getElementById('work-factor').value === '500'", 60_000);
     await h.evaluate(`document.querySelectorAll('details').forEach(d => { d.open = false; })`);
     const done = [];
-    const target = { run: 'run-panel', crash: 'recover-panel', race: 'race-results', proceed: 'run-panel', fork: 'fork-effect', save: 'image-section' };
-    for (const id of ['run', 'crash', 'race', 'proceed', 'fork', 'save']) {
+    const target = { run: 'run-panel', crash: 'recover-panel', race: 'race-results', proceed: 'run-panel', review: 'inspector-panel', fork: 'fork-effect', save: 'image-section' };
+    // Spec 3, N2: seven steps with plain titles, in this order, each answering an audit question.
+    const titles = await h.evaluate("[...document.querySelectorAll('#guided-demo [data-demo-step]')].map(li => li.querySelector('div').textContent.replace(/^[✓\\d]+/, '').trim())");
+    const wanted = ['The agent works', 'Something goes wrong (it falls at step 9)', 'Recover it without repeating anything', 'Continue from the copy', 'Review its memory and correct it', 'Try what would have happened', 'Hand the image to someone else'];
+    if (JSON.stringify(titles) !== JSON.stringify(wanted)) throw new Error(`demo titles: ${JSON.stringify(titles)}`);
+    const questions = await h.evaluate("[...document.querySelectorAll('#guided-demo [data-demo-step] p:first-of-type')].map(p => p.textContent.includes('?'))");
+    if (questions.some(q => !q)) throw new Error(`a demo step has no audit question: ${JSON.stringify(questions)}`);
+    for (const id of ['run', 'crash', 'race', 'proceed', 'review', 'fork', 'save']) {
       await h.waitFor(`demo ${id} button`, `!!document.getElementById('demo-${id}') && !document.getElementById('demo-${id}').disabled`, 60_000);
       if (id === 'fork') {
         // B3: two visible actions. First "Fork": branches ready, not run.
@@ -531,7 +537,9 @@ try {
     // B1: after steps 1-6 the Image panel says main · step 9 everywhere.
     const image = { button: await h.text('#export'), saved: await h.text('#image-saved'), inspector: await h.text('#inspector-panel summary') };
     if (image.button !== 'Save image of main · step 9' || image.saved !== 'Saved: main · step 9' || !image.inspector.includes('Main run, snapshot after step 9')) throw new Error(`B1: ${JSON.stringify(image)}`);
-    if (!(await h.text('#demo-move-manual'))?.startsWith('Manual step')) throw new Error('B5: Move it has no explanation');
+    if (!(await h.text('#demo-save-manual'))?.startsWith('Manual step')) throw new Error('B5: handing over the image has no explanation');
+    const subtitles = await h.evaluate("['inspector-panel', 'image-section', 'transcript-panel'].map(id => document.getElementById(id).querySelector('summary').textContent)");
+    if (!/held in memory/.test(subtitles[0]) || !/verifiable copy \(not signed\)/.test(subtitles[1]) || !/record of this session/.test(subtitles[2])) throw new Error(`panel subtitles: ${JSON.stringify(subtitles)}`);
     if (!(await h.evaluate("!!document.getElementById('demo-bar') && getComputedStyle(document.getElementById('demo-bar')).position === 'sticky'"))) throw new Error('no sticky demo bar');
     const e = await effectOf(h);
     if (e.control !== 'true' || e.differ === 0) throw new Error(`demo fork effect: ${JSON.stringify(e)}`);

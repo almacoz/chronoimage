@@ -33,20 +33,20 @@ const en = {
   busy: (label: string) => label,
   starting: 'Starting',
   demo: {
-    run: { title: 'Run', detail: (n: number) => `Run to step ${n}; a snapshot is taken after every step.` },
-    crash: { title: 'Crash', detail: (n: number) => `Run to step ${n}, then discard the live instance.` },
-    race: { title: 'Race', detail: 'Cold restart, journal replay and restore, 5 times each.' },
-    proceed: { title: 'Proceed', detail: 'Restore the snapshot and run to the final answer.' },
+    run: { title: 'The agent works', detail: (n: number) => `Run it to step ${n}: after every step a copy of its memory (snapshot) is kept. What was it holding at each step?` },
+    crash: { title: (n: number) => `Something goes wrong (it falls at step ${n})`, detail: (n: number) => `The live agent is discarded at step ${n}, as in a crash: its copies survive, so what is lost and what is kept?` },
+    race: { title: 'Recover it without repeating anything', detail: 'Three ways back to the crash step, each timed five times: start from zero, replay with the saved answers, or paste the copy. How much does recovering cost?' },
+    proceed: { title: 'Continue from the copy', detail: 'Paste the copy into a new agent and run to the end: what did it know at the crash step, and does it end the same?' },
+    review: { title: 'Review its memory and correct it', detail: 'Open the Inspector at the crash step: read what it held, search a word through time, fix a value. Since when does it believe this?' },
     fork: {
-      title: 'Edit and fork',
-      detail: (step: number, edited: boolean, s: number, wf: number) => `Fork at step ${step}; B gets ${edited ? 'your edit' : "A's config"} (strategy ${s}, work_factor ${wf}). Run both, see the effect.`,
+      title: 'Try what would have happened',
+      detail: (step: number, edited: boolean, s: number, wf: number) => `Like a saved game, play step ${step} twice: A as before, B with ${edited ? 'your edit' : "A's config"} (strategy ${s}, work_factor ${wf}). What would it have done without this fact? Run both and see the effect.`,
       needsLive: (step: number) => `This edit asks an unrecorded question at step ${step}. Turn Live on or pick another edit in the Fork panel.`,
       ready: (step: number | null) => `Forked at step ${step}: both branches are ready and have not run yet. Run them to see the effect.`,
       forkAction: 'Fork',
       runAction: 'Run both',
     },
-    save: { title: 'Save image', detail: (n: number) => `Save the main run at step ${n} as a .chrono file.` },
-    move: { title: 'Move it', detail: 'Download it, open a private window here, drop the file: the agent resumes at that step.' },
+    save: { title: 'Hand the image to someone else', detail: (n: number) => `Save the run at step ${n} as a .chrono file (a verifiable copy, not signed) and open it in another window: can another person see exactly what you saw?` },
   },
   drop: 'Drop a .chrono image to resume it',
   dismiss: 'dismiss',
@@ -63,15 +63,15 @@ const en = {
   },
   recover: { title: 'Crash and recover', subtitle: 'Discard the live instance at step N, then compare three ways to get the state at N back.' },
   fork: { title: 'Fork', subtitle: 'Two branches from the same snapshot: A unchanged, B with your edit to its config block.' },
-  inspector: { title: 'Inspector', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot after ${final ? 'the final answer' : `step ${step ?? '—'}`}` },
+  inspector: { title: 'Inspector', audit: 'What the agent held in memory at a given step, and what you can correct.', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot after ${final ? 'the final answer' : `step ${step ?? '—'}`}` },
   memory: {
     title: 'Memory',
     subtitle: (cells: number, kib: number) => `The agent's memory in ${int(cells)} pieces (chunks) of ${kib} KiB. Each cell is one piece.`,
     heatmap: 'Memory heatmap',
     perChunk: ' · one cell per piece (chunk)',
   },
-  image: { title: 'Image', subtitle: 'Save a snapshot as a portable file, or resume from one in any window.' },
-  transcript: { title: 'Transcript', subtitle: 'What happened in this session, in order, as measured.' },
+  image: { title: 'Image', subtitle: 'What you hand over: a verifiable copy (not signed) of the memory at one step, to open in any window.' },
+  transcript: { title: 'Transcript', subtitle: 'The record of this session, in order and as measured: what was done, when, and what it cost.' },
   limits: (module: string) => `Limits: snapshots are taken only at step boundaries; a snapshot restores only into the same agent module (${module}…), and an image carries its module and asks before running one this page does not have; the snapshot store and the effect log live in this tab's memory; after a reload only the main branch's latest step survives (autosaved in this browser), and forks are not autosaved. Save an image to keep more.`,
   recorded: (n: number, date: string | null) => `Recorded mode serves real answers captured once from the live provider (${n} answers${date ? `, recorded ${date}` : ''}). Every number on this page is measured in this browser, reported by the provider, or labeled as derived from recorded values.`,
   credit: 'After Smalltalk-80 (Xerox PARC, 1980), whose image kept a whole running system in one file that could be saved and resumed; its Inspector, Transcript and notifier name the panels here. ChronoImage revives the image for one WebAssembly agent; it does not revive the language, the live object system or the windowed environment.',
@@ -88,20 +88,20 @@ const es: typeof en = {
   busy: (label: string) => BUSY_ES[label] ?? label,
   starting: 'Iniciando',
   demo: {
-    run: { title: 'Ejecutar', detail: (n: number) => `Ejecuta hasta el paso ${n}; se toma un snapshot después de cada paso.` },
-    crash: { title: 'Fallo', detail: (n: number) => `Ejecuta hasta el paso ${n} y descarta la instancia viva.` },
-    race: { title: 'Carrera', detail: 'Reinicio en frío, repetición del registro y restauración, 5 veces cada una.' },
-    proceed: { title: 'Proceed', detail: 'Restaura el snapshot y ejecuta hasta la respuesta final.' },
+    run: { title: 'El agente trabaja', detail: (n: number) => `Ejecútalo hasta el paso ${n}: después de cada paso se guarda una copia de su memoria (snapshot). ¿Qué guardaba en cada paso?` },
+    crash: { title: (n: number) => `Algo sale mal (se cae en el paso ${n})`, detail: (n: number) => `El agente vivo se descarta en el paso ${n}, como en un fallo: sus copias sobreviven, ¿qué se pierde y qué se conserva?` },
+    race: { title: 'Recuperarlo sin repetir nada', detail: 'Tres caminos de vuelta al paso del fallo, cada uno medido cinco veces: empezar de cero, repetir con las respuestas guardadas o pegar la copia. ¿Cuánto cuesta recuperarlo?' },
+    proceed: { title: 'Seguir desde la copia', detail: 'Pega la copia en un agente nuevo y ejecuta hasta el final: ¿qué sabía en el paso del fallo y termina igual?' },
+    review: { title: 'Revisar su memoria y corregirla', detail: 'Abre el Inspector en el paso del fallo: lee lo que guardaba, busca una palabra a lo largo del tiempo, corrige un valor. ¿Desde cuándo cree esto?' },
     fork: {
-      title: 'Editar y bifurcar',
-      detail: (step: number, edited: boolean, s: number, wf: number) => `Bifurca en el paso ${step}; B recibe ${edited ? 'tu edición' : 'la config de A'} (strategy ${s}, work_factor ${wf}). Ejecuta ambas y mira el efecto.`,
+      title: 'Probar qué habría pasado',
+      detail: (step: number, edited: boolean, s: number, wf: number) => `Como en una partida guardada, juega el paso ${step} dos veces: A como antes, B con ${edited ? 'tu edición' : 'la config de A'} (strategy ${s}, work_factor ${wf}). ¿Qué habría hecho sin este dato? Ejecuta ambas y mira el efecto.`,
       needsLive: (step: number) => `Esta edición hace una pregunta no grabada en el paso ${step}. Activa el modo en vivo o elige otra edición en el panel Fork.`,
       ready: (step: number | null) => `Bifurcado en el paso ${step}: ambas ramas están listas y aún no se ejecutan. Ejecútalas para ver el efecto.`,
       forkAction: 'Bifurcar',
       runAction: 'Ejecutar ambas',
     },
-    save: { title: 'Guardar imagen', detail: (n: number) => `Guarda la ejecución principal en el paso ${n} como archivo .chrono.` },
-    move: { title: 'Muévela', detail: 'Descárgala, abre aquí una ventana privada y suelta el archivo: el agente sigue en ese paso.' },
+    save: { title: 'Entregar la imagen a otra persona', detail: (n: number) => `Guarda la ejecución en el paso ${n} como archivo .chrono (una copia verificable, no firmada) y ábrelo en otra ventana: ¿otra persona puede ver exactamente lo que viste?` },
   },
   drop: 'Suelta una imagen .chrono para reanudarla',
   dismiss: 'cerrar',
@@ -118,15 +118,15 @@ const es: typeof en = {
   },
   recover: { title: 'Fallo y recuperación', subtitle: 'Descarta la instancia viva en el paso N y compara tres formas de recuperar el estado de N.' },
   fork: { title: 'Fork', subtitle: 'Dos ramas desde el mismo snapshot: A sin cambios, B con tu edición en su config block.' },
-  inspector: { title: 'Inspector', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot después de ${final ? 'la respuesta final' : `el paso ${step ?? '—'}`}` },
+  inspector: { title: 'Inspector', audit: 'Lo que el agente tenía en memoria en un paso dado, y lo que puedes corregir.', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot después de ${final ? 'la respuesta final' : `el paso ${step ?? '—'}`}` },
   memory: {
     title: 'Memoria',
     subtitle: (cells: number, kib: number) => `La memoria del agente en ${int(cells)} trozos (chunks) de ${kib} KiB. Cada celda es un trozo.`,
     heatmap: 'Mapa de memoria',
     perChunk: ' · una celda por trozo (chunk)',
   },
-  image: { title: 'Imagen', subtitle: 'Guarda un snapshot como archivo portable, o reanuda desde uno en cualquier ventana.' },
-  transcript: { title: 'Transcript', subtitle: 'Lo que pasó en esta sesión, en orden, tal como se midió.' },
+  image: { title: 'Imagen', subtitle: 'Lo que entregas: una copia verificable (no firmada) de la memoria en un paso, para abrir en cualquier ventana.' },
+  transcript: { title: 'Transcript', subtitle: 'El registro de esta sesión, en orden y tal como se midió: qué se hizo, cuándo y cuánto costó.' },
   limits: (module: string) => `Límites: los snapshots se toman solo entre pasos; un snapshot solo se restaura en el mismo módulo del agente (${module}…), y una imagen trae su módulo y pregunta antes de ejecutar uno que esta página no tiene; el almacén de snapshots y el registro de efectos viven en la memoria de esta pestaña; tras recargar solo sobrevive el último paso de la rama principal (autoguardado en este navegador) y las bifurcaciones no se autoguardan. Guarda una imagen para conservar más.`,
   recorded: (n: number, date: string | null) => `El modo Grabado sirve respuestas reales capturadas una vez del proveedor en vivo (${n} respuestas${date ? `, grabadas el ${date}` : ''}). Cada número de esta página se midió en este navegador, lo informó el proveedor o está marcado como derivado de valores grabados.`,
   credit: 'Inspirado en Smalltalk-80 (Xerox PARC, 1980), cuya imagen guardaba un sistema completo en ejecución en un archivo que se podía guardar y reanudar; su Inspector, su Transcript y su notifier dan nombre a los paneles. ChronoImage revive la imagen para un agente WebAssembly; no revive el lenguaje, el sistema de objetos vivos ni el entorno de ventanas.',
@@ -149,6 +149,7 @@ export default function App() {
   const [race, setRace] = useState<RaceResult | null>(null);
   const [forkSummary, setForkSummary] = useState<ForkSummary | null>(null);
   const [exported, setExported] = useState<SavedImage | null>(null);
+  const [reviewed, setReviewed] = useState(false);
   // "How it works": the chunks that changed in the main branch's latest step, as measured in this run.
   const [latestChange, setLatestChange] = useState<{ step: number; changed: number[]; chunkCount: number; previous: boolean } | null>(null);
   const mainStep = state?.branches[0]?.step ?? 0;
@@ -256,6 +257,7 @@ export default function App() {
   const main = state?.branches[0];
 
   const resetView = () => {
+    setReviewed(false);
     setRace(null);
     setForkSummary(null);
     setSelectedBranch('main');
@@ -316,7 +318,7 @@ export default function App() {
       },
     },
     {
-      id: 'crash', title: c.demo.crash.title, detail: c.demo.crash.detail(CRASH_STEP_DEMO), done: has('crash'),
+      id: 'crash', title: c.demo.crash.title(CRASH_STEP_DEMO), detail: c.demo.crash.detail(CRASH_STEP_DEMO), done: has('crash'),
       run: async () => {
         setRace(null);
         await call('Crashing', api => api.runToAndCrash(Math.max(CRASH_STEP_DEMO, main.step)));
@@ -336,6 +338,15 @@ export default function App() {
         if (state.crash) await call('Restoring', api => api.resumeFromSnapshot());
         await runLoop('Running', api => api.advance(), mainStopped);
         void reveal('run-panel');
+      },
+    },
+    {
+      id: 'review', title: c.demo.review.title, detail: c.demo.review.detail, done: reviewed,
+      run: async () => {
+        setReviewed(true);
+        setSelectedBranch('main');
+        setSelectedStep(CRASH_STEP_DEMO);
+        void reveal('inspector-panel');
       },
     },
     {
@@ -366,16 +377,13 @@ export default function App() {
       },
     },
     {
-      id: 'save', title: c.demo.save.title, detail: c.demo.save.detail(CRASH_STEP_DEMO), done: has('export'),
+      id: 'save', title: c.demo.save.title, detail: c.demo.save.detail(CRASH_STEP_DEMO), done: has('export'), manual: true,
       run: async () => {
         setSelectedBranch('main');
         setSelectedStep(CRASH_STEP_DEMO);
         await call('Saving the image', async api => { setExported({ ...(await api.exportImage('main', CRASH_STEP_DEMO)), branch: 'main' }); });
         void reveal('image-section');
       },
-    },
-    {
-      id: 'move', title: c.demo.move.title, detail: c.demo.move.detail, done: has('import'),
     },
   ] : [];
 
@@ -515,7 +523,7 @@ export default function App() {
             </Panel>
 
             <div className="grid items-start gap-6 xl:grid-cols-2">
-                <Panel collapsible id="inspector-panel" title={c.inspector.title} subtitle={c.inspector.subtitle(c.branch[branch.id], step === TOTAL_STEPS, step)}>
+                <Panel collapsible id="inspector-panel" title={c.inspector.title} subtitle={`${c.inspector.audit} ${c.inspector.subtitle(c.branch[branch.id], step === TOTAL_STEPS, step)}`}>
                   <Inspector
                     view={shownInspect}
                     chunkSize={state.chunkSize}

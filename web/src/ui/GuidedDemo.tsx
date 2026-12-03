@@ -10,6 +10,8 @@ export interface DemoStep {
   run?: () => Promise<void>;
   /** Button text when the step has more than one action (e.g. "Fork", then "Run both"). */
   action?: string;
+  /** The step ends with something the user does outside this page (open the file in another window): shown once the button has run. */
+  manual?: boolean;
   done: boolean;
 }
 
@@ -67,7 +69,13 @@ export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }
             {step.run && active && (
               <Button id={`demo-${step.id}`} variant="primary" disabled={busy} onClick={() => void step.run!()}>{step.action ?? c.doIt}</Button>
             )}
-            {!step.run && active && (
+            {step.manual && step.done && (
+              <div className="space-y-2" id={`demo-${step.id}-manual`}>
+                <p className="text-xs text-body">{c.manual}</p>
+                <CopyUrl />
+              </div>
+            )}
+            {!step.run && !step.manual && active && (
               <div className="space-y-2" id={`demo-${step.id}-manual`}>
                 <p className="text-xs text-body">{c.manual}</p>
                 <CopyUrl />
