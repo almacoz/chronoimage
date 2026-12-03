@@ -23,7 +23,7 @@ import { Guest } from './guest.js';
 import { exportImage, ModuleMismatchError, openImage } from './image.js';
 import { ModuleRejectedError } from './moduleInspect.js';
 import { Runtime } from './runtime.js';
-import { buildModule, replaceFunctionBody, returnsConstant, withCustomSection } from './wasmBuilder.js';
+import { buildModule, loopsForever, replaceFunctionBody, returnsConstant, withCustomSection } from './wasmBuilder.js';
 import { inspectModule } from './moduleInspect.js';
 
 type Api = ReturnType<typeof createRuntimeApi>;
@@ -258,6 +258,15 @@ describe('opening an image that carries another module', () => {
     expect(state.branches[0].step).toBe(1);
     expect(await api.memoryHash('main')).toBe(before);
   }, 60_000);
+  it('the test patcher changes one function and nothing else: a never-returning step still passes the static inspection and validates', () => {
+    const hostile = replaceFunctionBody(wasm, 'step', loopsForever);
+    expect(WebAssembly.validate(hostile.slice().buffer)).toBe(true);
+    expect(inspectModule(hostile).exports).toEqual(inspectModule(wasm).exports);
+    expect(inspectModule(hostile).memory).toEqual(inspectModule(wasm).memory);
+    expect(hostile.byteLength).toBeLessThan(wasm.byteLength); // the body of step is replaced by 8 bytes
+    // the header and the first sections (types, functions, memory, exports) are byte for byte the same
+    expect(Array.from(hostile.subarray(0, 64))).toEqual(Array.from(wasm.subarray(0, 64)));
+  });
   it('a guest that cannot be built over the saved memory, and a saved memory with no state block to parse, are both ModuleRejected "state"', async () => {
     const api = await page();
     for (const image of [stubImage, blankImage]) {

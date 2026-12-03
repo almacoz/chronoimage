@@ -17,7 +17,7 @@ import { gunzipSync } from 'node:zlib';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { build, preview } from 'vite';
+import { build, createServer, preview } from 'vite';
 import { connect, pageHelpers, problems, sleep } from './cdp.mjs';
 import { decodePng, diffPng, encodePng } from './png.mjs';
 import { visualPass, VISUAL_STATES, VISUAL_WIDTHS } from './visual.mjs';
@@ -939,6 +939,64 @@ try {
     await s.h.waitFor('english', "document.documentElement.lang === 'en'");
     await s.close();
     return `Cancel and New run left the run at step 0 with ${booted.length} Worker calls, none after; refusal: "${refusal.slice(0, 80)}…"`;
+  });
+  // ---- A module that never returns (README, Limits): what really happens, observed ----
+  // The image is built in Node from the real agent with its `step` function replaced by `loop { br 0 }` (it passes the static
+  // inspection, compiles and restores). The TypeScript modules are loaded with the same vite the build uses.
+  const hostileImageFile = async () => {
+    const vite = await createServer({ root: new URL('..', import.meta.url).pathname, server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+    try {
+      const { Runtime } = await vite.ssrLoadModule('/src/runtime/runtime.ts');
+      const { EffectRouter, RecordedExecutor } = await vite.ssrLoadModule('/src/runtime/effects.ts');
+      const { exportImage } = await vite.ssrLoadModule('/src/runtime/image.ts');
+      const { replaceFunctionBody, loopsForever } = await vite.ssrLoadModule('/src/runtime/wasmBuilder.ts');
+      const fixtures = JSON.parse(readFileSync(new URL('../public/fixtures/recorded.json', import.meta.url), 'utf8'));
+      const run = await Runtime.create({
+        module: await WebAssembly.compile(frozenWasm), router: new EffectRouter(await RecordedExecutor.fromFixtureSet(fixtures), null), workFactor: 500,
+      });
+      for (let i = 0; i < 3; i++) await run.advance();
+      const hostile = replaceFunctionBody(new Uint8Array(frozenWasm), 'step', loopsForever);
+      if (!WebAssembly.validate(hostile)) throw new Error('the hostile module does not validate');
+      const { bytes } = await exportImage({
+        store: run.chunkStore, snapshot: run.snapshot(3), log: run.effectLog, moduleSha256: createHash('sha256').update(hostile).digest('hex'),
+        strategy: 0, workFactor: 500, module: hostile,
+      });
+      const path = join(downloads, 'never-returns.chrono');
+      writeFileSync(path, bytes);
+      return path;
+    } finally {
+      await vite.close();
+    }
+  };
+  await step('a module from an image that never returns: the page stays responsive, nothing in the page can stop it, and a reload recovers', async () => {
+    const path = await hostileImageFile();
+    const s = await openFresh('hostile');
+    await stepTo(s.h, 2);
+    await waitSaved(s.h, 2);
+    await s.h.setFile('#image-file', path);
+    await s.h.waitFor('the consent notice (the module passed the static inspection)', "!!document.getElementById('module-consent')");
+    await s.h.click('#module-confirm');
+    await sleep(6000); // a Worker that answered would be long done: confirming a normal module takes well under a second
+    const observed = JSON.parse(await s.h.evaluate(`JSON.stringify({
+      noticeStillThere: !!document.getElementById('module-consent'),
+      imported: !!document.getElementById('imported'),
+      disabled: ['module-confirm', 'module-cancel', 'new-run', 'run', 'step'].filter(id => document.getElementById(id)?.disabled),
+      status: document.getElementById('status')?.textContent ?? null,
+    })`));
+    if (!observed.noticeStillThere || observed.imported) throw new Error(`the Worker did not hang as expected: ${JSON.stringify(observed)}`);
+    // The main thread is not blocked: the page still reacts, it just cannot get an answer from the Worker.
+    await s.h.click('#lang-es');
+    await s.h.waitFor('the interface answers while the Worker is stuck', "document.documentElement.lang === 'es'", 5000);
+    await s.h.click('#lang-en');
+    await s.h.waitFor('english', "document.documentElement.lang === 'en'", 5000);
+    // A reload ends the Worker with the page. The run that was autosaved before the file was opened is still there.
+    await s.pg.send('Page.reload');
+    await s.h.waitFor('ready after the reload', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')", 30_000);
+    await s.h.waitFor('the saved run is offered', "!!document.getElementById('autosave-notice')", 30_000);
+    const offered = await s.h.text('#autosave-notice-meta');
+    if (!offered.startsWith('Step 2 ')) throw new Error(`the saved run after the reload: ${offered}`);
+    await s.close();
+    return `after Confirm and 6 s: notice still shown, nothing resumed, disabled in the page: ${observed.disabled.join(', ')} (Cancel and New run among them, so nothing in the page can stop it); the interface still switched language; a reload recovered, offering "${offered.slice(0, 40)}…"`;
   });
   page.ws.close();
   }
