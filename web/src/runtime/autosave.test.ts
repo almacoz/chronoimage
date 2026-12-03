@@ -203,6 +203,45 @@ describe('AutosaveController', () => {
     expect(state.calls).toBe(0);
   });
 
+  it('"Clear saved state" waits for a save that is already writing, so the cleared record does not come back', async () => {
+    const store = new MemoryStore();
+    const release = store.holdWrites(); // a slow write: the save starts and waits at the Store
+    const { state, src } = source();
+    const c = make(store, src);
+    await c.start();
+    state.step = 5;
+    c.trigger();
+    await sleep(QUIET * 3);
+    expect(c.view().saving).toBe(true);
+
+    let cleared = false;
+    const clearing = c.clear().then(() => {
+      cleared = true;
+    });
+    await sleep(QUIET * 2);
+    expect(cleared).toBe(false); // it is waiting for the write, not racing it
+    expect(store.clears).toBe(0);
+    state.step = 6;
+    c.trigger(); // a step finishing while the slot is being cleared must not schedule a save either
+    expect(c.view().scheduled).toBe(false);
+
+    release();
+    await clearing;
+    expect(store.written.map(r => r.meta.step)).toEqual([5]); // the write landed first
+    expect(store.peek()).toBeNull(); // and then the slot was emptied
+    expect(c.view()).toMatchObject({ hasSlot: false, last: null, saving: false, scheduled: false, status: { kind: 'idle' } });
+
+    await sleep(QUIET * 4); // nothing writes it back afterwards
+    expect(store.peek()).toBeNull();
+    expect(store.written).toHaveLength(1);
+
+    // and saving works again from the next finished step
+    state.step = 7;
+    c.trigger();
+    await c.whenIdle();
+    expect((store.peek() as AutosaveRecord).meta.step).toBe(7);
+  });
+
   describe('resume', () => {
     it('applies the stored image, reports the measured times, keeps the slot until the next save, and saving continues', async () => {
       const store = new MemoryStore();

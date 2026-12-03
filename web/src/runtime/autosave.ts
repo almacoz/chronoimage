@@ -225,6 +225,8 @@ export class AutosaveController {
   private readonly quietMs: number;
   /** Something newer than the last save exists. */
   private dirty = false;
+  /** "Clear saved state" is running: nothing may be scheduled or written until it is done. */
+  private clearing = false;
   private hasSlot = false;
   private last: AutosaveLast | null = null;
   private lastError: AutosaveView['lastError'] = null;
@@ -339,11 +341,18 @@ export class AutosaveController {
     }
   }
 
-  /** Discard and "Clear saved state": delete the slot; autosaving resumes. */
+  /**
+   * Discard and "Clear saved state": delete the slot; autosaving resumes. A save that is
+   * already writing finishes first and is then deleted: clearing underneath it would let
+   * its write put the record back (found Dec 3 by the author's review). While this runs,
+   * triggers are ignored, so the end of that save cannot schedule another one either.
+   */
   async clear(): Promise<void> {
     if (!this.store) return;
+    this.clearing = true;
     this.cancelScheduled();
     try {
+      while (this.savePromise) await this.savePromise;
       await this.store.clear();
       this.hasSlot = false;
       this.last = null;
@@ -351,6 +360,8 @@ export class AutosaveController {
       if (this.status.kind === 'pending' || this.status.kind === 'corrupt') this.status = { kind: 'idle' };
     } catch (error) {
       this.lastError = describe(error);
+    } finally {
+      this.clearing = false;
     }
     this.onChange();
   }
@@ -378,7 +389,7 @@ export class AutosaveController {
   }
 
   private canSave(): boolean {
-    return this.store !== null && this.status.kind === 'idle' && this.holds.length === 0;
+    return this.store !== null && this.status.kind === 'idle' && this.holds.length === 0 && !this.clearing;
   }
 
   private async runSave(): Promise<void> {
