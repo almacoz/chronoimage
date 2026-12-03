@@ -10,6 +10,10 @@
 // gap is discarded. Prints what it measured; nothing is estimated and nothing is written to a file.
 //   node scripts/step7-pause.mjs                 gaps 0,100,300,400,1000,2500 ms, n = 12 per gap
 //   PAUSE_GAPS=0,400 PAUSE_RUNS=6 node scripts/step7-pause.mjs
+//
+// Also measures how long the check itself takes when nothing interrupts it (PAUSE_CHECK_RUNS, default 12; 0 skips it): after
+// step 6 the page is left alone and the duration the Fork panel reports for the check ("each config was run offline, X in total")
+// is read. It was 1.65 to 1.69 s before the check learned to give way, so a fix must not make it much slower.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,6 +22,7 @@ import { build, preview } from 'vite';
 import { connect, pageHelpers, sleep } from './cdp.mjs';
 const GAPS = (process.env.PAUSE_GAPS ?? '0,100,300,400,1000,2500').split(',').map(Number);
 const RUNS = Number(process.env.PAUSE_RUNS ?? 12);
+const CHECK_RUNS = Number(process.env.PAUSE_CHECK_RUNS ?? 12);
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const PORT = 9353;
 const median = a => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -80,6 +85,34 @@ try {
     const s7 = runs.map(r => r[6]);
     const s8 = runs.map(r => r[7]);
     console.log(`${String(gap).padStart(6)} ms | ${fmt(median(s7))} ms (${fmt(Math.min(...s7))} to ${fmt(Math.max(...s7))}) | ${fmt(median(s8))} ms (${fmt(Math.min(...s8))} to ${fmt(Math.max(...s8))})`);
+  }
+  if (CHECK_RUNS > 0) {
+    const times = [];
+    for (let i = 0; i < CHECK_RUNS + 1; i++) {
+      const { result: { browserContextId } } = await browser.send('Target.createBrowserContext', {});
+      const { result: { targetId } } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+      const target = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(t => t.id === targetId);
+      const page = await connect(target.webSocketDebuggerUrl, 'check');
+      const h = pageHelpers(page);
+      try {
+        await page.send('Runtime.enable');
+        await page.send('Page.navigate', { url });
+        await h.waitFor('ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
+        for (let n = 1; n <= 6; n++) {
+          await h.click('#step');
+          await h.waitFor(`step ${n}`, `document.getElementById('status')?.textContent.includes('ready, step ${n}')`);
+        }
+        // Left alone from here: the check starts by itself after its grace and nothing interrupts it.
+        await h.waitFor('the check reported its time', "/each config was run offline, [\\d.]+ (s|ms) in total/.test(document.getElementById('fork')?.textContent ?? '')", 60_000);
+        const text = await h.evaluate("document.getElementById('fork').textContent.match(/each config was run offline, ([\\d.]+) (s|ms) in total/).slice(1, 3).join(' ')");
+        const [value, unit] = text.split(' ');
+        if (i > 0) times.push(unit === 's' ? Number(value) * 1000 : Number(value)); // the first run is a warm-up
+      } finally {
+        page.ws.close();
+        await browser.send('Target.disposeBrowserContext', { browserContextId });
+      }
+    }
+    console.log(`\nCheck duration with nothing interrupting it, as the Fork panel reports it (n = ${times.length}, 1 warm-up discarded; the panel rounds to 10 ms): median ${fmt(median(times))} ms (min ${fmt(Math.min(...times))}, max ${fmt(Math.max(...times))})`);
   }
   browser.ws.close();
 } finally {

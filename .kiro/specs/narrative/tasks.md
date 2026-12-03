@@ -22,5 +22,5 @@ One commit per task, no push, no merge. After each task: `tsc`, `eslint`, `npm t
 - [ ] N12. Watchdog for a module from a file (Req 37)
 
 ## Close
-- [ ] N13. Words check (Req 33.3) over the page and the README (outside Claude's three paragraphs); fix what is text written or changed here; list what remains
+- [ ] N13. Words check (Req 33.3): look only for CLAIMS about the project against others ("the first", "the only", "nobody", "proof"/"evidence" in a legal sense), in the page and the README; technical uses are left alone and the 82 occurrences are not reviewed one by one; list what was found and changed
 - [ ] N14. **Checkpoint C** by Dec 4, 06:00: `npm test`, `check:ui` in both themes, `check:visual`, contrast, `tsc`, `eslint`. Visual baseline re-based once, reason written in `web/tests/visual/README.md`. Whatever is not green is reverted or left on another branch. Report per task: what changed, what was measured, what was not covered.

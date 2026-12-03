@@ -44,7 +44,7 @@ Auditing real agents this way needs four more things, and we want to be plain ab
 
 - **Agents built for it.** This works because the agent's memory is closed (a WebAssembly module with no host imports), everything external passes through the effect log, and snapshots are taken between steps. Most agents today are Python processes that reach the network and the file system freely; their state cannot be captured the same way.
 - **A published map of the memory.** Bytes are only useful if you know what they mean. The Inspector understands the agent's term table because the agent is frozen, its layout was found by reading a real snapshot, and the page checks that layout at startup. To audit arbitrary agents, each would have to publish a map of its memory, much as programs ship debug symbols.
-- **Signatures.** An image proves it was not damaged, not who made it. To serve as evidence for a third party it must be signed.
+- **Signatures.** An image shows it was not damaged, not who made it. For a third party to trust it, it would have to be signed.
 - **Privacy.** An image contains everything the agent held, including user data and any secret in its memory. An auditor sees all of it, so access control and masking would be needed.
 
 Correcting an agent has a similar limit: an edit is safe only when it respects the agent's own structures. Renaming a term or changing its score is; deleting one is not, because the agent's connections refer to the term's row, and lowering its score does not last because the agent recomputes it. Making an agent forget something needs the agent's cooperation.

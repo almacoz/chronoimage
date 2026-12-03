@@ -62,7 +62,7 @@ Spec 3 changes how ChronoImage presents itself and adds the audit tools the new 
 ### Requirement 33: Language, honesty and words (applies to every requirement)
 1. EVERY new text SHALL exist in English and Spanish through the typed copy system; `check:ui` SHALL keep requiring that ENG, ESP, ENG leaves the page text identical.
 2. NO figure SHALL be written by hand: each comes from a measurement of this session, from the provider, or is marked "derived from recorded values".
-3. THE page and the README SHALL NOT use "first", "only", "nobody", "next level", "revolutionary", nor "proof" or "evidence" in a legal sense, in the text written or changed by this spec; a check SHALL list the occurrences that remain.
+3. THE page and the README SHALL NOT use "first", "only", "nobody", "next level", "revolutionary", nor "proof" or "evidence" in a legal sense, **to claim something about the project against others** ("the first tool", "the only way", "nobody else can"). The rule is for claims, not for technical uses ("only the main branch is autosaved", "first snapshot of a session"): occurrences are not reviewed one by one; the check looks only for those that claim something about the project against others, and lists what it finds.
 4. THE `.chrono` file SHALL be called "a verifiable copy (not signed)". ANYTHING not yet in the page SHALL be written as a "next step".
 5. BOTH themes SHALL keep WCAG AA contrast; THE visual baseline SHALL be re-based with the reason written; EACH finding SHALL be in `docs/kiro-usage.md`.
 
