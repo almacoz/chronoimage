@@ -222,8 +222,12 @@ export interface AutosaveView {
   resumed: { step: number; verifyMs: number; restoreMs: number } | null;
 }
 
+/** What `apply` reports: the resume is done, or it must wait for the user (consent to run a module from the file). */
+export type ApplyResult = { step: number; verifyMs: number; restoreMs: number } | { deferred: true };
+
 export type ResumeOutcome =
   | { ok: true; step: number }
+  | { ok: true; deferred: true }
   | { ok: false; name: string; message: string };
 
 const describe = (error: unknown) => ({
@@ -339,7 +343,7 @@ export class AutosaveController {
    * typed error becomes status, the run is untouched (importImage verifies
    * everything before it changes anything) and Discard stays on offer.
    */
-  async resume(apply: (record: AutosaveRecord) => Promise<{ step: number; verifyMs: number; restoreMs: number }>): Promise<ResumeOutcome> {
+  async resume(apply: (record: AutosaveRecord) => Promise<ApplyResult>): Promise<ResumeOutcome> {
     if (!this.store || this.status.kind !== 'pending') return { ok: false, name: 'InvalidAction', message: 'There is no saved state waiting to be resumed' };
     const release = this.hold('import');
     try {
@@ -358,6 +362,9 @@ export class AutosaveController {
       }
       try {
         const info = await apply(record);
+        // Deferred: the image carries a module the user has yet to confirm. The saved state stays
+        // "pending" (and saving paused) until completeResume or failResume, or until it is discarded.
+        if ('deferred' in info) return { ok: true, deferred: true };
         this.status = { kind: 'idle' };
         this.resumed = info;
         this.lastError = null;
@@ -370,6 +377,22 @@ export class AutosaveController {
     } finally {
       release();
     }
+  }
+
+  /** A deferred resume was confirmed and applied: the same end state as a resume that needed no consent. */
+  completeResume(info: { step: number; verifyMs: number; restoreMs: number }): void {
+    if (this.status.kind !== 'pending') return;
+    this.status = { kind: 'idle' };
+    this.resumed = info;
+    this.lastError = null;
+    this.onChange();
+  }
+
+  /** A deferred resume failed after consent (the module did not start): the typed error is shown, Discard on offer. */
+  failResume(name: string, message: string): void {
+    if (this.status.kind !== 'pending') return;
+    this.status = { kind: 'corrupt', name, message, meta: this.status.meta };
+    this.onChange();
   }
 
   /**

@@ -64,6 +64,15 @@ export function describeEntry(entry: TranscriptEntry, lang: Lang = 'en'): { text
         tone: 'event',
       };
     }
+    case 'module': {
+      const hash = `sha256 ${entry.sha256.slice(0, 12)}`;
+      const action = {
+        found: es ? 'módulo encontrado en una imagen' : 'module found in an image',
+        confirmed: es ? 'módulo de una imagen aceptado' : 'module from an image accepted',
+        cancelled: es ? 'módulo de una imagen rechazado' : 'module from an image declined',
+      }[entry.action];
+      return { text: `${action}: ${hash} (${bytes(entry.bytes)})`, tone: entry.action === 'cancelled' ? 'plain' : 'event' };
+    }
     case 'error':
       return { text: `${entry.name}: ${entry.message}`, tone: 'error' };
   }

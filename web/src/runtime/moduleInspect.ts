@@ -24,7 +24,10 @@ export type ModuleCheck =
   | 'imports'
   | 'start'
   | 'memory'
-  | 'exports';
+  | 'exports'
+  /** Raised later, after the user's consent: the module did not compile, or its state block did not parse once the image was restored into it. */
+  | 'compile'
+  | 'state';
 
 /** A module was refused; `check` names the rule, `message` says why in one sentence. */
 export class ModuleRejectedError extends Error {

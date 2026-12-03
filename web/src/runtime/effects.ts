@@ -121,6 +121,22 @@ export class LiveRequiredError extends Error {
   }
 }
 
+/**
+ * The proxy refused this prompt (code `prompt_not_allowed`): it only forwards the questions
+ * the frozen agent asks, so a module from a file that asks anything else cannot use Live.
+ * This is about the module's prompt, not about the proxy being down, so it does not switch
+ * Live off for the session (the bundled module can still use it) and the run stops with
+ * this error instead of falling back to Recorded, which has nothing recorded for it either.
+ */
+export class PromptNotAllowedError extends Error {
+  readonly requestHash: string;
+  constructor(requestHash: string) {
+    super('The proxy does not forward this module\'s question: it only accepts the questions the bundled agent asks, so this module cannot use Live');
+    this.name = 'PromptNotAllowed';
+    this.requestHash = requestHash;
+  }
+}
+
 /** The live path failed (proxy unreachable, disabled, limited, malformed or unusable reply). */
 export class LiveUnavailableError extends Error {
   readonly status: number | null;
@@ -374,6 +390,7 @@ export class LiveExecutor implements EffectExecutor {
       const error = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
       const code = typeof error?.code === 'string' ? error.code : null;
       const message = typeof error?.message === 'string' ? error.message : null;
+      if (code === 'prompt_not_allowed') throw new PromptNotAllowedError(request.hash);
       const reason = message
         ? `Proxy returned HTTP ${reply.status} (${code ?? 'error'}): ${message}`
         : `Proxy returned HTTP ${reply.status}`;

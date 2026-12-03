@@ -19,7 +19,7 @@ import {
   type Mode,
 } from './effects.js';
 import { Guest } from './guest.js';
-import { exportImage, IMAGE_EXTENSION, importImage, type ImageTelemetry } from './image.js';
+import { exportImage, IMAGE_EXTENSION, importImage, ModuleRejectedError, openImage as openImageFile, type ImageTelemetry, type ImportedImage, type OpenedImage } from './image.js';
 import { runRace, type RaceResult } from './race.js';
 import {
   moduleHash,
@@ -71,6 +71,7 @@ export type TranscriptEntry = { seq: number; at: number } & (
   | { kind: 'fork'; step: number; strategies: [number, number]; workFactors: [number, number] }
   | { kind: 'export'; branch: BranchId; step: number; imageBytes: number; timeMs: number }
   | { kind: 'import'; step: number; imageBytes: number; restoreMs: number }
+  | { kind: 'module'; action: 'found' | 'confirmed' | 'cancelled'; sha256: string; bytes: number }
   | { kind: 'mode'; mode: Mode; reason: string | null }
   | { kind: 'edit'; branch: BranchId; step: number; term: string; field: 'name' | 'score'; from: string | number; to: string | number; changedChunks: number; captureMs: number }
   | { kind: 'error'; name: string; message: string }
@@ -160,6 +161,10 @@ export interface FixtureInfo {
 
 export interface AppState {
   moduleHash: string;
+  /** The module the main run executes (moduleHash is its hash). */
+  module: ActiveModuleInfo;
+  /** A module from a file waiting for the user's confirmation, or null. */
+  pendingModule: PendingModule | null;
   /** Autosave of the main branch: status, last save with measured times, what a Resume would do. */
   autosave: AutosaveView;
   /** Whether the Inspector can edit live memory, and why not. */
@@ -249,6 +254,34 @@ export interface ExportedImage {
   telemetry: ImageTelemetry;
 }
 
+/** The module the main run executes: the bundled agent, or one that came inside an image. */
+export interface ActiveModuleInfo {
+  sha256: string;
+  bytes: number;
+  /** True when it came from a file the user confirmed, not from this page's agent.wasm. */
+  foreign: boolean;
+}
+
+/**
+ * A module found inside an image that is not the bundled one. It has been inspected
+ * (no imports, no start function, one fixed memory, the exports an agent needs) but
+ * nothing has been compiled or run: that waits for the user's confirmation.
+ */
+export interface PendingModule {
+  token: number;
+  moduleSha256: string;
+  moduleBytes: number;
+  memoryPages: number;
+  step: number;
+  createdAt: string;
+  imageBytes: number;
+  source: 'file' | 'autosave';
+}
+
+export type OpenResult =
+  | { kind: 'resumed'; result: ImportResult }
+  | { kind: 'needs-consent'; pending: PendingModule };
+
 export interface ImportResult {
   state: AppState;
   step: number;
@@ -295,8 +328,23 @@ export interface RuntimeApi {
   heatmap(branch: BranchId, step: number): Promise<HeatmapView>;
   memoryHash(branch: BranchId): Promise<string>;
   exportImage(branch: BranchId, step: number): Promise<ExportedImage>;
-  /** Verifies the whole image first; on any failure nothing changes. */
+  /**
+   * Verifies the whole image first; on any failure nothing changes. For the bundled
+   * module only: an image of any other module is a ModuleMismatch even if it carries
+   * that module (use openImage).
+   */
   importImage(bytes: Uint8Array): Promise<ImportResult>;
+  /**
+   * Like importImage, but an image that carries a module this page has not loaded is
+   * not refused: after every integrity check and the static inspection it is held,
+   * unrun, as `pendingModule`, and the user decides (confirmForeignModule or
+   * cancelForeignModule). Nothing is instantiated before that.
+   */
+  openImage(bytes: Uint8Array): Promise<OpenResult>;
+  /** The user's consent to run the pending module: compile, restore, check the state block, replace the run. */
+  confirmForeignModule(token: number): Promise<ImportResult>;
+  /** Drop the pending module; nothing changes. */
+  cancelForeignModule(): Promise<AppState>;
   /**
    * Resume what the autosave slot holds, only on the user's request. Verification
    * is importImage's; a corrupt or incompatible image leaves the run untouched and
@@ -330,8 +378,9 @@ const STOPPED = new Set<RunStatus>(['done', 'blocked', 'failed', 'crashed']);
  * the guest wrote into its state block (terms, scores and degrees), and the
  * occupied slots must equal its vocabulary size.
  */
-async function verifyTermLayout(module: WebAssembly.Module, moduleSha256: string): Promise<AppState['liveEdit']> {
-  if (moduleSha256 !== TERM_TABLE.moduleSha256) return { available: false, reason: 'the term-table layout is known only for the frozen agent module' };
+export async function verifyTermLayout(module: WebAssembly.Module): Promise<AppState['liveEdit']> {
+  // No test on the module's hash: the layout is proved against the module's own state block below,
+  // so the frozen agent passes and a module from a file is editable only if it has the same layout.
   try {
     const guest = await Guest.instantiate(module);
     guest.configure(DEFAULT_STRATEGY, 1);
@@ -351,11 +400,29 @@ async function verifyTermLayout(module: WebAssembly.Module, moduleSha256: string
 }
 
 export function createRuntimeApi(loaders: Loaders): RuntimeApi {
+  // The module the main run executes ("active"): module, hash, moduleBytes, recorded, router and
+  // liveEdit move together (activate). The bundled agent is kept in `bundled` and is what "New run"
+  // and every image of the bundled module return to; a module from a file is never remembered.
   let module: WebAssembly.Module | null = null;
   let hash = '';
+  let moduleBytes: Uint8Array | null = null;
+  let foreign = false;
   let fixtureSet: FixtureSet | null = null;
   let recorded: RecordedExecutor | null = null;
   let router: EffectRouter | null = null;
+  let liveExecutor: LiveExecutor | null = null;
+  interface ModuleSet {
+    module: WebAssembly.Module;
+    hash: string;
+    bytes: Uint8Array;
+    recorded: RecordedExecutor;
+    router: EffectRouter;
+    liveEdit: AppState['liveEdit'];
+  }
+  let bundled: ModuleSet | null = null;
+  /** A module from a file, inspected and waiting for consent. Nothing in it has run. */
+  let pendingImport: { token: number; opened: Extract<OpenedImage, { kind: 'foreign' }>; source: PendingModule['source']; release: () => void } | null = null;
+  let pendingSeq = 0;
   let main: Runtime | null = null;
   let branches: Runtime[] = [];
   let forkStep: number | null = null;
@@ -388,6 +455,9 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       if (step === undefined || !snapshot) return null;
       const { bytes, telemetry } = await exportImage({
         store: rt.chunkStore, snapshot, log: rt.effectLog, moduleSha256: hash, strategy: rt.strategy, workFactor: rt.workFactor,
+        // A run on a module from a file can only be resumed with that module: it travels in the record.
+        // The bundled module does not (this page has it; spec 2 design: autosave embeds only foreign modules).
+        ...(foreign && moduleBytes ? { module: moduleBytes } : {}),
       });
       return {
         record: {
@@ -440,7 +510,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   };
 
   const fixtureInfo = (): FixtureInfo => ({
-    entries: recorded?.size ?? 0,
+    entries: bundled?.recorded.size ?? 0,
     workFactor: fixtureSet?.workFactor ?? null,
     moduleMatches: fixtureSet?.moduleSha256 === hash,
     recordedAt: fixtureSet?.recordedAt ?? null,
@@ -593,6 +663,8 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     const rt = requireMain();
     return {
       moduleHash: hash,
+      module: { sha256: hash, bytes: moduleBytes?.byteLength ?? 0, foreign },
+      pendingModule: pendingView(),
       autosave: autosave.view(),
       liveEdit,
       chunkCount: Math.ceil(rt.memoryByteLength / CHUNK_SIZE),
@@ -657,30 +729,164 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     });
   };
 
+  /** Make `set` the module the main run executes. */
+  const activate = (set: ModuleSet, isForeign: boolean) => {
+    module = set.module;
+    hash = set.hash;
+    moduleBytes = set.bytes;
+    recorded = set.recorded;
+    router = set.router;
+    liveEdit = set.liveEdit;
+    foreign = isForeign;
+  };
+
+  const pendingView = (): PendingModule | null =>
+    pendingImport
+      ? {
+          token: pendingImport.token,
+          moduleSha256: pendingImport.opened.moduleSha256,
+          moduleBytes: pendingImport.opened.module.byteLength,
+          memoryPages: pendingImport.opened.facts.memory.initial,
+          step: pendingImport.opened.image.header.step,
+          createdAt: pendingImport.opened.image.header.createdAt,
+          imageBytes: pendingImport.opened.image.telemetry.imageBytes,
+          source: pendingImport.source,
+        }
+      : null;
+
+  /** Forget a module waiting for consent (loading another file, New run, Cancel, Discard, or its own failure). */
+  const dropPending = (cancelled: boolean) => {
+    if (!pendingImport) return;
+    const { opened, release } = pendingImport;
+    pendingImport = null;
+    release();
+    if (cancelled) note({ kind: 'module', action: 'cancelled', sha256: opened.moduleSha256, bytes: opened.module.byteLength });
+  };
+
+  const rejected = (error: unknown): never => {
+    note({ kind: 'error', name: error instanceof Error ? error.name : 'Error', message: `Image rejected, nothing changed: ${error instanceof Error ? error.message : String(error)}` });
+    if (main) publish();
+    throw error;
+  };
+
+  /** Install an image of the bundled module as the main run. Everything was verified before this is called. */
+  const commitLoadedImage = async (image: ImportedImage): Promise<ImportResult> => {
+    const set = bundled!;
+    const { runtime, restoreMs } = await Runtime.fromSnapshot({
+      module: set.module, router: set.router, store: image.store, snapshot: image.snapshot, log: image.log,
+      strategy: image.header.strategy, workFactor: image.header.workFactor, branchId: 'main',
+    });
+    dropPending(true);
+    main?.pause();
+    for (const b of branches) b.pause();
+    activate(set, false);
+    main = runtime;
+    watch(main);
+    branches = [];
+    forkStep = null;
+    crash = null;
+    workFactor = image.header.workFactor;
+    coverage = null;
+    coverageCache = new Map();
+    imported = { step: image.header.step, createdAt: image.header.createdAt, imageBytes: image.telemetry.imageBytes, restoreMs };
+    note({ kind: 'import', step: image.header.step, imageBytes: image.telemetry.imageBytes, restoreMs });
+    return { state: publish(), step: image.header.step, createdAt: image.header.createdAt, image: image.telemetry, restoreMs };
+  };
+
   /**
    * Verify an image completely, then replace the main run with it. Used by a
    * dropped file and by Resume, so both go through the same checks. Nothing
-   * changes if any check fails. Autosave is paused while it runs.
+   * changes if any check fails. Autosave is paused while it runs. For the
+   * bundled module only (see openBytes for modules that come in the file).
    */
   const applyImage = async (bytes: Uint8Array): Promise<ImportResult> => {
-    if (!module || !router) throw new NotBootedError();
+    if (!module || !router || !bundled) throw new NotBootedError();
     const release = autosave.hold('import');
     try {
-      // Everything is verified before any state below is replaced.
-      let image: Awaited<ReturnType<typeof importImage>>;
+      let image: ImportedImage;
       try {
-        image = await importImage(bytes, hash);
+        image = await importImage(bytes, bundled.hash);
       } catch (error) {
-        note({ kind: 'error', name: error instanceof Error ? error.name : 'Error', message: `Image rejected, nothing changed: ${error instanceof Error ? error.message : String(error)}` });
-        if (main) publish();
+        return rejected(error);
+      }
+      return await commitLoadedImage(image);
+    } finally {
+      release();
+    }
+  };
+
+  /**
+   * Open an image that may carry its own module. Same module as this page: installed as in
+   * applyImage. Another module: held for consent (nothing is compiled or run) and the caller
+   * is told. Autosave stays paused while a module waits.
+   */
+  const openBytes = async (bytes: Uint8Array, source: PendingModule['source']): Promise<{ kind: 'loaded'; result: ImportResult } | { kind: 'staged'; pending: PendingModule }> => {
+    if (!module || !router || !bundled) throw new NotBootedError();
+    const release = autosave.hold('import');
+    try {
+      let opened: OpenedImage;
+      try {
+        opened = await openImageFile(bytes, bundled.hash);
+      } catch (error) {
+        return rejected(error);
+      }
+      if (opened.kind === 'loaded') return { kind: 'loaded', result: await commitLoadedImage(opened.image) };
+      dropPending(true); // a second file replaces the first
+      pendingImport = { token: ++pendingSeq, opened, source, release: autosave.hold('consent') };
+      note({ kind: 'module', action: 'found', sha256: opened.moduleSha256, bytes: opened.module.byteLength });
+      publish();
+      return { kind: 'staged', pending: pendingView()! };
+    } finally {
+      release();
+    }
+  };
+
+  /** The routers of a module from a file: nothing recorded applies to it (the fixtures are for the bundled agent), Live as for the bundled one. */
+  const foreignRouter = (): EffectRouter => {
+    const r = new EffectRouter(RecordedExecutor.empty(), liveExecutor);
+    if (liveExecutor && bundled && !bundled.router.liveAvailable) r.markLiveUnavailable(bundled.router.liveUnavailableReason ?? 'Live is unavailable');
+    return r;
+  };
+
+  /** The user's consent: the first moment the module is compiled and instantiated. Nothing changes unless every step works. */
+  const runForeignModule = async (token: number): Promise<ImportResult> => {
+    const pending = pendingImport;
+    if (!pending || pending.token !== token) throw new InvalidActionError('There is no module waiting for confirmation');
+    const { opened } = pending;
+    const image = opened.image;
+    try {
+      let compiled: WebAssembly.Module;
+      try {
+        compiled = await WebAssembly.compile(opened.module.slice().buffer);
+      } catch (error) {
+        throw new ModuleRejectedError('compile', `The module does not compile: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      const set: ModuleSet = { module: compiled, hash: opened.moduleSha256, bytes: opened.module, recorded: RecordedExecutor.empty(), router: foreignRouter(), liveEdit };
+      let restored: Awaited<ReturnType<typeof Runtime.fromSnapshot>>;
+      try {
+        restored = await Runtime.fromSnapshot({
+          module: compiled, router: set.router, store: image.store, snapshot: image.snapshot, log: image.log,
+          strategy: image.header.strategy, workFactor: image.header.workFactor, branchId: 'main',
+        });
+      } catch (error) {
+        // A module that is not the agent (a missing export, a state layout it does not write) fails here as a GuestError.
+        if (error instanceof Error && error.name === 'GuestError') {
+          throw new ModuleRejectedError('state', `The module cannot run the saved state: ${error.message}`);
+        }
         throw error;
       }
-      const { runtime, restoreMs } = await Runtime.fromSnapshot({
-        module, router, store: image.store, snapshot: image.snapshot, log: image.log,
-        strategy: image.header.strategy, workFactor: image.header.workFactor, branchId: 'main',
-      });
+      const { runtime, restoreMs } = restored;
+      try {
+        runtime.stateAt(image.snapshot.step);
+      } catch (error) {
+        throw new ModuleRejectedError('state', `The module's state block does not parse after restoring the image: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      // Only a module that restored and parses may be edited live, and only if its own state block proves the layout.
+      set.liveEdit = await verifyTermLayout(compiled);
+      dropPending(false);
       main?.pause();
       for (const b of branches) b.pause();
+      activate(set, true);
       main = runtime;
       watch(main);
       branches = [];
@@ -690,10 +896,14 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       coverage = null;
       coverageCache = new Map();
       imported = { step: image.header.step, createdAt: image.header.createdAt, imageBytes: image.telemetry.imageBytes, restoreMs };
+      note({ kind: 'module', action: 'confirmed', sha256: opened.moduleSha256, bytes: opened.module.byteLength });
       note({ kind: 'import', step: image.header.step, imageBytes: image.telemetry.imageBytes, restoreMs });
+      if (pending.source === 'autosave') autosave.completeResume({ step: image.header.step, verifyMs: image.telemetry.timeMs, restoreMs });
       return { state: publish(), step: image.header.step, createdAt: image.header.createdAt, image: image.telemetry, restoreMs };
-    } finally {
-      release();
+    } catch (error) {
+      if (pending.source === 'autosave') autosave.failResume(error instanceof Error ? error.name : 'Error', error instanceof Error ? error.message : String(error));
+      dropPending(false); // the consent is spent; the file has to be opened and confirmed again
+      return rejected(error);
     }
   };
 
@@ -705,9 +915,12 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         module = await WebAssembly.compile(bytes.slice().buffer);
         fixtureSet = await loaders.loadFixtures();
         recorded = fixtureSet ? await RecordedExecutor.fromFixtureSet(fixtureSet) : RecordedExecutor.empty();
-        const live = loaders.liveFetch ? new LiveExecutor({ fetch: loaders.liveFetch, endpoint: loaders.liveEndpoint }) : null;
+        liveExecutor = loaders.liveFetch ? new LiveExecutor({ fetch: loaders.liveFetch, endpoint: loaders.liveEndpoint }) : null;
+        const live = liveExecutor;
         router = new EffectRouter(recorded, live);
-        liveEdit = await verifyTermLayout(module, hash);
+        liveEdit = await verifyTermLayout(module);
+        moduleBytes = bytes;
+        bundled = { module, hash, bytes, recorded, router, liveEdit };
         await autosave.start();
         if (live && loaders.probeLive) {
           let reason: string | null;
@@ -724,9 +937,11 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         throw new InvalidActionError('Work factor must be an integer between 1 and 100000');
       }
       workFactor = requested;
+      dropPending(true);
       main?.pause();
       for (const b of branches) b.pause();
-      main = await Runtime.create({ module, router: router!, strategy: DEFAULT_STRATEGY, workFactor, branchId: 'main' });
+      activate(bundled!, false); // "New run" is always the bundled agent
+      main = await Runtime.create({ module: module!, router: router!, strategy: DEFAULT_STRATEGY, workFactor, branchId: 'main' });
       watch(main);
       branches = [];
       forkStep = null;
@@ -962,6 +1177,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       if (!snapshot) throw new InvalidActionError(`No snapshot for step ${step} on ${branch}`);
       const { bytes, telemetry } = await exportImage({
         store: rt.chunkStore, snapshot, log: rt.effectLog, moduleSha256: hash, strategy: rt.strategy, workFactor: rt.workFactor,
+        module: moduleBytes ?? undefined, // a saved image carries its module (format version 2)
       });
       note({ kind: 'export', branch, step, imageBytes: telemetry.imageBytes, timeMs: telemetry.timeMs });
       publish();
@@ -970,16 +1186,34 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     async importImage(bytes) {
       return applyImage(bytes);
     },
+    async openImage(bytes) {
+      const opened = await openBytes(bytes, 'file');
+      return opened.kind === 'loaded' ? { kind: 'resumed', result: opened.result } : { kind: 'needs-consent', pending: opened.pending };
+    },
+    async confirmForeignModule(token) {
+      const release = autosave.hold('import');
+      try {
+        return await runForeignModule(token);
+      } finally {
+        release();
+      }
+    },
+    async cancelForeignModule() {
+      dropPending(true);
+      return main ? publish() : state();
+    },
     async resumeAutosave() {
       if (!module || !router) throw new NotBootedError();
       if (autosave.view().status.kind !== 'pending') throw new InvalidActionError('There is no saved state waiting to be resumed');
       await autosave.resume(async record => {
-        const result = await applyImage(record.image);
-        return { step: result.step, verifyMs: result.image.timeMs, restoreMs: result.restoreMs };
+        const opened = await openBytes(record.image, 'autosave');
+        if (opened.kind === 'staged') return { deferred: true };
+        return { step: opened.result.step, verifyMs: opened.result.image.timeMs, restoreMs: opened.result.restoreMs };
       });
       return publish();
     },
     async clearAutosave() {
+      if (pendingImport?.source === 'autosave') dropPending(true); // its saved state is being discarded
       await autosave.clear();
       return main ? publish() : state();
     },
