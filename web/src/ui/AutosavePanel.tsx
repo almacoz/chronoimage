@@ -20,6 +20,7 @@ const en = {
   pendingLine: (step: number, time: string, size: string, wf: number, label: string) => `Step ${step} · saved ${time} · ${size} · work factor ${wf} · ${label}`,
   replaces: 'Resuming replaces the run currently in memory. Nothing is resumed unless you press Resume.',
   pausedNote: 'Autosave is paused until you choose, so the saved run is not overwritten.',
+  waiting: 'This saved run carries its own agent module. Confirm or cancel it in the notice above.',
   resume: 'Resume',
   discard: 'Discard',
   corruptTitle: 'The saved run cannot be resumed',
@@ -45,6 +46,7 @@ const es: typeof en = {
   pendingLine: (step: number, time: string, size: string, wf: number, label: string) => `Paso ${step} · guardado ${time} · ${size} · work factor ${wf} · ${label}`,
   replaces: 'Reanudar reemplaza la ejecución que hay ahora en memoria. No se reanuda nada si no pulsas Reanudar.',
   pausedNote: 'El autoguardado está en pausa hasta que elijas, para no sobrescribir la ejecución guardada.',
+  waiting: 'Esta ejecución guardada trae su propio módulo del agente. Confírmalo o cancélalo en el aviso de arriba.',
   resume: 'Reanudar',
   discard: 'Descartar',
   corruptTitle: 'No se puede reanudar la ejecución guardada',
@@ -63,8 +65,10 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString();
  * "Clear saved state". A saved run found at load, or one that cannot be
  * resumed, gets a notice with Resume / Discard instead, and saving waits.
  */
-export function AutosaveBar({ autosave, busy, onResume, onClear }: {
+export function AutosaveBar({ autosave, waitingForModule, busy, onResume, onClear }: {
   autosave: AutosaveView;
+  /** A saved run's module is waiting for the user's consent (the notice above): Resume would only repeat it. */
+  waitingForModule: boolean;
   busy: boolean;
   onResume: () => void;
   onClear: () => void;
@@ -83,8 +87,9 @@ export function AutosaveBar({ autosave, busy, onResume, onClear }: {
           <div id="autosave-notice-meta" className="font-mono text-xs">{c.pendingLine(m.step, stamp(m.savedAt), bytes(m.imageBytes), m.workFactor, m.runLabel === 'live' ? c.live : c.recorded)}</div>
           <p className="text-xs">{c.replaces}</p>
           <p className="text-xs">{c.pausedNote}</p>
+          {waitingForModule && <p id="autosave-waiting" className="text-xs font-semibold text-strong">{c.waiting}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button id="autosave-resume" variant="primary" disabled={busy} onClick={onResume}>{c.resume}</Button>
+            <Button id="autosave-resume" variant="primary" disabled={busy || waitingForModule} onClick={onResume}>{c.resume}</Button>
             <Button id="autosave-discard" disabled={busy} onClick={onClear}>{c.discard}</Button>
           </div>
         </div>

@@ -2,17 +2,20 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import type { Remote } from 'comlink';
 import type { AppState, BranchId, ForkCoverage, ForkEdit, ForkSummary, HeatmapView, InspectView, RuntimeApi } from './runtime/api.js';
 import { DEFAULT_FORK_STEP } from './runtime/defaults.js';
+import { ImageFormatError, MAX_IMAGE_FILE_BYTES } from './runtime/image.js';
 import type { RaceResult } from './runtime/race.js';
 import { TOTAL_STEPS } from './ui/constants.js';
 import { ForkView } from './ui/ForkView.js';
 import { DemoBar, GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
 import { Help } from './ui/Help.js';
-import { applyLang, initialLang, LangContext, type Lang } from './ui/i18n.js';
+import { bytes } from './ui/format.js';
+import { applyLang, initialLang, LangContext, runtimeText, type Lang } from './ui/i18n.js';
 import { Header } from './ui/Header.js';
 import { AutosaveBar } from './ui/AutosavePanel.js';
 import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel, type SavedImage } from './ui/ImagePanel.js';
 import { Inspector } from './ui/Inspector.js';
+import { ModuleConsent } from './ui/ModuleConsent.js';
 import { Notifier } from './ui/Notifier.js';
 import { Notice, Panel } from './ui/Panel.js';
 import { Button } from './ui/Panel.js';
@@ -67,7 +70,7 @@ const en = {
   },
   image: { title: 'Image', subtitle: 'Save a snapshot as a portable file, or resume from one in any window.' },
   transcript: { title: 'Transcript', subtitle: 'What happened in this session, in order, as measured.' },
-  limits: (module: string) => `Limits: snapshots are taken only at step boundaries; a snapshot or image restores only into the same agent module (${module}…); the snapshot store and the effect log live in this tab's memory; after a reload only the main branch's latest step survives (autosaved in this browser), and forks are not autosaved. Save an image to keep more.`,
+  limits: (module: string) => `Limits: snapshots are taken only at step boundaries; a snapshot restores only into the same agent module (${module}…), and an image carries its module and asks before running one this page does not have; the snapshot store and the effect log live in this tab's memory; after a reload only the main branch's latest step survives (autosaved in this browser), and forks are not autosaved. Save an image to keep more.`,
   recorded: (n: number, date: string | null) => `Recorded mode serves real answers captured once from the live provider (${n} answers${date ? `, recorded ${date}` : ''}). Every number on this page is measured in this browser, reported by the provider, or labeled as derived from recorded values.`,
   credit: 'After Smalltalk-80 (Xerox PARC, 1980), whose image kept a whole running system in one file that could be saved and resumed; its Inspector, Transcript and notifier name the panels here. ChronoImage revives the image for one WebAssembly agent; it does not revive the language, the live object system or the windowed environment.',
 };
@@ -122,7 +125,7 @@ const es: typeof en = {
   },
   image: { title: 'Imagen', subtitle: 'Guarda un snapshot como archivo portable, o reanuda desde uno en cualquier ventana.' },
   transcript: { title: 'Transcript', subtitle: 'Lo que pasó en esta sesión, en orden, tal como se midió.' },
-  limits: (module: string) => `Límites: los snapshots se toman solo entre pasos; un snapshot o una imagen solo se restaura en el mismo módulo del agente (${module}…); el almacén de snapshots y el registro de efectos viven en la memoria de esta pestaña; tras recargar solo sobrevive el último paso de la rama principal (autoguardado en este navegador) y las bifurcaciones no se autoguardan. Guarda una imagen para conservar más.`,
+  limits: (module: string) => `Límites: los snapshots se toman solo entre pasos; un snapshot solo se restaura en el mismo módulo del agente (${module}…), y una imagen trae su módulo y pregunta antes de ejecutar uno que esta página no tiene; el almacén de snapshots y el registro de efectos viven en la memoria de esta pestaña; tras recargar solo sobrevive el último paso de la rama principal (autoguardado en este navegador) y las bifurcaciones no se autoguardan. Guarda una imagen para conservar más.`,
   recorded: (n: number, date: string | null) => `El modo Grabado sirve respuestas reales capturadas una vez del proveedor en vivo (${n} respuestas${date ? `, grabadas el ${date}` : ''}). Cada número de esta página se midió en este navegador, lo informó el proveedor o está marcado como derivado de valores grabados.`,
   credit: 'Inspirado en Smalltalk-80 (Xerox PARC, 1980), cuya imagen guardaba un sistema completo en ejecución en un archivo que se podía guardar y reanudar; su Inspector, su Transcript y su notifier dan nombre a los paneles. ChronoImage revive la imagen para un agente WebAssembly; no revive el lenguaje, el sistema de objetos vivos ni el entorno de ventanas.',
 };
@@ -255,13 +258,29 @@ export default function App() {
     }
   };
   const importFile = (file: File) => {
-    resetView();
     void call('Verifying the image', async api => {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const result = await api.importImage(bytes);
+      // The limit is checked on the File, before any byte is read into memory.
+      if (file.size > MAX_IMAGE_FILE_BYTES) {
+        throw new ImageFormatError(`The file is ${bytes(file.size)}; an image is at most ${bytes(MAX_IMAGE_FILE_BYTES)}. Nothing was read.`);
+      }
+      const opened = await api.openImage(new Uint8Array(await file.arrayBuffer()));
+      // An image with a module this page has not loaded waits for the consent notice; nothing changes until then.
+      if (opened.kind === 'resumed') {
+        resetView();
+        setSelectedStep(opened.result.step);
+      }
+    });
+  };
+  const confirmModule = () => {
+    const pending = state?.pendingModule;
+    if (!pending) return;
+    void call('Starting the module from the image', async api => {
+      const result = await api.confirmForeignModule(pending.token);
+      resetView();
       setSelectedStep(result.step);
     });
   };
+  const cancelModule = () => void call('Cancelling', api => api.cancelForeignModule());
   const forkWithEdit = (api: Remote<RuntimeApi>) => {
     setForkSummary(null);
     return api.fork(forkStepChoice, edit);
@@ -374,7 +393,7 @@ export default function App() {
         {error && (
           <Notice tone="error" id="error">
             <div className="flex items-start justify-between gap-3">
-              <span><strong>{error.name}</strong>: {error.message}</span>
+              <span><strong>{error.name}</strong>: {runtimeText(lang, error.message)}</span>
               <button type="button" className="text-xs underline" onClick={clearError}>{c.dismiss}</button>
             </div>
           </Notice>
@@ -383,8 +402,12 @@ export default function App() {
 
         {state && main && branch && (
           <>
+            {state.pendingModule && (
+              <ModuleConsent pending={state.pendingModule} busy={busyAction} onConfirm={confirmModule} onCancel={cancelModule} />
+            )}
             <AutosaveBar
               autosave={state.autosave}
+              waitingForModule={state.pendingModule?.source === 'autosave'}
               busy={busyAction}
               onResume={() => void resumeSaved()}
               onClear={() => void call('Clearing the saved state', api => api.clearAutosave())}

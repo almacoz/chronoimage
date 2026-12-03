@@ -18,6 +18,7 @@ const en = {
   workFactor: 'Work factor',
   moduleTitle: (hash: string) => `Guest module SHA-256 ${hash}`,
   module: (short: string) => `module ${short}`,
+  fromImage: 'from an image',
   needsLive: 'Needs Live.',
   switched: (reason: string): ReactNode => `Switched to Recorded: ${reason}`,
   liveOff: (reason: string): ReactNode => `Live is off: ${reason}. Recorded mode needs no network.`,
@@ -32,6 +33,7 @@ const es: typeof en = {
   workFactor: 'Work factor',
   moduleTitle: (hash: string) => `SHA-256 del módulo del agente ${hash}`,
   module: (short: string) => `módulo ${short}`,
+  fromImage: 'de una imagen',
   needsLive: 'Necesita el modo en vivo.',
   switched: (reason: string): ReactNode => `Cambiado a Grabado: ${reason}`,
   liveOff: (reason: string): ReactNode => `El modo en vivo está apagado: ${reason}. El modo Grabado no necesita red.`,
@@ -89,7 +91,7 @@ export function Header({ state, disabled, onLive, onWorkFactor, onLang }: {
               {WORK_FACTOR_CHOICES.map(v => <option key={v} value={v}>{v}</option>)}
             </select>
           </label>
-          {state && <span className="font-mono text-xs text-faint" title={c.moduleTitle(state.moduleHash)}>{c.module(shortHash(state.moduleHash))}<Help term="module" /></span>}
+          {state && <span className="font-mono text-xs text-faint" title={c.moduleTitle(state.moduleHash)}>{c.module(shortHash(state.moduleHash))}{state.module.foreign && <span id="module-foreign"> · {c.fromImage}</span>}<Help term="module" /></span>}
           <LangToggle lang={lang} onChange={onLang} />
           <ThemeToggle />
         </div>

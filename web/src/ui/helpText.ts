@@ -16,8 +16,8 @@ const en = {
   config: "Two numbers in the agent's memory: strategy and work_factor. The agent reads them at every step, so an edit changes what follows.",
   workFactor: `Propagation rounds per step: more rounds, more compute. Answers were recorded at ${DEFAULT_WORK_FACTOR}; other values may ask unrecorded questions.`,
   mode: 'Recorded serves real LLM answers captured once from the provider, with no network. Live asks the provider via /api/llm and spends credit.',
-  image: 'One gzip file with a snapshot, its chunks, the effect log and the module hash, sealed by a SHA-256. A changed byte is rejected.',
-  module: 'SHA-256 of agent.wasm. A snapshot or a .chrono image restores only into a module with exactly this hash.',
+  image: 'One gzip file: snapshot, chunks, effect log and the agent module, sealed by a SHA-256. A changed byte is rejected. Not signed.',
+  module: 'SHA-256 of the module the main run executes: agent.wasm, or one from an image you confirmed. A snapshot restores only into its own module.',
   liveEdit: "As in Smalltalk-80's Inspector: write a new value into the running agent's memory between steps. It continues from there, no restart.",
   derived: 'Computed from values stored with each recorded answer (latency, tokens, cost), not measured in this browser now.',
 };
@@ -36,8 +36,8 @@ const es: Record<HelpTerm, string> = {
   config: 'Dos números en la memoria del agente: strategy y work_factor. El agente los lee en cada paso, así que editarlos cambia lo que sigue.',
   workFactor: `Rondas de propagación por paso: más rondas, más cómputo. Se grabó con ${DEFAULT_WORK_FACTOR}; otros valores pueden hacer preguntas no grabadas.`,
   mode: 'Grabado sirve respuestas reales del LLM capturadas una vez, sin red. En vivo pregunta al proveedor vía /api/llm y gasta crédito.',
-  image: 'Un archivo gzip con un snapshot, sus chunks, el registro de efectos y el hash del módulo, sellado con SHA-256. Un byte cambiado se rechaza.',
-  module: 'SHA-256 de agent.wasm. Un snapshot o una imagen .chrono solo se restaura en un módulo con exactamente este hash.',
+  image: 'Un archivo gzip: snapshot, chunks, registro de efectos y módulo del agente, sellado con SHA-256. Un byte cambiado se rechaza. No va firmado.',
+  module: 'SHA-256 del módulo de la corrida principal: agent.wasm, o uno de una imagen que confirmaste. Un snapshot solo se restaura en su módulo.',
   liveEdit: 'Como en el Inspector de Smalltalk-80: escribe un valor nuevo en la memoria del agente entre pasos. Sigue desde ahí, sin reiniciar.',
   derived: 'Calculado con los valores guardados con cada respuesta grabada (latencia, tokens, costo), no medido ahora en este navegador.',
 };
