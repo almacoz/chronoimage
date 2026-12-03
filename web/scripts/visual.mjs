@@ -95,6 +95,13 @@ const MASK = `(on) => {
     if (on) { el.dataset.visualMask = el.style.color; el.style.color = 'transparent'; }
     else if ('visualMask' in el.dataset) { el.style.color = el.dataset.visualMask; delete el.dataset.visualMask; }
   }
+  // The race bars are as wide as the measured medians, which differ on every run just as the digits do:
+  // pin their width while capturing (measured Dec 3: left alone they differed by 136 to 168 pixels
+  // between two captures of the same build). The page itself is not changed.
+  for (const bar of document.querySelectorAll('#race-results .bg-raised > div')) {
+    if (on) { bar.dataset.visualWidth = bar.style.width; bar.style.width = '50%'; }
+    else if ('visualWidth' in bar.dataset) { bar.style.width = bar.dataset.visualWidth; delete bar.dataset.visualWidth; }
+  }
   document.activeElement?.blur?.();
   return true;
 }`;

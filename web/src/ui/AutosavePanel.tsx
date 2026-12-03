@@ -108,12 +108,12 @@ export function AutosaveBar({ autosave, busy, onResume, onClear }: {
   }
 
   if (status.kind === 'unavailable') {
-    return <p id="autosave-unavailable" role="status" className="rounded-md border border-line px-3 py-2 text-xs text-muted">{c.unavailable(runtimeText(lang, status.reason))}</p>;
+    return <p id="autosave-unavailable" role="status" className="ci-panel rounded-md border border-line bg-panel px-3 py-2 text-xs text-muted">{c.unavailable(runtimeText(lang, status.reason))}</p>;
   }
 
   const { last, saving, lastError, resumed, pausedBy } = autosave;
   return (
-    <div id="autosave-strip" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line px-3 py-2 text-xs text-muted">
+    <div id="autosave-strip" className="ci-panel flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-panel px-3 py-2 text-xs text-muted">
       <span className="font-semibold text-strong">{c.stripLabel}</span>
       <span id="autosave-status" className="font-mono">
         {saving ? c.saving : last ? `${c.saved(last.step, clock(last.savedAt), bytes(last.imageBytes))}${c.times(ms(last.exportMs), ms(last.writeMs))}` : c.nothingYet}
