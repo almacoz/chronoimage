@@ -43,6 +43,7 @@ export function useRuntime(): RuntimeHandle {
       .subscribe(event => {
         if (!alive) return;
         if (event.type === 'state') setState(event.state);
+        else if (event.type === 'autosave') setState(previous => (previous ? { ...previous, autosave: event.autosave } : previous));
         else setProgress({ done: event.done, total: event.total });
       })
       .then(() => instance.api.boot())

@@ -4,6 +4,8 @@
  */
 import { expose } from 'comlink';
 import { createRuntimeApi } from './api.js';
+import { UnavailableStore } from './autosave.js';
+import { IndexedDbStore } from './autosaveIdb.js';
 import type { FixtureSet } from './effects.js';
 
 const base = import.meta.env.BASE_URL;
@@ -25,6 +27,8 @@ const api = createRuntimeApi({
     if (!type.includes('json')) throw new Error(`Fixtures are not JSON (content-type "${type}")`);
     return (await reply.json()) as FixtureSet;
   },
+  // The main branch is autosaved in this browser; without IndexedDB the app says why and carries on.
+  autosave: typeof indexedDB === 'undefined' ? new UnavailableStore('IndexedDB is not available in this browser') : new IndexedDbStore(),
   liveFetch: (input, init) => fetch(input, init),
   liveEndpoint: '/api/llm',
   async probeLive() {

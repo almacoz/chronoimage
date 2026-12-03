@@ -8,6 +8,7 @@
  */
 
 import { CHUNK_SIZE, ChunkStore, sha256Hex } from '../engine/chunk.js';
+import { AUTOSAVE_RECORD_VERSION, AutosaveController, type AutosaveSource, type AutosaveStore, type AutosaveView } from './autosave.js';
 import type { RestoreTelemetry } from '../engine/engine.js';
 import { DEFAULT_FORK_STEP, DEFAULT_STRATEGY, DEFAULT_WORK_FACTOR, FORK_WORK_FACTOR_CHOICES } from './defaults.js';
 import {
@@ -47,6 +48,11 @@ export interface Loaders {
    * it can, or to the reason it cannot. Omitted: assume it can.
    */
   probeLive?: () => Promise<string | null>;
+  /**
+   * Where the main branch is autosaved (autosaveIdb.ts in the Worker, MemoryStore
+   * in tests). Omitted: no autosave, as in the tests written before it existed.
+   */
+  autosave?: AutosaveStore;
 }
 
 export interface BootOptions {
@@ -154,6 +160,8 @@ export interface FixtureInfo {
 
 export interface AppState {
   moduleHash: string;
+  /** Autosave of the main branch: status, last save with measured times, what a Resume would do. */
+  autosave: AutosaveView;
   /** Whether the Inspector can edit live memory, and why not. */
   liveEdit: { available: boolean; reason: string | null };
   chunkCount: number;
@@ -246,6 +254,8 @@ export interface ImportResult {
 
 export type ApiEvent =
   | { type: 'state'; state: AppState }
+  /** Autosave started or finished a save: only its view, so a save does not resend the whole state. */
+  | { type: 'autosave'; autosave: AutosaveView }
   | { type: 'progress'; task: 'race'; done: number; total: number };
 
 export interface RuntimeApi {
@@ -281,6 +291,14 @@ export interface RuntimeApi {
   exportImage(branch: BranchId, step: number): Promise<ExportedImage>;
   /** Verifies the whole image first; on any failure nothing changes. */
   importImage(bytes: Uint8Array): Promise<ImportResult>;
+  /**
+   * Resume what the autosave slot holds, only on the user's request. Verification
+   * is importImage's; a corrupt or incompatible image leaves the run untouched and
+   * becomes `state.autosave.status` (kind 'corrupt'), with Discard on offer.
+   */
+  resumeAutosave(): Promise<AppState>;
+  /** Discard a pending saved state, or "Clear saved state": delete the slot; autosaving resumes. */
+  clearAutosave(): Promise<AppState>;
   subscribe(listener: (event: ApiEvent) => void): Promise<void>;
 }
 
@@ -352,6 +370,35 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     if (transcript.length > TRANSCRIPT_LIMIT) transcript = transcript.slice(-TRANSCRIPT_LIMIT);
   };
   const listeners = new Set<(event: ApiEvent) => void>();
+
+  // Autosave (spec 2): the main branch's latest snapshot, as a .chrono image through
+  // the same exportImage a manual save uses, minus the transcript line a manual save adds.
+  const autosaveSource: AutosaveSource = {
+    async capture() {
+      const rt = main;
+      if (!rt) return null;
+      const step = rt.snapshotSteps().at(-1);
+      const snapshot = step === undefined ? undefined : rt.snapshot(step);
+      if (step === undefined || !snapshot) return null;
+      const { bytes, telemetry } = await exportImage({
+        store: rt.chunkStore, snapshot, log: rt.effectLog, moduleSha256: hash, strategy: rt.strategy, workFactor: rt.workFactor,
+      });
+      return {
+        record: {
+          meta: {
+            recordVersion: AUTOSAVE_RECORD_VERSION, savedAt: new Date().toISOString(), step, workFactor: rt.workFactor,
+            runLabel: rt.runLabel().label, moduleSha256: hash, imageBytes: bytes.byteLength,
+          },
+          image: bytes,
+        },
+        exportMs: telemetry.timeMs,
+      };
+    },
+  };
+  const autosave = new AutosaveController(loaders.autosave ?? null, autosaveSource, () => {
+    const view = autosave.view();
+    for (const listener of listeners) listener({ type: 'autosave', autosave: view });
+  });
 
   const requireMain = (): Runtime => {
     if (!main) throw new NotBootedError();
@@ -519,6 +566,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     const rt = requireMain();
     return {
       moduleHash: hash,
+      autosave: autosave.view(),
       liveEdit,
       chunkCount: Math.ceil(rt.memoryByteLength / CHUNK_SIZE),
       chunkSize: CHUNK_SIZE,
@@ -569,6 +617,8 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
           effect: r.consumed ? { seq: r.consumed.seq, origin: r.consumed.origin, source: r.consumed.source } : null,
         });
       }
+      // Only the main branch is autosaved: a completed step, or a live edit that re-captured it.
+      if (id === 'main' && (event.type === 'step' || event.type === 'edit')) autosave.trigger();
       if (event.type === 'mode') note({ kind: 'mode', mode: event.change.mode, reason: event.change.fallbackReason ?? null });
       if (event.type === 'edit') {
         const e = event.edit;
@@ -577,6 +627,46 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       }
       if (event.type === 'step' || event.type === 'status' || event.type === 'mode' || event.type === 'edit') publish();
     });
+  };
+
+  /**
+   * Verify an image completely, then replace the main run with it. Used by a
+   * dropped file and by Resume, so both go through the same checks. Nothing
+   * changes if any check fails. Autosave is paused while it runs.
+   */
+  const applyImage = async (bytes: Uint8Array): Promise<ImportResult> => {
+    if (!module || !router) throw new NotBootedError();
+    const release = autosave.hold('import');
+    try {
+      // Everything is verified before any state below is replaced.
+      let image: Awaited<ReturnType<typeof importImage>>;
+      try {
+        image = await importImage(bytes, hash);
+      } catch (error) {
+        note({ kind: 'error', name: error instanceof Error ? error.name : 'Error', message: `Image rejected, nothing changed: ${error instanceof Error ? error.message : String(error)}` });
+        if (main) publish();
+        throw error;
+      }
+      const { runtime, restoreMs } = await Runtime.fromSnapshot({
+        module, router, store: image.store, snapshot: image.snapshot, log: image.log,
+        strategy: image.header.strategy, workFactor: image.header.workFactor, branchId: 'main',
+      });
+      main?.pause();
+      for (const b of branches) b.pause();
+      main = runtime;
+      watch(main);
+      branches = [];
+      forkStep = null;
+      crash = null;
+      workFactor = image.header.workFactor;
+      coverage = null;
+      coverageCache = new Map();
+      imported = { step: image.header.step, createdAt: image.header.createdAt, imageBytes: image.telemetry.imageBytes, restoreMs };
+      note({ kind: 'import', step: image.header.step, imageBytes: image.telemetry.imageBytes, restoreMs });
+      return { state: publish(), step: image.header.step, createdAt: image.header.createdAt, image: image.telemetry, restoreMs };
+    } finally {
+      release();
+    }
   };
 
   return {
@@ -590,6 +680,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         const live = loaders.liveFetch ? new LiveExecutor({ fetch: loaders.liveFetch, endpoint: loaders.liveEndpoint }) : null;
         router = new EffectRouter(recorded, live);
         liveEdit = await verifyTermLayout(module, hash);
+        await autosave.start();
         if (live && loaders.probeLive) {
           let reason: string | null;
           try {
@@ -680,11 +771,16 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       return act(async () => {
         const rt = requireMain();
         if (!crash) throw new InvalidActionError('Nothing to resume: the run has not crashed');
-        const t = performance.now();
-        const telemetry = await rt.restore(crash.step, { fresh: true });
-        note({ kind: 'restore', step: rt.step, restoreMs: performance.now() - t });
-        crash = null;
-        return { state: state(), telemetry };
+        const release = autosave.hold('restore');
+        try {
+          const t = performance.now();
+          const telemetry = await rt.restore(crash.step, { fresh: true });
+          note({ kind: 'restore', step: rt.step, restoreMs: performance.now() - t });
+          crash = null;
+          return { state: state(), telemetry };
+        } finally {
+          release();
+        }
       });
     },
     fork(step = DEFAULT_FORK_STEP, edit = {}) {
@@ -842,33 +938,20 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       return { bytes, telemetry, step, fileName: `chronoimage-${branch}-step${step}${IMAGE_EXTENSION}` };
     },
     async importImage(bytes) {
+      return applyImage(bytes);
+    },
+    async resumeAutosave() {
       if (!module || !router) throw new NotBootedError();
-      // Everything is verified before any state below is replaced.
-      let image: Awaited<ReturnType<typeof importImage>>;
-      try {
-        image = await importImage(bytes, hash);
-      } catch (error) {
-        note({ kind: 'error', name: error instanceof Error ? error.name : 'Error', message: `Image rejected, nothing changed: ${error instanceof Error ? error.message : String(error)}` });
-        if (main) publish();
-        throw error;
-      }
-      const { runtime, restoreMs } = await Runtime.fromSnapshot({
-        module, router, store: image.store, snapshot: image.snapshot, log: image.log,
-        strategy: image.header.strategy, workFactor: image.header.workFactor, branchId: 'main',
+      if (autosave.view().status.kind !== 'pending') throw new InvalidActionError('There is no saved state waiting to be resumed');
+      await autosave.resume(async record => {
+        const result = await applyImage(record.image);
+        return { step: result.step, verifyMs: result.image.timeMs, restoreMs: result.restoreMs };
       });
-      main?.pause();
-      for (const b of branches) b.pause();
-      main = runtime;
-      watch(main);
-      branches = [];
-      forkStep = null;
-      crash = null;
-      workFactor = image.header.workFactor;
-      coverage = null;
-      coverageCache = new Map();
-      imported = { step: image.header.step, createdAt: image.header.createdAt, imageBytes: image.telemetry.imageBytes, restoreMs };
-      note({ kind: 'import', step: image.header.step, imageBytes: image.telemetry.imageBytes, restoreMs });
-      return { state: publish(), step: image.header.step, createdAt: image.header.createdAt, image: image.telemetry, restoreMs };
+      return publish();
+    },
+    async clearAutosave() {
+      await autosave.clear();
+      return main ? publish() : state();
     },
     async subscribe(listener) {
       listeners.add(listener);
