@@ -1,5 +1,7 @@
 # Visual baseline (default theme)
 
+**Recaptured again on Dec 2, 2026, for UI state fixes:** a sticky guided-demo bar, a ● marker for each branch's current step in the timeline (the view now follows it; the `inspector` and `heatmap` captures select step 6 explicitly), a reload warning and the saved image's branch and step in the Image panel. Re-compare: 0 computed-style differences, at most 20 differing pixels (race bars).
+
 **Recaptured again on Dec 2, 2026, for the ENG/ESP control** added to the header (English by default). The rest of the English page is unchanged; `check:ui` checks that switching to Spanish and back leaves the page text identical. Re-compare: 0 computed-style differences; differing pixels only in the race bars (80 in `race-1280`, 20 in `race-390`), which are as wide as the measured medians; the unit tests were running at the same time.
 
 **Recaptured again on Dec 2, 2026, for live editing.** The Inspector now says that a finished run's snapshots are history (the `inspector` state) and offers a live editor at a branch's latest step. The contrast pass also checks the live editor (on branch B before it runs): 1,031 text elements per width, 0 below AA in both themes. Noise floor: 0 computed-style differences, at most 28 differing pixels (`race-1280`).
