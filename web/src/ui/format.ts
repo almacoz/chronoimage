@@ -23,6 +23,17 @@ export function int(value: number | null | undefined): string {
   return Math.round(value).toLocaleString('en-US');
 }
 
+/**
+ * A whole number with a thousands separator in the page's language: 1,538,220 in English and 1.538.220 in Spanish. The groups are
+ * built here, not by `toLocaleString`, because ICU's Spanish rule leaves four-digit numbers ungrouped (4096) and the result would
+ * depend on the browser's data. `int` above stays en-US for the parts of the page that have not moved to this one.
+ */
+export function intIn(lang: 'en' | 'es', value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return NA;
+  const rounded = Math.round(value);
+  const digits = String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, lang === 'es' ? '.' : ',');
+  return rounded < 0 ? `-${digits}` : digits;
+}
 /** Provider-reported cost; OpenRouter reports USD credits. */
 export function usd(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return NA;

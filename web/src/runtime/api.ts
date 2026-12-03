@@ -247,8 +247,20 @@ export interface ForkSummary {
   effect: ForkEffect | null;
 }
 
+/**
+ * Where known structures sit in the agent's memory, for the card of a memory cell (spec 4, Requirement 44). The state block and the
+ * config block come from the module's own exports; the term table is reported only when the module's state block confirmed that
+ * layout at load (`liveEdit.available`), otherwise it is null and the card says nothing about it.
+ */
+export interface MemoryLayout {
+  state: { offset: number; bytes: number };
+  config: { offset: number; bytes: number };
+  termTable: { offset: number; rowBytes: number; rows: number } | null;
+}
 export interface HeatmapView {
   chunkCount: number;
+  /** Known structures of this agent's memory, by byte position. */
+  layout: MemoryLayout;
   /** Chunks whose hash changed in `step` of `branch` (vs the previous snapshot). */
   branch: BranchId;
   step: number;
@@ -1233,7 +1245,13 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       for (let i = 0; i < snapshot.chunkHashes.length; i++) if (rt.chunkStore.get(snapshot.chunkHashes[i])) filled.push(i);
       // Without an earlier step there is nothing to compare: rt.changedChunks would answer "every chunk" for the first one.
       const edited = [...new Set(rt.liveEdits().filter(e => e.step === step).flatMap(e => e.chunks))].sort((x, y) => x - y);
-      return { chunkCount: snapshot.chunkHashes.length, branch, step, changed: previous ? rt.changedChunks(step) : [], previous, filled, edited, comparison };
+      const blocks = rt.blockRegions();
+      const layout: MemoryLayout = {
+        state: { offset: blocks.state.ptr, bytes: blocks.state.cap },
+        config: { offset: blocks.config.ptr, bytes: blocks.config.cap },
+        termTable: liveEdit.available ? { offset: TERM_TABLE.offset, rowBytes: TERM_TABLE.entrySize, rows: TERM_TABLE.slots } : null,
+      };
+      return { chunkCount: snapshot.chunkHashes.length, layout, branch, step, changed: previous ? rt.changedChunks(step) : [], previous, filled, edited, comparison };
     },
     async memoryHash(branch) {
       return runtimeFor(branch).memoryHash();

@@ -5,8 +5,12 @@
 import { readFile } from 'node:fs/promises';
 import { CHUNK_SIZE } from '../engine/chunk.js';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { chooseWindow, loadCell, readableRuns, structuresIn } from '../ui/cellCard.js';
 import { createRuntimeApi, type Loaders } from './api.js';
 import type { FixtureSet } from './effects.js';
+import { Guest } from './guest.js';
+import { parseStateBlock } from './state.js';
+import { TERM_TABLE } from './termTable.js';
 let wasm: Uint8Array;
 let fixtures: FixtureSet;
 beforeAll(async () => {
@@ -79,3 +83,82 @@ describe('memory map data', () => {
     expect(view.changed).toEqual((await source.advance().then(() => source.heatmap('main', 10))).changed);
   }, 60_000);
 });
+
+/** The card of a memory cell (spec 4, Requirements 43 to 46) against the bytes of a real snapshot of the real agent. */
+describe('memory cell card on a real snapshot', () => {
+  it('the layout comes from the module\'s own exports and from the verified term table', async () => {
+    const api = await runTo(6);
+    const view = await api.heatmap('main', 6);
+    const guest = await Guest.instantiate(await WebAssembly.compile(wasm.slice().buffer));
+    expect(view.layout.state).toEqual({ offset: guest.stateRegion().ptr, bytes: guest.stateRegion().cap });
+    expect(view.layout.config).toEqual({ offset: guest.configRegion().ptr, bytes: guest.configRegion().cap });
+    expect(view.layout.termTable).toEqual({ offset: TERM_TABLE.offset, rowBytes: TERM_TABLE.entrySize, rows: TERM_TABLE.slots });
+  }, 60_000);
+  it('three-letter words show up ("man"), and a chunk with no longer text shows no text at all', async () => {
+    const api = await runTo(6);
+    const view = await api.heatmap('main', 6);
+    const words: string[] = [];
+    let withoutLongText = 0;
+    for (const index of view.filled) {
+      const runs = readableRuns(await api.readChunk('main', 6, index), Infinity);
+      words.push(...runs.map(run => run.text));
+      const hasLong = runs.some(run => run.text.length >= 4);
+      if (!hasLong) {
+        withoutLongText++;
+        expect(runs).toEqual([]); // 3 printable bytes of binary data are not text
+      }
+      for (const run of runs) if (run.text.length === 3) expect(run.text).toMatch(/^[A-Za-z]{3}$/);
+    }
+    expect(words).toContain('man');
+    expect(withoutLongText).toBeGreaterThan(0); // the binary chunks exist, so the second check ran
+  }, 60_000);
+  it('the term table rows named for a chunk are the rows really stored there ("felix")', async () => {
+    const api = await runTo(6);
+    const view = await api.heatmap('main', 6);
+    const found = await api.searchTerm('main', 'felix');
+    expect(found.slot).not.toBeNull();
+    const slot = found.slot!;
+    const chunk = found.chunk!;
+    const terms = structuresIn(chunk, CHUNK_SIZE, view.layout).find(structure => structure.kind === 'terms');
+    expect(terms?.rows).toBeDefined();
+    expect(terms!.rows!.first).toBeLessThanOrEqual(slot);
+    expect(terms!.rows!.last).toBeGreaterThanOrEqual(slot);
+    // the row's text sits at byte 4 of the row, so it is a readable run at that position of the chunk
+    const runs = readableRuns(await api.readChunk('main', 6, chunk), Infinity);
+    expect(runs).toContainEqual({ offset: found.byteOffset! + TERM_TABLE.field.text - chunk * CHUNK_SIZE, text: 'felix' });
+  }, 60_000);
+  it('the state block named for a chunk holds the agent\'s ranked terms', async () => {
+    const api = await runTo(6);
+    const view = await api.heatmap('main', 6);
+    const chunk = Math.floor(view.layout.state.offset / CHUNK_SIZE);
+    const found = structuresIn(chunk, CHUNK_SIZE, view.layout).find(structure => structure.kind === 'state');
+    expect(found).toMatchObject({ from: view.layout.state.offset - chunk * CHUNK_SIZE, to: view.layout.state.offset + view.layout.state.bytes - 1 - chunk * CHUNK_SIZE });
+    const bytes = await api.readChunk('main', 6, chunk);
+    const state = parseStateBlock(bytes.subarray(found!.from, found!.to + 1));
+    const top = state.topTerms[0].term;
+    expect(readableRuns(bytes, Infinity).some(run => run.text === top && run.offset >= found!.from && run.offset <= found!.to)).toBe(true);
+  }, 60_000);
+  it('a chunk that changed in the step and has no readable text is shown around its first changed byte', async () => {
+    const api = await runTo(6);
+    const view = await api.heatmap('main', 6);
+    const found: number[] = [];
+    for (const index of view.changed) {
+      const asked: number[] = [];
+      const loaded = await loadCell(async step => { asked.push(step); return api.readChunk('main', step, index); }, 6, true, () => true);
+      if (loaded!.runs.length > 0) {
+        expect(asked).toEqual([6]); // text: one read
+        continue;
+      }
+      expect(asked).toEqual([6, 5]);
+      found.push(index);
+      const before = await api.readChunk('main', 5, index);
+      const at = loaded!.change!;
+      expect(at).not.toBeNull();
+      expect(loaded!.bytes![at]).not.toBe(before[at]);
+      expect(loaded!.bytes!.subarray(0, at)).toEqual(before.subarray(0, at)); // nothing differs before it
+      expect(chooseWindow(CHUNK_SIZE, null, at).reason).toBe('change');
+    }
+    expect(found.length).toBeGreaterThan(0); // the case exists in the real run (70 of the 267 changed chunks at step 6 when measured)
+  }, 60_000);
+});
+

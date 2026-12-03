@@ -379,6 +379,10 @@ export class Runtime {
     return sha256Hex(this.snapshotMemory(step));
   }
 
+  /** Where the agent's state block and config block sit in linear memory: the module's own exports, not numbers typed here. */
+  blockRegions(): { state: { ptr: number; cap: number }; config: { ptr: number; cap: number } } {
+    return { state: { ...this.stateRegion }, config: { ...this.configRegion } };
+  }
   /** Guest state block as captured in the snapshot after `step` (Requirement 6.4). */
   stateAt(step: number): GuestState {
     const snapshot = this.snapshots.get(step);
