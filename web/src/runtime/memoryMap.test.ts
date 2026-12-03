@@ -3,6 +3,7 @@
  * snapshot, so there is no earlier step to compare with: the map must not say that every chunk changed (it used to report all 2,048).
  */
 import { readFile } from 'node:fs/promises';
+import { CHUNK_SIZE } from '../engine/chunk.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRuntimeApi, type Loaders } from './api.js';
 import type { FixtureSet } from './effects.js';
@@ -28,6 +29,18 @@ describe('memory map data', () => {
     expect(view.changed.length).toBeLessThan(view.chunkCount);
     expect(view.filled.length).toBeGreaterThan(0);
     expect(view.filled.length).toBeLessThan(view.chunkCount); // most of the memory is still empty (zeros)
+  }, 60_000);
+  it('reads a chunk from the selected snapshot and treats implicit chunks as zero bytes', async () => {
+    const api = await runTo(4);
+    const view = await api.heatmap('main', 4);
+    const data = await api.readChunk('main', 4, view.filled[0]);
+    expect(data).toBeInstanceOf(Uint8Array);
+    expect(data).toHaveLength(CHUNK_SIZE);
+    expect(data.some(byte => byte !== 0)).toBe(true);
+    const empty = Array.from({ length: view.chunkCount }, (_, i) => i).find(i => !view.filled.includes(i));
+    expect(empty).toBeDefined();
+    expect(await api.readChunk('main', 4, empty!)).toEqual(new Uint8Array(CHUNK_SIZE));
+    await expect(api.readChunk('main', 4, view.chunkCount)).rejects.toMatchObject({ name: 'InvalidAction' });
   }, 60_000);
   it('the first snapshot of a session has no earlier step: nothing is reported as changed', async () => {
     const api = await runTo(1);

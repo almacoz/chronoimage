@@ -355,6 +355,8 @@ export interface RuntimeApi {
    */
   editTerm(branch: BranchId, slot: number, patch: TermPatch): Promise<AppState>;
   heatmap(branch: BranchId, step: number): Promise<HeatmapView>;
+  /** Read one exact 4 KiB block from a saved snapshot; implicit zero blocks are returned as zero bytes. */
+  readChunk(branch: BranchId, step: number, index: number): Promise<Uint8Array>;
   memoryHash(branch: BranchId): Promise<string>;
   exportImage(branch: BranchId, step: number): Promise<ExportedImage>;
   /**
@@ -1197,6 +1199,17 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         throw error;
       }
       return publish();
+    },
+    async readChunk(branch, step, index) {
+      const rt = runtimeFor(branch);
+      const snapshot = rt.snapshot(step);
+      if (!snapshot) throw new InvalidActionError(`No snapshot for step ${step} on ${branch}`);
+      if (!Number.isInteger(index) || index < 0 || index >= snapshot.chunkHashes.length) {
+        throw new InvalidActionError(`Chunk index ${index} is outside this snapshot`);
+      }
+      const bytes = rt.chunkStore.get(snapshot.chunkHashes[index]);
+      // All-zero chunks are implicit in the store; return the exact snapshot bytes either way.
+      return bytes ? bytes.slice() : new Uint8Array(CHUNK_SIZE);
     },
     async heatmap(branch, step) {
       const rt = runtimeFor(branch);

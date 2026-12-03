@@ -741,6 +741,30 @@ try {
     return true;
   })()`);
 
+  await step('memory cell preview shows bytes on hover and keyboard focus', async () => {
+    const s = await openFresh('memory-preview');
+    try {
+      await s.h.click('#step');
+      await s.h.waitFor('first snapshot', "document.getElementById('status')?.textContent.includes('Main run: ready, step 1')");
+      await s.h.click('#memory-panel summary');
+      await s.h.waitFor('memory cells', "document.querySelectorAll('#heatmap [data-cell-index]').length === 2048");
+      const index = await s.h.evaluate("Number(document.querySelector('#heatmap [data-kind=\"data\"]')?.dataset.cellIndex)");
+      if (!Number.isInteger(index)) throw new Error('no populated memory cell on the first snapshot');
+      const point = JSON.parse(await s.h.evaluate(`JSON.stringify((() => { const cell = document.querySelector('#heatmap [data-cell-index=\"${index}\"]'); cell.scrollIntoView({ block: 'center' }); const r = cell.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })())`));
+      await s.pg.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y });
+      await s.h.waitFor('hover preview', "document.getElementById('memory-cell-preview')?.textContent.includes('First 32 bytes (hex)')");
+      const hover = await s.h.text('#memory-cell-preview');
+      if (!hover.includes(`Chunk ${index}`) || !hover.includes('non-zero')) throw new Error(`incomplete hover preview: ${hover}`);
+      await s.h.evaluate("document.querySelector('#heatmap .ci-cell-grid').focus()");
+      await s.h.evaluate("document.querySelector('#heatmap .ci-cell-grid').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))");
+      await s.h.waitFor('keyboard focus reaches the next cell', "document.activeElement?.dataset.cellIndex === '1'");
+      await s.h.waitFor('keyboard preview', "document.getElementById('memory-cell-preview')?.textContent.includes('Chunk 1')");
+      return `hover on chunk ${index} displayed its preview; ArrowRight focused chunk 1 and updated the preview`;
+    } finally {
+      await s.close();
+    }
+  });
+
   await step('autosave: run to step 9, reload, see the notice, nothing resumes by itself, a new run does not overwrite it', async () => {
     const s = await openFresh('autosave-1');
     await stepTo(s.h, 9);

@@ -698,7 +698,11 @@ export default function App() {
                 </Panel>
                 <Panel collapsible id="memory-panel" title={c.memory.title} subtitle={c.memory.subtitle(state.chunkCount, state.chunkSize / 1024)}>
                   <p className="mb-2 text-xs text-faint">{c.memory.heatmap}<Help term="heatmap" />{c.memory.perChunk}<Help term="chunk" /></p>
-                  <Heatmap view={shownHeatmap} chunkSize={state.chunkSize} />
+                  <Heatmap
+                    view={shownHeatmap}
+                    chunkSize={state.chunkSize}
+                    onReadChunk={(id, atStep, index) => query(api => api.readChunk(id, atStep, index))}
+                  />
                 </Panel>
                 <Panel collapsible id="image-section" title={c.image.title} subtitle={c.image.subtitle}>
                   <ImagePanel
