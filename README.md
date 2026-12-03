@@ -17,7 +17,7 @@ ChronoImage is a small, working answer to that gap, and it is built from things 
 - **A sandbox.** The agent is a WebAssembly module with fixed memory and no host imports, so its image is just its memory: portable across windows and machines, and isolated from the host. Smalltalk images were tied to one VM and carried arbitrary code with them.
 - **Content-addressed chunks.** Memory is split into 4 KiB chunks identified by SHA-256, so every restore is checked chunk by chunk, snapshots share what did not change, and a failed restore leaves nothing half-written.
 - **An effect log for the model.** The one non-deterministic thing the agent does, asking an LLM, is recorded and replayed after a hash check, so a restored agent does not ask (or pay) again and a replay that diverges is detected, not silently accepted.
-- **A single portable file.** A `.chrono` image is verified end to end before it changes anything, and resumes in a clean window.
+- **A single portable file.** A `.chrono` image is verified end to end before it changes anything, carries the agent module it was taken with, and resumes in a clean window.
 
 ### Where this could be useful
 
@@ -35,7 +35,7 @@ The ingredients have precedent, and we do not claim otherwise. Saving a whole ru
 
 ### What would make it practical
 
-The limits below are also the next steps: images that survive changes to the agent's code (today an image restores only into the exact same module), images with authenticity and not only integrity (today they carry SHA-256 digests, not a signature), more effect kinds than one LLM call, and snapshots inside a step. Each is listed under Limits.
+The limits below are also the next steps: images that survive changes to the agent's code (today a snapshot restores only into the module that took it; an image carries that module and a module from a file runs only after you confirm it, see Limits), images with authenticity and not only integrity (today they carry SHA-256 digests, not a signature), more effect kinds than one LLM call, and snapshots inside a step. Each is listed under Limits.
 
 ---
 
@@ -62,17 +62,19 @@ All figures are measured by the app or by the gates recorded in [design.md](.kir
 | Per-step delta (chunks whose bytes changed) | 267–268 of 2,048 chunks, 1.04–1.05 MiB per step |
 | In-memory store after the full run | 3,311 distinct chunks, 12.93 MiB (Node) |
 | Fresh-instance restore (instantiate + write all chunks) | p50 2.35 ms, range 1.80–8.30 ms (n = 60) |
-| Portable `.chrono` image of one snapshot | 224.0 KiB (step 1) to 469.9 KiB (final answer); step 9: 409.6 KiB |
+| Portable `.chrono` image of one snapshot, format version 1 (no module) | 224.0 KiB (step 1), 409.6 KiB (step 9), 469.9 KiB (final answer) |
+| The same snapshot, format version 2 (with the 428,716-byte agent module, what a manual save writes) | 379.9 KiB (step 1), 564.3 KiB (step 9), 625.0 KiB (final answer); 158,350 to 159,680 bytes more than version 1 |
 | Recovering step 9, one UI race (n = 5) | cold restart 314.0 ms, journal replay 312.7 ms, restore 2.4 ms; all 15 state hashes matched |
 | What a real cold restart would also re-spend at step 9 | 11.14 s of LLM wait, 485 input + 203 output tokens, derived from the recorded values |
 | Fork edit: B's strategy 0 → 1 at step 6 | top 10 lists differ in 7 of 7 steps; first differing answer delivered at step 8; 4 chunks (16.0 KiB) differ at the end; A's final hash equals the main run's |
 | Fork edit: B's work factor 500 → 1000 at step 6 (strategy 0) | top 10 lists and answers identical in all 7 steps; 196 chunks differ at the end; B's guest compute 615 ms vs A's 331 ms (Node) |
 | Offline check of the 8 configs B can get, fork at step 6 | 1.65–1.69 s in total (two runs) |
 
-Two of these are worth reading carefully:
+Three of these are worth reading carefully:
 
 - **Snapshots are not small.** Each step changes about 1 MiB of the agent's memory, and the page says so step by step. What makes them practical is that capturing and restoring are cheap, not that they are tiny.
-- **The image is not the delta.** A `.chrono` file holds one snapshot's distinct non-zero chunks, gzip-compressed (the memory is mostly sparse tables), plus the effect log; the per-step delta counts changed 4 KiB chunks in the in-memory store, uncompressed. The page shows both, separately.
+- **The image is not the delta.** A `.chrono` file holds one snapshot's distinct non-zero chunks, gzip-compressed (the memory is mostly sparse tables), plus the effect log and, from format version 2, the agent module; the per-step delta counts changed 4 KiB chunks in the in-memory store, uncompressed. The page shows both, separately.
+- **A saved image now carries the module.** A manual save is format version 2 and includes `agent.wasm` (428,716 bytes raw). The file grows by about 158 to 160 KB, not by 428 KB, because the whole file is gzip-compressed (the module alone compresses to 158,908 bytes with Node's zlib; that is not its exact share inside the image's stream). The autosave of a run on the bundled agent stays format version 1, because the page already has the module; the autosave of a run on a module from a file is version 2. Measured in headless Chrome 158, production build, work factor 500, n = 3 fresh runs per step, with `node scripts/image-sizes.mjs` (from `web/`): the same snapshot as the autosave record (version 1) and as the manual save (version 2), each file gunzipped and its header read to confirm its version and module. The version 1 sizes equal the ones this README gave before version 2 existed.
 
 Cold restart and journal replay take about the same compute time; the difference is the LLM wait and tokens a real cold restart pays for, which the page shows as derived from recorded values. After a fork the branches share most of their memory (2,044 of 2,048 chunks at the final answer): both read the same text into the same term graph, and only ranking, questions, answers and the config block differ. A work-factor edit changes more memory (more propagation rounds change the scores) but not the strategy-0 ranking, so the questions and answers stay the same.
 
@@ -93,7 +95,9 @@ npm test              # unit + property tests against the real agent.wasm; the d
 npm run smoke:guest   # guest ABI, counters per step, strategies, determinism
 npm run check:ui      # production build in headless Chrome: run, pause, crash, race, fork edits and
                       # their effect, heatmap, image save, resume in a fresh browser context, guided
-                      # demo, collapsed panels, tooltips, translate="no"; check:ui:smalltalk for the theme
+                      # demo, collapsed panels, tooltips, translate="no", autosave across reloads, an image of
+                      # another module with its consent notice, a module that never returns;
+                      # check:ui:smalltalk for the theme
 npm run gate1         # capture-cost measurement (Node)
 npm run gate2         # per-step compute vs work factor (Node); gate2:browser for Chrome
 npm run build         # web app → web/dist
@@ -119,7 +123,7 @@ Live is optional. Locally, copy `.env.example` to `.env.local` at the repository
 - **Agent** (`guest/`): Rust `#![no_std]`, compiled to `wasm32-unknown-unknown`, no host imports, fixed 8 MiB memory with growth disabled. One `step()` call reads a segment, updates an open-addressing term table and a co-occurrence edge set, runs `work_factor` rounds of integer score propagation and writes the next prompt into its I/O region. Every return from `step()` is a safepoint; everything it needs to resume, including the pending question, lives in linear memory.
 - **Engine** (`web/src/engine/`): memory as 2,048 chunks of 4 KiB, SHA-256 through Web Crypto, a content-addressed store with deduplication. Capture is incremental against a per-branch shadow copy (only changed chunks are hashed); restore checks every chunk before writing any, so a failed restore leaves nothing half-written.
 - **Runtime** (`web/src/runtime/`, one Web Worker): the agent instances, the engine, the effect log and the Recorded/Live router. Replay serves logged answers only after checking the request hash and stops with `NonDeterminismDetected` on a mismatch.
-- **Image** (`.chrono`): one gzip stream with a header (format version, agent module SHA-256, step, effect-log cursor, manifest), every distinct non-zero chunk, the effect log up to the cursor, and SHA-256 digests over the content and over the compressed stream. Import verifies everything before it changes anything.
+- **Image** (`.chrono`): one gzip stream with a header (format version, agent module SHA-256, step, effect-log cursor, manifest), the agent module itself (format version 2; version 1 files, which carry only its hash, still open), every distinct non-zero chunk, the effect log up to the cursor, and SHA-256 digests over the content and over the compressed stream. Import verifies everything before it changes anything; a module that is not the page's own is inspected and then waits for your confirmation (see Limits).
 - **LLM proxy** (`api/llm.ts`): one OpenAI-compatible chat-completions client. It forwards only the agent's own prompt template, from the same origin, at most 2 KiB with `max_tokens` 128. Reasoning is disabled, the reply is checked, and the key never leaves the function.
 
 ---
@@ -149,7 +153,7 @@ Add `?theme=smalltalk` to the URL, or use the theme button in the header, for a 
 ## Limits
 
 - Snapshots only at step boundaries; nothing is captured mid-step.
-- Snapshots and images restore only into the same agent module (its SHA-256 must match).
+- A snapshot restores only into the module that took it (its SHA-256 must match). An image carries its module: the page's own module opens it as before, and a different module is not opened until you confirm it (next entries). Format version 1 files, which carry only the hash, still open, and only into that exact module.
 - **What survives a reload.** The main branch's latest step is autosaved in this browser (IndexedDB) as a `.chrono` image, about 250 ms after the last finished step, or at most 1 s after the first step not yet saved if steps keep coming faster than that, so reloading within that time loses the last step or steps. After a reload the page offers **Resume** or **Discard**; nothing is resumed unless you press Resume, and autosave stays paused until you choose. Earlier snapshots, forks, the Transcript and the race results are not saved: the chunk store and the effect log live in the tab's memory and are lost on reload. Save a `.chrono` image to keep more or to move a run.
 - **One slot.** There is a single autosave slot per browser profile, shared by all its tabs (the last writer wins). A private window, another browser or another device has its own, separate slot. "Clear saved state" deletes it.
 - **When autosave cannot work** (no IndexedDB, blocked, quota exceeded, an image that no longer verifies) the page says so ("Autosave unavailable: …", or the typed error) and everything else keeps working; a refused image changes nothing and can be discarded.
@@ -158,7 +162,10 @@ Add `?theme=smalltalk` to the URL, or use the theme button in the header, for a 
 - Fixed 8 MiB memory, no growth; one effect kind (`llm`).
 - Recorded answers exist for the frozen module, the work factors listed above and the fork at step 6; anything else needs Live. The fork panel says which edits those are.
 - An image carries the effect log up to its step; after resuming, later answers come from the recording or from Live.
-- An image is checked for integrity (SHA-256 digests inside the file), not authenticity: it is not signed, so a file made by someone else that passes the checks is accepted, including the effect log it carries.
+- **Integrity is not authenticity, and consent is not a guarantee.** The SHA-256 digests inside a `.chrono` catch corruption and tampering with a file that was valid; they say nothing about who made it. Images are not signed, so anyone can build a file that passes every check, including the effect log it carries. The consent notice, the "no imports" rule and the size caps reduce the risk; they do not make opening someone else's file safe, and this page does not claim that. Open only files from a source you trust.
+- **A module that comes inside an image.** Before the notice is shown (no instance exists yet) the Worker checks: at most 1 MiB; a valid module with no imports (so it cannot reach the network, the page, storage or the API key), no start function (so nothing runs when it is instantiated), exactly one memory that is fixed (initial equal to maximum) and at most 128 pages (8 MiB), and the exports an agent needs (extra exports are allowed). A dropped file may be at most 16 MiB (checked on the file's size, before it is read) and may inflate to at most 16 MiB. These caps bound what a hostile file can make the page allocate; by themselves they are not a security boundary. The notice then shows the module's SHA-256 and size, says that it can still use the CPU without limit (if the tab stops responding, close it) and that images are not signed. Nothing is compiled or run until you press Confirm for that one file. Consent is not remembered: a saved run on a module from a file asks again when you Resume it. Cancel, New run, or opening another file drops the pending module and changes nothing.
+- **A module that never returns (tested once, in one browser).** In headless Chrome 158 (`check:ui`), the real agent with its `step` function replaced by an endless loop passes the static checks and compiles. Pressing Confirm hangs the Worker. From reading the code (not instrumented), the only step that runs during Confirm is the check that decides whether the Inspector may edit the module, which runs one step on a fresh instance, so the loop most likely starts there, before the run is replaced. After 6 s the notice was still shown, nothing had resumed, and Confirm, Cancel, New run, Run and Step were disabled, so nothing in the page can stop it. The page itself stayed responsive (it still switched language) because the Worker is a separate thread. Closing or reloading the tab ends the Worker; after the reload the run that had been autosaved before (step 2 in the test) was offered. There is no timeout or watchdog. Not tested: a module that loops only at a later step (it would block the Worker during a Run in the same way, but that case was not run), other browsers, how long a browser lets such a tab keep consuming CPU, or its memory use.
+- **A module from an image gets neither the recordings nor more of the proxy.** The recorded answers belong to the bundled agent. A module from a file gets none, even one with the same bytes as the recorded agent (its router has no recordings), so every new step needs Live and the page says so ("Recorded responses are not used for a module loaded from an image. Turn Live on to run it."). The proxy was not relaxed: it forwards only the two prompt templates the bundled agent generates (1 to 10 lowercase terms of 3 to 31 letters, at most 512 characters, `max_tokens` 128), and a module that asks anything else stops with the typed error `PromptNotAllowed` while Live stays on for the bundled agent. Not tested: a module that builds prompts matching the template to make the page send many requests; the proxy's small `max_tokens`, request cap and kill switch apply, and the provider-side spend limit is the real cap. The Inspector edits such a module only if the term table read from its memory matches its own state block; otherwise it is read-only and says why. "New run" always returns to the bundled agent. In the browser test the Live answers came from a test proxy replaying the recorded ones, so it shows the mechanism and says nothing about a real provider.
 - No benchmark page: the planned benchmark sweep (Requirement 9) was cut in favour of repetitions in the recovery race.
 - Measured on one machine; other hardware gives other numbers, which the page measures again.
 
