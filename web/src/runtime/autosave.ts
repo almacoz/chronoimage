@@ -34,7 +34,11 @@ export const AUTOSAVE_QUIET_MS = 250;
  * +2.0 % and -0.6 %. With the cap forced to 300 ms it acts once per Run and cost
  * +34.0 ms (+6.2 %), about one save (export 33.6 ms). In a long continuous run that
  * is one save per cap, 34.5 ms / 1000 ms, about 3.4 % (derived, not measured).
- * Whether 1 s stays is the author's open decision.
+ *
+ * Decided by the author (Dec 3): it stays at 1000 ms. The 3.4 % would apply only to a
+ * long continuous run whose steps come faster than the cap, and this app's Run has 13
+ * steps that finish before the cap acts. The decision rule above was not changed after
+ * measuring.
  */
 export const AUTOSAVE_MAX_WAIT_MS = 1000;
 
