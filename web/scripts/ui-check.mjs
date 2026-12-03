@@ -371,7 +371,20 @@ try {
     const e = await forkAndRun(h, 'identical edit');
     if (e.control !== 'true') throw new Error(`control check: ${e.control}`);
     if (!e.noEffect || e.differ !== 0 || e.chunks !== 0) throw new Error(`identical edit: ${JSON.stringify(e)}`);
-    return `control ${e.control}; "${(await h.text('#fork-no-effect')).trim()}"`;
+    // Spec 3, N6: the fork in plain words. Not only written: what the page says about each strategy is compared with the agent's own code.
+    const plain = await h.text('#fork-plain');
+    if (!plain.startsWith('Like a saved game: from step 6 the run is played twice. A is the same as before (the control) and B uses another strategy.')) throw new Error(`fork intro: ${plain}`);
+    const guest = readFileSync(new URL('../../guest/src/lib.rs', import.meta.url), 'utf8');
+    const rankKey = /fn rank_key\(term: &Term, strategy: u32\) -> i64 \{\s*if strategy == 0 \{ term\.degree as i64 \} else \{ term\.score as i64 \}/.test(guest);
+    const templates = guest.includes('b"Segment analysis. Key terms: "') && guest.includes('b"Thematic focus. Central concepts: "');
+    if (!rankKey || !templates) throw new Error('the agent no longer ranks strategy 0 by degree and 1 by score with these two questions: the page text must be revised');
+    if (!/Strategy 0 ranks .* by how many other words they are connected to \(their degree\) and asks the AI "Segment analysis\. Key terms"/.test(plain) || !/Strategy 1 ranks them by score, .* and asks the AI "Thematic focus\. Central concepts"/.test(plain)) throw new Error(`strategy sentences: ${plain}`);
+    // The control line is the first thing in the effect panel, before every other row.
+    const order = await h.evaluate("(() => { const p = document.getElementById('fork-effect'); const ids = [...p.querySelectorAll('#fork-control, #fork-edit, #fork-top, #fork-stopped, #fork-no-effect')].map(el => el.id); return ids; })()");
+    if (order[0] !== 'fork-control') throw new Error(`the control line is not first in the effect panel: ${order.join(', ')}`);
+    const controlText = await h.text('#fork-control');
+    if (!/^Check that the copy is exact: Yes: branch A ends identical to the main run \(same fingerprint, SHA-256 [0-9a-f…]+\)/.test(controlText)) throw new Error(`control line: ${controlText}`);
+    return `control ${e.control}; "${(await h.text('#fork-no-effect')).trim()}"; the control line is first and the two strategies match the agent's code (rank_key and the two question templates)`;
   });
 
   await step('edit and see the effect: strategy edit (marked Modified) gives nonzero differences; uncovered edits need Live', async () => {

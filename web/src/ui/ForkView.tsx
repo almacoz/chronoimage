@@ -10,6 +10,9 @@ import { Button, Notice } from './Panel.js';
 const mono = (text: string) => <span className="font-mono">{text}</span>;
 
 const en = {
+  plainIntro: (step: number) => `Like a saved game: from step ${step} the run is played twice. A is the same as before (the control) and B uses another strategy.`,
+  strategy0: 'Strategy 0 ranks the agent\'s words by how many other words they are connected to (their degree) and asks the AI "Segment analysis. Key terms".',
+  strategy1: 'Strategy 1 ranks them by score, which grows with how often a word appears and how connected it is, and asks the AI "Thematic focus. Central concepts".',
   name: { 'fork-a': 'Branch A', 'fork-b': 'Branch B', main: 'Main' } as Record<string, string>,
   ranks: ['degree', 'propagated score'],
   onlyIn: (b: string) => `◆ only in ${b}`,
@@ -35,10 +38,10 @@ const en = {
   stopped: (step: number, error: string | null) => `Branch B stopped at step ${step}${error ? ` (${error})` : ''}; compared up to there.`,
   stoppedLive: ' Its edited memory asks a question nobody recorded: turn Live on to see the rest.',
   noEffect: (noChanges: boolean) => `No effect: ${noChanges ? "B's config equals A's, and" : 'after this edit'} both branches stayed identical in every step.`,
-  controlCheck: 'Control check',
+  controlCheck: 'Check that the copy is exact',
   controlUnknown: (step: number) => `Not checked: the main run has no snapshot at step ${step} yet; run it to the end.`,
-  controlYes: (hash: string, aEdited: boolean): ReactNode => <>Yes. Branch A's final memory equals the main run's (SHA-256 {mono(hash)} on both).{aEdited && ' Branch A was edited live too.'}</>,
-  controlNo: (a: string, m: string, aEdited: boolean): ReactNode => <>No. Branch A's final memory differs from the main run's (A {mono(a)}, main {mono(m)}).{aEdited && ' Branch A was edited live, so it is no longer an unedited control.'}</>,
+  controlYes: (hash: string, aEdited: boolean): ReactNode => <>Yes: branch A ends identical to the main run (same fingerprint, SHA-256 {mono(hash)}).{aEdited && ' Branch A was edited live too.'}</>,
+  controlNo: (a: string, m: string, aEdited: boolean): ReactNode => <>No: branch A does not end identical to the main run (A {mono(a)}, main {mono(m)}).{aEdited && ' Branch A was edited live, so it is no longer an unedited control.'}</>,
   yourEdit: 'Your edit',
   editNone: (step: number) => `None: B was forked at step ${step} with A's config.`,
   editList: (list: string) => `Branch B: ${list}.`,
@@ -86,6 +89,9 @@ const en = {
 };
 const STATUS_ES: Record<string, string> = { ready: 'lista', running: 'corriendo', blocked: 'bloqueada', done: 'terminada', failed: 'fallida', crashed: 'caída' };
 const es: typeof en = {
+  plainIntro: (step: number) => `Como en una partida guardada: desde el paso ${step} se juega dos veces. A es igual que antes (el control) y B usa otra estrategia.`,
+  strategy0: 'La estrategia 0 ordena las palabras del agente por a cuántas otras están conectadas (su grado) y le pregunta a la IA "Segment analysis. Key terms".',
+  strategy1: 'La estrategia 1 las ordena por score, que crece con las veces que aparece la palabra y con lo conectada que está, y le pregunta a la IA "Thematic focus. Central concepts".',
   name: { 'fork-a': 'Rama A', 'fork-b': 'Rama B', main: 'Principal' },
   ranks: ['grado', 'score propagado'],
   onlyIn: (b: string) => `◆ solo en ${b}`,
@@ -111,10 +117,10 @@ const es: typeof en = {
   stopped: (step: number, error: string | null) => `La rama B se detuvo en el paso ${step}${error ? ` (${error})` : ''}; se compara hasta ahí.`,
   stoppedLive: ' Su memoria editada hace una pregunta que nadie grabó: activa el modo en vivo para ver el resto.',
   noEffect: (noChanges: boolean) => `Sin efecto: ${noChanges ? 'la config de B es igual a la de A, y' : 'tras esta edición'} ambas ramas quedaron idénticas en cada paso.`,
-  controlCheck: 'Control',
+  controlCheck: 'Comprobación de que la copia es exacta',
   controlUnknown: (step: number) => `Sin comprobar: la ejecución principal aún no tiene snapshot en el paso ${step}; ejecútala hasta el final.`,
-  controlYes: (hash: string, aEdited: boolean): ReactNode => <>Sí. La memoria final de la rama A es igual a la de la ejecución principal (SHA-256 {mono(hash)} en ambas).{aEdited && ' La rama A también se editó en vivo.'}</>,
-  controlNo: (a: string, m: string, aEdited: boolean): ReactNode => <>No. La memoria final de la rama A difiere de la de la ejecución principal (A {mono(a)}, principal {mono(m)}).{aEdited && ' La rama A se editó en vivo, así que ya no es un control sin editar.'}</>,
+  controlYes: (hash: string, aEdited: boolean): ReactNode => <>Sí: la rama A termina idéntica a la ejecución principal (misma huella, SHA-256 {mono(hash)}).{aEdited && ' La rama A también se editó en vivo.'}</>,
+  controlNo: (a: string, m: string, aEdited: boolean): ReactNode => <>No: la rama A no termina idéntica a la ejecución principal (A {mono(a)}, principal {mono(m)}).{aEdited && ' La rama A se editó en vivo, así que ya no es un control sin editar.'}</>,
   yourEdit: 'Tu edición',
   editNone: (step: number) => `Ninguna: B se bifurcó en el paso ${step} con la config de A.`,
   editList: (list: string) => `Rama B: ${list}.`,
@@ -250,6 +256,14 @@ function EffectPanel({ effect, chunkCount }: { effect: ForkEffect; chunkCount: n
         <h3 id="fork-effect-title" className="text-sm font-semibold tracking-wide text-strong uppercase">{c.effectTitle}</h3>
         <span className="text-xs text-faint">{c.effectSub(effect.forkStep)}</span>
       </div>
+      <p id="fork-control" data-matches={effect.control.matches === null ? 'unknown' : String(effect.control.matches)} className={`ci-tone mb-3 rounded-md border px-3 py-2 text-sm ${effect.control.matches === false ? 'ci-tone-danger border-danger-600/60 bg-danger-950/40 text-danger-200' : 'ci-tone-ok border-ok-700/50 bg-ok-950/30 text-ok-300'}`}>
+        <strong>{c.controlCheck}: </strong>
+        {effect.control.matches === null
+          ? c.controlUnknown(effect.finalStep)
+          : effect.control.matches
+            ? c.controlYes(shortHash(effect.control.aHash, 12), effect.control.aEdited)
+            : c.controlNo(shortHash(effect.control.aHash, 12), shortHash(effect.control.mainHash!, 12), effect.control.aEdited)}
+      </p>
       {bStopped && (
         <p id="fork-stopped" className="ci-tone ci-tone-warn mb-3 rounded-md border border-warn-600/50 bg-warn-950/40 px-3 py-2 text-sm text-warn-200">
           {c.stopped(effect.finalStep, effect.stopped.bError ? `${effect.stopped.bError.name}: ${effect.stopped.bError.message}` : null)}
@@ -262,14 +276,6 @@ function EffectPanel({ effect, chunkCount }: { effect: ForkEffect; chunkCount: n
         </p>
       )}
       <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
-        <dt className="text-faint">{c.controlCheck}</dt>
-        <dd id="fork-control" data-matches={effect.control.matches === null ? 'unknown' : String(effect.control.matches)} className="text-body">
-          {effect.control.matches === null
-            ? c.controlUnknown(effect.finalStep)
-            : effect.control.matches
-              ? c.controlYes(shortHash(effect.control.aHash, 12), effect.control.aEdited)
-              : c.controlNo(shortHash(effect.control.aHash, 12), shortHash(effect.control.mainHash!, 12), effect.control.aEdited)}
-        </dd>
 
         <dt className="text-faint">{c.yourEdit}</dt>
         <dd id="fork-edit" className="text-body">
@@ -354,6 +360,11 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
     : blocked !== null ? c.titleNeedsLive(blocked) : '';
   return (
     <div className="space-y-4" id="fork">
+      <div className="space-y-1 text-sm text-body" id="fork-plain">
+        <p>{c.plainIntro(forkStep)}</p>
+        <p className="text-xs text-muted">{c.strategy0}</p>
+        <p className="text-xs text-muted">{c.strategy1}</p>
+      </div>
       <div className="space-y-3 rounded-lg border border-line bg-inset/30 p-3" id="fork-editor">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-label">
           <span className="font-semibold text-strong">{c.editorTitle}<Help term="fork" /></span>
