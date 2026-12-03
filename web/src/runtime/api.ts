@@ -34,6 +34,7 @@ import {
 } from './runtime.js';
 import { parseStateBlock, type GuestConfig, type GuestState } from './state.js';
 import { readTerms, SCORE_MAX, TERM_PATTERN, TERM_TABLE, TERM_TABLE_BYTES, topTen, type TermPatch, type TermSlot } from './termTable.js';
+import { ForegroundGate } from './gate.js';
 
 export interface Loaders {
   /** Bytes of agent.wasm. */
@@ -78,6 +79,14 @@ export type TranscriptEntry = { seq: number; at: number } & (
 );
 type TranscriptInput = TranscriptEntry extends infer E ? (E extends TranscriptEntry ? Omit<E, 'seq' | 'at'> : never) : never;
 const TRANSCRIPT_LIMIT = 300;
+/**
+ * How long the page must go without an action before a parked background check
+ * resumes. During a Run the UI sends one step per call, so between two calls no
+ * action is running for a moment; this keeps the check parked for the whole Run
+ * instead of slipping one of its steps between each pair. 250 ms is the autosave's
+ * quiet period (autosave.ts), which Gate A1 measured as not slowing a Run.
+ */
+const BACKGROUND_GRACE_MS = 250;
 
 export interface BranchView {
   id: BranchId;
@@ -432,11 +441,12 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   let imported: AppState['imported'] = null;
   let transcript: TranscriptEntry[] = [];
   let transcriptSeq = 0;
-  // Offline coverage checks, cached per run; measuring actions wait for a
-  // running check so it never overlaps a measured time.
+  // Offline coverage checks, cached per run. They run in the background and give
+  // way to actions at their next step (gate.ts): an action never overlaps a
+  // check, and never waits for a whole check either.
   let coverageCache = new Map<number, Promise<ForkCoverage>>();
   let liveEdit: AppState['liveEdit'] = { available: false, reason: 'Not checked yet' };
-  let checking: Promise<unknown> = Promise.resolve();
+  const gate = new ForegroundGate(BACKGROUND_GRACE_MS);
   const t0 = performance.now();
   const note = (entry: TranscriptInput) => {
     transcript.push({ ...entry, seq: transcriptSeq++, at: performance.now() - t0 } as TranscriptEntry);
@@ -583,40 +593,49 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
    * snapshot at `step` into a private store and run it to the end with no
    * network. Each config gets a fresh copy so nothing reaches the real store.
    */
-  const checkForkCoverage = async (step: number): Promise<ForkCoverage> => {
-    await checking.catch(() => undefined);
+  const checkForkCoverage = (step: number): Promise<ForkCoverage> => gate.background(async yieldPoint => {
     const t = performance.now();
+    let parkedMs = 0;
+    // Everything the check reads is taken now, before its first yield: an action
+    // that runs while it is parked (a step, a live edit, a new run) cannot change it.
     const rt = requireMain();
     const snapshot = rt.snapshot(step);
     if (!snapshot) throw new InvalidActionError(noSnapshotMessage(step, 'check'));
     const own = rt.configAt(step);
+    const log = rt.effectLog.prefix(snapshot.effectLogCursor);
+    const chunks = [...new Set(snapshot.chunkHashes)].map(h => rt.chunkStore.get(h)).filter(c => c !== undefined && c !== null);
+    const checkModule = module!;
+    const offline = new EffectRouter(recorded!, null);
     const configs: ForkEdit[] = [];
     for (const strategy of [0, 1]) {
       for (const wf of [...new Set([...FORK_WORK_FACTOR_CHOICES, own.workFactor])].sort((x, y) => x - y)) configs.push({ strategy, workFactor: wf });
     }
-    const offline = new EffectRouter(recorded!, null);
     const options: ForkCoverage['options'] = [];
     for (const config of configs) {
       const store = new ChunkStore();
-      await Promise.all([...new Set(snapshot.chunkHashes)].map(h => {
-        const chunk = rt.chunkStore.get(h);
-        return chunk ? store.put(chunk) : null;
-      }));
+      await Promise.all(chunks.map(chunk => store.put(chunk)));
       const { runtime: base } = await Runtime.fromSnapshot({
-        module: module!, router: offline, store, snapshot, log: rt.effectLog.prefix(snapshot.effectLogCursor),
+        module: checkModule, router: offline, store, snapshot, log,
         strategy: own.strategy, workFactor: own.workFactor, branchId: 'coverage',
       });
       const branch = await base.fork(step, { ...config, branchId: 'coverage-b' });
+      parkedMs += await yieldPoint();
       let needsLiveAtStep: number | null = null;
       try {
-        await branch.run();
+        // One step at a time, so an action waits for at most one step of the check.
+        for (;;) {
+          const record = await branch.advance();
+          if (!record || record.done) break;
+          parkedMs += await yieldPoint();
+        }
       } catch {
         needsLiveAtStep = branch.step + 1;
       }
       options.push({ ...config, needsLiveAtStep });
     }
-    return { step, options, checkMs: performance.now() - t };
-  };
+    // The check's own time, without the time it spent parked behind actions.
+    return { step, options, checkMs: performance.now() - t - parkedMs };
+  });
 
   /** Effect of B's edit, from snapshots and measured step records only. */
   const forkEffect = async (a: Runtime, b: Runtime, step: number): Promise<ForkEffect> => {
@@ -696,8 +715,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
   };
 
   /** Run an action; note a failure in the transcript; publish state afterwards. */
-  const act = async <T>(action: () => Promise<T>): Promise<T> => {
-    await checking.catch(() => undefined);
+  const act = <T>(action: () => Promise<T>): Promise<T> => gate.foreground(async () => {
     try {
       return await action();
     } catch (error) {
@@ -706,7 +724,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     } finally {
       if (main) publish();
     }
-  };
+  });
 
   const watch = (runtime: Runtime) => {
     const id = runtime.branch as BranchId;
@@ -993,26 +1011,28 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         return state();
       });
     },
-    async race(repetitions) {
-      await checking.catch(() => undefined);
-      const rt = requireMain();
-      if (!crash) throw new InvalidActionError('Crash the run first');
-      const blocked = raceBlockedReason();
-      if (blocked) throw new InvalidActionError(blocked);
-      const result = await runRace(rt, {
-        step: crash.step,
-        repetitions,
-        onProgress: (done, total) => {
-          for (const listener of listeners) listener({ type: 'progress', task: 'race', done, total });
-        },
+    race(repetitions) {
+      // A race measures times: it waits for a running check to park, as every action does.
+      return gate.foreground(async () => {
+        const rt = requireMain();
+        if (!crash) throw new InvalidActionError('Crash the run first');
+        const blocked = raceBlockedReason();
+        if (blocked) throw new InvalidActionError(blocked);
+        const result = await runRace(rt, {
+          step: crash.step,
+          repetitions,
+          onProgress: (done, total) => {
+            for (const listener of listeners) listener({ type: 'progress', task: 'race', done, total });
+          },
+        });
+        note({
+          kind: 'race', step: result.step, repetitions: result.repetitions,
+          medians: Object.fromEntries(result.summaries.map(s => [s.strategy, s.medianMs])),
+          hashFailures: result.summaries.reduce((n, s) => n + s.hashFailed, 0),
+        });
+        publish();
+        return result;
       });
-      note({
-        kind: 'race', step: result.step, repetitions: result.repetitions,
-        medians: Object.fromEntries(result.summaries.map(s => [s.strategy, s.medianMs])),
-        hashFailures: result.summaries.reduce((n, s) => n + s.hashFailed, 0),
-      });
-      publish();
-      return result;
     },
     resumeFromSnapshot() {
       return act(async () => {
@@ -1057,7 +1077,6 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       if (!cached) {
         cached = checkForkCoverage(step);
         coverageCache.set(step, cached);
-        checking = cached;
         cached.catch(() => coverageCache.delete(step));
       }
       return cached;
