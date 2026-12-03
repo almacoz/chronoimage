@@ -538,7 +538,7 @@ try {
   });
 
   // ---- Autosave (spec 2): real reloads, real IndexedDB, one fresh browser context per scenario ----
-  const openFresh = async (label, beforeLoad) => {
+  const openFresh = async (label, beforeLoad, onNewDocument) => {
     const { result: { browserContextId } } = await browser.send('Target.createBrowserContext', {});
     const { result: { targetId } } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
     const target = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()).find(t => t.id === targetId);
@@ -562,6 +562,11 @@ try {
           body: Buffer.from(`${beforeLoad}\n${original}`).toString('base64'),
         });
       });
+    }
+    if (onNewDocument) {
+      // A script that runs before the app, to wrap window.Worker and collect what the Worker reports.
+      await pg.send('Page.enable');
+      await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: onNewDocument });
     }
     await pg.send('Page.navigate', { url: appUrl });
     await hh.waitFor(`${label}: ready`, "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
@@ -746,6 +751,195 @@ try {
     return `${reasonA.slice(0, 90)} | ${reasonB.slice(0, 110)}`;
   });
 
+  // ---- A module that comes inside an image (spec 2, Phase B, Requirements 21, 22 and 23.2) ----
+  // The page under test bundles the frozen agent plus a custom section: the same code under another SHA-256, so an image of
+  // the frozen agent is "foreign" to it. Three pieces of scaffolding are injected; none is shown as a result:
+  //  - in the Worker, fetch('/agent.wasm') gets the extra section, and /api/llm is a fake proxy that replays the recorded
+  //    answers from the effect position the image stopped at (a foreign module has no fixtures of its own, so it needs Live);
+  //  - in the Worker, every WebAssembly.compile and instantiate is reported to the page, which is how "nothing runs before
+  //    Confirm" is observed instead of assumed.
+  const frozenWasm = readFileSync(new URL('../public/agent.wasm', import.meta.url));
+  const frozenSha = createHash('sha256').update(frozenWasm).digest('hex');
+  const extraSection = (() => { const name = Buffer.from('variant'); const body = [name.length, ...name, 1, 2, 3, 4]; return [0, body.length, ...body]; })();
+  const bundledBytes = frozenWasm.length + extraSection.length;
+  const workerPrelude = startSeq => `(() => {
+  const note = (kind, bytes) => { try { self.postMessage({ __trace: { kind, bytes } }); } catch { /* tracing only */ } };
+  const compile = WebAssembly.compile.bind(WebAssembly);
+  WebAssembly.compile = (source, ...rest) => { note('compile', source.byteLength); return compile(source, ...rest); };
+  const instantiate = WebAssembly.instantiate.bind(WebAssembly);
+  WebAssembly.instantiate = (source, ...rest) => { note('instantiate', source instanceof WebAssembly.Module ? null : source.byteLength); return instantiate(source, ...rest); };
+  const EXTRA = new Uint8Array(${JSON.stringify(extraSection)});
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const realFetch = self.fetch.bind(self);
+  let fixtures = null;
+  let seq = ${startSeq};
+  self.fetch = async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input.url, self.location.href);
+    if (url.pathname.endsWith('/agent.wasm')) {
+      const bytes = new Uint8Array(await (await realFetch(input, init)).arrayBuffer());
+      const out = new Uint8Array(bytes.length + EXTRA.length);
+      out.set(bytes);
+      out.set(EXTRA, bytes.length);
+      return new Response(out, { status: 200, headers: { 'content-type': 'application/wasm' } });
+    }
+    if (url.pathname === '/api/llm') {
+      if (((init && init.method) || 'GET') === 'GET') return json({ live: true });
+      fixtures ??= await (await realFetch('/fixtures/recorded.json')).json();
+      const { prompt } = JSON.parse(init.body);
+      const entry = fixtures.entries.find(e => e.seq === seq && e.prompt === prompt);
+      if (!entry) return json({ error: { code: 'prompt_not_allowed', message: 'test proxy has no recorded answer at position ' + seq } }, 400);
+      seq++;
+      return json({ text: entry.response, model: entry.model, provider: entry.provider ?? null, finishReason: entry.finishReason ?? null, usage: entry.usage ?? null, cost: entry.cost ?? null, reasoningTokens: entry.reasoningTokens ?? null });
+    }
+    return realFetch(input, init);
+  };
+})();`;
+  const pageTrace = `(() => {
+  const Native = window.Worker;
+  window.__workerTrace = [];
+  window.Worker = class extends Native {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener('message', e => { if (e.data && e.data.__trace) window.__workerTrace.push(e.data.__trace); });
+    }
+  };
+})();`;
+  const readTrace = async h => JSON.parse(await h.evaluate('JSON.stringify(window.__workerTrace ?? [])'));
+  const headerOf = file => { const body = gunzipSync(file); return JSON.parse(body.subarray(4, 4 + body.readUInt32LE(0)).toString('utf8')); };
+  const exportBytesAt = async (h, n) => {
+    await h.evaluate("document.querySelector('#image-section > details').open = true");
+    await h.click(`button[data-step="${n}"]`);
+    await h.waitFor(`export enabled at step ${n}`, `!document.getElementById('export').disabled && document.getElementById('export').textContent.endsWith('step ${n}')`, 15_000);
+    await h.click('#export');
+    await h.waitFor('image saved', `document.getElementById('image-saved')?.textContent === 'Saved: main · step ${n}'`);
+    const b64 = await h.evaluate("(async () => { const r = await fetch(document.getElementById('download').href); const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()");
+    return Buffer.from(b64, 'base64');
+  };
+  // One real image of the frozen agent at step 9, taken in its own page (manual saves carry the module: format version 2).
+  let foreignImage = null;
+  const foreignImageOnce = async () => {
+    if (foreignImage) return foreignImage;
+    const source = await openFresh('foreign-source');
+    await stepTo(source.h, 9);
+    const file = await exportBytesAt(source.h, 9);
+    await source.close();
+    const header = headerOf(file);
+    if (header.version !== 2 || header.module?.bytes !== frozenWasm.length || header.step !== 9) throw new Error(`the saved image is not a version 2 image of the frozen module at step 9: ${JSON.stringify({ version: header.version, module: header.module, step: header.step })}`);
+    const path = join(downloads, 'foreign-source-step9.chrono');
+    writeFileSync(path, file);
+    foreignImage = { path, cursor: header.effectLogCursor, bytes: file.length };
+    return foreignImage;
+  };
+  const foreignPage = (label, image) => openFresh(label, workerPrelude(image.cursor), pageTrace);
+  const consentGone = "!document.getElementById('module-consent')";
+  await step('a module from an image: the notice comes first, nothing runs before Confirm, and the run ends on the same final memory as an uninterrupted run', async () => {
+    const image = await foreignImageOnce();
+    const reference = await openFresh('foreign-reference');
+    await reference.h.click('#run');
+    await reference.h.waitFor('uninterrupted run done', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
+    const expected = await finalMemory(reference.h);
+    await reference.close();
+
+    const s = await foreignPage('foreign-page', image);
+    await sleep(300);
+    const booted = await readTrace(s.h);
+    const bootCompiles = booted.filter(e => e.kind === 'compile');
+    if (bootCompiles.length !== 1 || bootCompiles[0].bytes !== bundledBytes) throw new Error(`the page did not load the variant module: ${JSON.stringify(booted)}`);
+    await s.h.setFile('#image-file', image.path);
+    await s.h.waitFor('the consent notice', "!!document.getElementById('module-consent')");
+    await sleep(600); // a run that started by itself would show up in this window
+    const during = await readTrace(s.h);
+    if (during.length !== booted.length) throw new Error(`the Worker compiled or instantiated something before Confirm: ${JSON.stringify(during.slice(booted.length))}`);
+    if (!(await s.h.status()).includes('Main run: ready, step 0')) throw new Error(`the run changed before Confirm: ${await s.h.status()}`);
+    if (await s.h.evaluate("!!document.getElementById('module-foreign') || !!document.getElementById('imported')")) throw new Error('the module was announced as running before Confirm');
+    const notice = await s.h.text('#module-consent');
+    const sizeText = `${(frozenWasm.length / 1024).toFixed(1)} KiB`;
+    const shownHash = await s.h.text('#module-consent-hash');
+    const shownSize = await s.h.text('#module-consent-size');
+    if (shownHash !== frozenSha || shownSize !== sizeText) throw new Error(`notice shows ${shownHash} / ${shownSize}, expected ${frozenSha} / ${sizeText}`);
+    for (const needle of ['no imports, so it cannot reach the network, the page, storage or the API key', 'without limit', 'close it', 'not signed', 'Confirm and run this module', 'Cancel']) {
+      if (!notice.includes(needle)) throw new Error(`consent notice lacks: ${needle}`);
+    }
+    if (!(await s.h.text('#autosave-status')).includes("paused until a file's module is confirmed or cancelled")) throw new Error(`autosave not paused while the consent waits: ${await s.h.text('#autosave-status')}`);
+    await s.h.click('#lang-es');
+    await s.h.waitFor('spanish notice', "document.getElementById('module-consent')?.textContent.includes('Esta imagen trae su propio módulo del agente')");
+    if ((await s.h.text('#module-consent-hash')) !== frozenSha) throw new Error('the hash changed in Spanish');
+    const esNotice = await s.h.text('#module-consent');
+    for (const needle of ['no tiene imports', 'sin límite', 'no están firmadas', 'Confirmar y ejecutar este módulo', 'Cancelar']) if (!esNotice.includes(needle)) throw new Error(`Spanish notice lacks: ${needle}`);
+    await s.h.click('#lang-en');
+    await s.h.waitFor('english notice', "document.getElementById('module-consent')?.textContent.includes('This image carries its own agent module')");
+
+    await s.h.click('#module-confirm');
+    await s.h.waitFor('imported', "!!document.getElementById('imported')", 60_000);
+    await s.h.waitFor('ready at 9', "document.getElementById('status')?.textContent.includes('ready, step 9')");
+    await s.h.waitFor('notice closed', consentGone);
+    const after = await readTrace(s.h);
+    const added = after.slice(during.length);
+    const compiles = added.filter(e => e.kind === 'compile');
+    if (compiles.length !== 1 || compiles[0].bytes !== frozenWasm.length) throw new Error(`after Confirm expected one compile of ${frozenWasm.length} bytes, got ${JSON.stringify(added)}`);
+    if (!added.some(e => e.kind === 'instantiate')) throw new Error('no instance was created after Confirm');
+    const foreignLabel = await s.h.text('#module-foreign');
+    const hashTitle = await s.h.evaluate("document.querySelector('[title^=\"Guest module SHA-256\"]')?.getAttribute('title') ?? ''");
+    if (!foreignLabel?.includes('from an image') || !hashTitle.includes(frozenSha)) throw new Error(`header: "${foreignLabel}" / "${hashTitle}"`);
+    if (!(await s.h.evaluate("document.body.innerText.includes('Recorded responses are not used for a module loaded from an image')"))) throw new Error('the page does not say the recorded answers do not apply');
+    // The recorded answers are for the bundled agent: this module cannot use them even though the same questions are recorded.
+    await s.h.click('#run');
+    await s.h.waitFor('LiveRequired', "/LiveRequired/.test(document.getElementById('error')?.textContent ?? '')", 60_000);
+    // Live on (answered by the fake proxy), then the run goes to the end.
+    await s.h.click('#live-toggle');
+    await s.h.waitFor('live on', "document.getElementById('live-toggle')?.checked === true");
+    await s.h.click('#run');
+    await s.h.waitFor('done after confirm', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
+    if (!(await s.h.evaluate("/answer \\d+ live/.test(document.getElementById('transcript-panel').textContent)"))) throw new Error('no step used a live answer');
+    const actual = await finalMemory(s.h);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`final memory differs: foreign module ${JSON.stringify(actual)} vs original run ${JSON.stringify(expected)}`);
+    await s.close();
+    return `notice for ${frozenSha.slice(0, 16)}… (${sizeText}) in both languages; Worker calls: ${booted.length} at boot, +0 during the notice, +${added.length} after Confirm (one compile of ${frozenWasm.length} bytes); LiveRequired before Live; final memory ${actual.hash.slice(0, 16)}… (${actual.chunks} chunks, cursor ${actual.cursor}) equals the original run's. Live answers came from a test proxy that replays the recorded ones`;
+  });
+  await step('a module from an image: Cancel and New run change nothing, and a file over 16 MiB is refused before it is read', async () => {
+    const image = await foreignImageOnce();
+    const s = await foreignPage('foreign-cancel', image);
+    await sleep(300);
+    const booted = await readTrace(s.h);
+    const unchanged = async what => {
+      if (!(await s.h.status()).includes('Main run: ready, step 0')) throw new Error(`${what}: the run changed: ${await s.h.status()}`);
+      if (await s.h.evaluate("!!document.getElementById('module-foreign') || !!document.getElementById('imported')")) throw new Error(`${what}: a module is running`);
+      const trace = await readTrace(s.h);
+      if (trace.length !== booted.length) throw new Error(`${what}: the Worker compiled or instantiated: ${JSON.stringify(trace.slice(booted.length))}`);
+    };
+    // Cancel
+    await s.h.setFile('#image-file', image.path);
+    await s.h.waitFor('notice', "!!document.getElementById('module-consent')");
+    await s.h.click('#module-cancel');
+    await s.h.waitFor('notice gone', consentGone);
+    await sleep(300);
+    await unchanged('after Cancel');
+    if (!(await s.h.evaluate("document.getElementById('transcript-panel').textContent.includes('module from an image declined')"))) throw new Error('the Transcript does not record the declined module');
+    if ((await s.h.text('#autosave-status')).includes('paused')) throw new Error('autosave is still paused after Cancel');
+    // The same file again, then New run: the waiting module is dropped (a second look is not remembered consent either).
+    await s.h.setFile('#image-file', image.path);
+    await s.h.waitFor('notice again', "!!document.getElementById('module-consent')");
+    await s.h.click('#new-run');
+    await s.h.waitFor('notice dropped by New run', consentGone);
+    await s.h.waitFor('new run ready', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
+    await sleep(300);
+    const afterNewRun = await readTrace(s.h);
+    if (afterNewRun.some(e => e.kind === 'compile' && e.bytes === frozenWasm.length)) throw new Error('the foreign module was compiled without consent');
+    // A file over the cap is refused on its size, before it is read.
+    const big = join(downloads, 'too-big.chrono');
+    writeFileSync(big, Buffer.alloc(17 * 1024 * 1024));
+    await s.h.setFile('#image-file', big);
+    await s.h.waitFor('size refusal', "/ImageFormat/.test(document.getElementById('error')?.textContent ?? '')");
+    const refusal = await s.h.text('#error');
+    if (!refusal.includes('The file is 17.00 MiB; an image is at most 16.00 MiB. Nothing was read.')) throw new Error(`refusal: ${refusal}`);
+    if (await s.h.evaluate("!!document.getElementById('module-consent')")) throw new Error('a notice appeared for a file that is too big');
+    await s.h.click('#lang-es');
+    await s.h.waitFor('spanish refusal', "document.getElementById('error')?.textContent.includes('una imagen pesa como máximo 16.00 MiB')");
+    await s.h.click('#lang-en');
+    await s.h.waitFor('english', "document.documentElement.lang === 'en'");
+    await s.close();
+    return `Cancel and New run left the run at step 0 with ${booted.length} Worker calls, none after; refusal: "${refusal.slice(0, 80)}…"`;
+  });
   page.ws.close();
   }
   browser.ws.close();
