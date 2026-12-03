@@ -741,7 +741,7 @@ try {
     return true;
   })()`);
 
-  await step('memory cell preview shows bytes on hover and keyboard focus', async () => {
+  await step('memory cell preview shows bytes on hover and keyboard focus, says what lives there, and speaks both languages', async () => {
     const s = await openFresh('memory-preview');
     try {
       await s.h.click('#step');
@@ -752,14 +752,48 @@ try {
       if (!Number.isInteger(index)) throw new Error('no populated memory cell on the first snapshot');
       const point = JSON.parse(await s.h.evaluate(`JSON.stringify((() => { const cell = document.querySelector('#heatmap [data-cell-index=\"${index}\"]'); cell.scrollIntoView({ block: 'center' }); const r = cell.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })())`));
       await s.pg.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y });
-      await s.h.waitFor('hover preview', "document.getElementById('memory-cell-preview')?.textContent.includes('First 32 bytes (hex)')");
+      await s.h.waitFor('hover preview', "document.getElementById('memory-cell-preview')?.textContent.includes('bytes in hex')");
       const hover = await s.h.text('#memory-cell-preview');
       if (!hover.includes(`Chunk ${index}`) || !hover.includes('non-zero')) throw new Error(`incomplete hover preview: ${hover}`);
       await s.h.evaluate("document.querySelector('#heatmap .ci-cell-grid').focus()");
       await s.h.evaluate("document.querySelector('#heatmap .ci-cell-grid').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))");
       await s.h.waitFor('keyboard focus reaches the next cell', "document.activeElement?.dataset.cellIndex === '1'");
       await s.h.waitFor('keyboard preview', "document.getElementById('memory-cell-preview')?.textContent.includes('Chunk 1')");
-      return `hover on chunk ${index} displayed its preview; ArrowRight focused chunk 1 and updated the preview`;
+
+      // What lives in a chunk. The chunk numbers are those of the bundled agent: its state block (state_ptr 3,114,256) and its config
+      // block (config_ptr 1,472,676) from its exports, and the term table (starts at byte 1,538,220) from TERM_TABLE.
+      const focusCell = async (cell, expect) => {
+        await s.h.evaluate(`document.querySelector('#heatmap [data-cell-index="${cell + 1}"]').focus()`); // leave the cell first so focusing it reads again
+        await s.h.evaluate(`document.querySelector('#heatmap [data-cell-index="${cell}"]').focus()`);
+        await s.h.waitFor(`card of cell ${cell}`, `(() => { const t = document.getElementById('memory-cell-preview')?.textContent ?? ''; return t.includes(${JSON.stringify(expect)}) && !t.includes('Reading') && !t.includes('Leyendo'); })()`);
+        return s.h.text('#memory-cell-preview');
+      };
+      const table = await s.h.evaluate("[...document.querySelectorAll('#heatmap [data-kind=\"data\"]')].map(c => Number(c.dataset.cellIndex)).find(i => i >= 375 && i <= 567) ?? -1");
+      if (table < 0) throw new Error('no populated chunk inside the term table range');
+      const tableCard = await focusCell(table, 'term table');
+      if (!/rows \(slots\) [\d,]+ to [\d,]+\./.test(tableCard)) throw new Error(`term table rows missing: ${tableCard}`);
+      const stateCard = await focusCell(760, 'state block');
+      if (!stateCard.includes('Chunk 760 · byte 3,112,960') || !stateCard.includes('around the first readable text')) throw new Error(`state chunk card: ${stateCard}`);
+      if (!/\(memory bytes [\d,]+ to [\d,]+\)/.test(stateCard)) throw new Error(`position in memory missing: ${stateCard}`);
+      const configCard = await focusCell(359, 'config block');
+      if (!configCard.includes('Chunk 359')) throw new Error(`config chunk card: ${configCard}`);
+      const emptyCard = await focusCell(10, 'No known structure.');
+      if (!emptyCard.includes('0 of 4,096 bytes are non-zero') || !emptyCard.includes('No readable ASCII text found.')) throw new Error(`empty chunk card: ${emptyCard}`);
+
+      // Language: the cell labels and the card follow the page, with the thousands separator of each language.
+      const label = () => s.h.evaluate("document.querySelector('#heatmap [data-cell-index=\"760\"]').getAttribute('aria-label')");
+      const labelEn = await label();
+      if (labelEn !== 'Chunk 760, byte 3,112,960: with data') throw new Error(`English label: ${labelEn}`);
+      await s.h.click('#lang-es');
+      const labelEs = await label();
+      if (labelEs !== 'Trozo (chunk) 760, byte 3.112.960: con datos') throw new Error(`Spanish label: ${labelEs}`);
+      const stateEs = await focusCell(760, 'bloque de estado');
+      if (!stateEs.includes('Trozo (chunk) 760 · byte 3.112.960') || !stateEs.includes('alrededor del primer texto legible')) throw new Error(`Spanish state card: ${stateEs}`);
+      const emptyEs = await focusCell(10, 'Sin estructura conocida.');
+      if (!emptyEs.includes('0 de 4.096 bytes') || !emptyEs.includes('No se encontró texto ASCII legible.')) throw new Error(`Spanish empty card: ${emptyEs}`);
+      await s.h.click('#lang-en');
+      if ((await label()) !== labelEn) throw new Error('the cell label did not come back to English');
+      return `hover on chunk ${index} and ArrowRight showed the card; chunk ${table} names the term table rows, 760 the state block, 359 the config block, 10 no known structure; labels and cards in English and Spanish`;
     } finally {
       await s.close();
     }
