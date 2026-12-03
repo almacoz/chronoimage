@@ -143,10 +143,16 @@ describe('Property 3: tamper detection', () => {
     await expect(importImage(image.subarray(0, 5), moduleHash)).rejects.toBeInstanceOf(ImageFormatError);
     await expect(importImage(image, 'f'.repeat(64))).rejects.toBeInstanceOf(ModuleMismatchError);
 
-    // A well-formed image of another version (correct hashes, so only the version differs).
+    // A well-formed image of a version that does not exist (correct hashes, so only the version differs).
+    // Version 2 used to be this test's "other version"; since spec 2 it is a real format.
     const payloads = fresh.header.payloads.map(h => fresh.store.get(h)!);
+    const v3: ImageHeader = { ...fresh.header, version: 3 };
+    await expect(importImage(await gzipCanonical(await encodeBody(v3, payloads)), moduleHash)).rejects.toBeInstanceOf(VersionMismatchError);
+    // Version 2 without an embedded module is valid, and is still only for the module it names.
     const v2: ImageHeader = { ...fresh.header, version: 2 };
-    await expect(importImage(await gzipCanonical(await encodeBody(v2, payloads)), moduleHash)).rejects.toBeInstanceOf(VersionMismatchError);
+    const v2File = await gzipCanonical(await encodeBody(v2, payloads));
+    expect((await importImage(v2File, moduleHash)).embeddedModule).toBeNull();
+    await expect(importImage(v2File, 'f'.repeat(64))).rejects.toBeInstanceOf(ModuleMismatchError);
     await expect(importImage(new TextEncoder().encode('not an image at all, just text'), moduleHash)).rejects.toBeInstanceOf(ImageFormatError);
   });
 

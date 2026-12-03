@@ -1,12 +1,21 @@
 /**
- * Portable image (.chrono), Requirement 7. One gzip file, self-contained:
+ * Portable image (.chrono), Requirement 7 and, from version 2, spec 2's Requirement 19.
+ * One gzip file, self-contained:
  *
  *   gzip(  u32 LE header length
  *        | header JSON (UTF-8): format, version, module SHA-256, step, cursor,
  *          chunk size, manifest (one SHA-256 per chunk), payload hash list,
- *          effect-log prefix [0, cursor), strategy, work factor, created at
+ *          effect-log prefix [0, cursor), strategy, work factor, created at,
+ *          and, in version 2 only, module: { bytes }
  *        | payload chunks (every distinct non-zero chunk the manifest uses)
+ *        | version 2 only: the WebAssembly module's bytes (header.module.bytes of them)
  *        | SHA-256 of everything above (32 bytes) )
+ *
+ * Version 1 has no module and is read exactly as before. Version 2 appends the
+ * module after the payload chunks; every existing digest covers it without change
+ * (the gzip FEXTRA digest covers the whole compressed stream, the trailer the whole
+ * body), and one more check ties it to the header: SHA-256 of the embedded bytes
+ * must equal header.moduleSha256.
  *
  * The gzip header is written in one canonical form and carries, in a
  * standard FEXTRA subfield "CI", the SHA-256 of everything after the header
@@ -18,14 +27,37 @@
  * flipping them left the content, its CRC and its hashes unchanged). The
  * content's own SHA-256 trailer and per-chunk hashes are checked after.
  * Import verifies everything before it returns anything.
+ *
+ * Size limits (spec 2, design.md "Caps"): a file over MAX_IMAGE_FILE_BYTES is refused
+ * before it is read, and decompression stops as soon as it would pass
+ * MAX_INFLATED_BYTES, so a small compressed bomb cannot exhaust memory.
+ *
+ * Two entry points differ on purpose. importImage is for the module this app has
+ * loaded: any other module hash is a ModuleMismatch, whatever the file embeds, so a
+ * caller that restores into the loaded module can never be handed a foreign one.
+ * openImage may also return an embedded module that differs, but only after it
+ * passed inspectModule (no imports, no start function, one fixed memory, the
+ * exports an agent needs); nothing is instantiated here, and running it needs the
+ * user's consent (Requirement 21).
  */
 import { CHUNK_SIZE, ChunkStore, hashChunk, sha256Hex } from '../engine/chunk.js';
 import type { Snapshot } from '../engine/engine.js';
 import { EffectLog, type LogEntry } from './effects.js';
+import { inspectModule, MAX_MODULE_BYTES, WASM_PAGE_BYTES, ModuleRejectedError, type ModuleFacts } from './moduleInspect.js';
 
 export const IMAGE_FORMAT = 'chronoimage';
-export const IMAGE_VERSION = 1;
+/** The newest version: it can carry the module. */
+export const IMAGE_VERSION = 2;
+/** The first version: no module. Still read, and still written when the module is not embedded. */
+export const IMAGE_VERSION_WITHOUT_MODULE = 1;
 export const IMAGE_EXTENSION = '.chrono';
+/** A dropped file larger than this is refused before it is read (compressed data cannot meaningfully exceed the inflated cap). */
+export const MAX_IMAGE_FILE_BYTES = 16 * 1024 * 1024;
+/**
+ * What a valid image can inflate to: up to 8 MiB of payload chunks, a module up to 1 MiB and a header
+ * (172,123 bytes measured at step 13, so 4 MiB is generous), rounded to 16 MiB.
+ */
+export const MAX_INFLATED_BYTES = 16 * 1024 * 1024;
 /**
  * ID1 ID2 CM FLG(FEXTRA) MTIME(4)=0 XFL=0 OS=unknown, XLEN=36,
  * subfield SI1 SI2 = "CI", LEN=32; then 32 bytes of SHA-256.
@@ -42,7 +74,7 @@ export class ImageFormatError extends Error {
 }
 export class VersionMismatchError extends Error {
   constructor(found: unknown) {
-    super(`Image format version ${String(found)}; this app reads version ${IMAGE_VERSION}`);
+    super(`Image format version ${String(found)}; this app reads versions ${IMAGE_VERSION_WITHOUT_MODULE} and ${IMAGE_VERSION}`);
     this.name = 'VersionMismatch';
   }
 }
@@ -58,6 +90,7 @@ export class ImageIntegrityError extends Error {
     this.name = 'IntegrityError';
   }
 }
+export { ModuleRejectedError };
 
 export interface ImageHeader {
   format: typeof IMAGE_FORMAT;
@@ -75,6 +108,8 @@ export interface ImageHeader {
   /** Hashes of the payload chunks, in payload order (distinct, non-zero). */
   payloads: string[];
   effectLog: LogEntry[];
+  /** Version 2: the module's bytes follow the payload chunks. Absent in version 1 and in a version 2 image without one. */
+  module?: { bytes: number };
 }
 
 export interface ImageTelemetry {
@@ -83,16 +118,43 @@ export interface ImageTelemetry {
   payloadChunks: number;
   zeroChunks: number;
   effectLogEntries: number;
+  /** Bytes of the embedded WebAssembly module, 0 if none. */
+  moduleBytes: number;
   /** Export: build + compress. Import: decompress + every check. */
   timeMs: number;
 }
 
 // --- gzip -------------------------------------------------------------------
 
-async function pipe(bytes: Uint8Array, transform: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+class InflateLimitError extends Error {}
+
+/** Read a stream to the end; with a limit, stop and cancel as soon as it would be passed. */
+async function readAll(stream: ReadableStream<Uint8Array>, limit: number | null): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (limit !== null && total > limit) {
+      await reader.cancel().catch(() => undefined);
+      throw new InflateLimitError();
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+async function pipe(bytes: Uint8Array, transform: CompressionStream | DecompressionStream, limit: number | null = null): Promise<Uint8Array> {
   const source = new Blob([bytes.slice().buffer]).stream();
-  const reply = new Response(source.pipeThrough(transform as unknown as ReadableWritablePair<Uint8Array, Uint8Array>));
-  return new Uint8Array(await reply.arrayBuffer());
+  return readAll(source.pipeThrough(transform as unknown as ReadableWritablePair<Uint8Array, Uint8Array>), limit);
 }
 
 export async function gzipCanonical(body: Uint8Array): Promise<Uint8Array> {
@@ -119,8 +181,11 @@ async function gunzipChecked(file: Uint8Array): Promise<Uint8Array> {
     if (actual[i] !== expected[i]) throw new ImageIntegrityError('Compressed data hash does not match');
   }
   try {
-    return await pipe(file, new DecompressionStream('gzip'));
-  } catch {
+    return await pipe(file, new DecompressionStream('gzip'), MAX_INFLATED_BYTES);
+  } catch (error) {
+    if (error instanceof InflateLimitError) {
+      throw new ImageFormatError(`The image expands to more than ${MAX_INFLATED_BYTES} bytes (16 MiB), more than any valid image holds`);
+    }
     // Browsers report this as a generic stream error; the cause is the gzip
     // decoder or its CRC-32 / length check.
     throw new ImageIntegrityError('Compressed data is damaged (gzip decoding or checksum failed)');
@@ -129,9 +194,10 @@ async function gunzipChecked(file: Uint8Array): Promise<Uint8Array> {
 
 // --- body ---------------------------------------------------------------------
 
-export async function encodeBody(header: ImageHeader, payloads: Uint8Array[]): Promise<Uint8Array> {
+export async function encodeBody(header: ImageHeader, payloads: Uint8Array[], moduleBytes?: Uint8Array): Promise<Uint8Array> {
   const json = new TextEncoder().encode(JSON.stringify(header));
-  const length = 4 + json.length + payloads.length * header.chunkSize;
+  const embedded = moduleBytes?.byteLength ?? 0;
+  const length = 4 + json.length + payloads.length * header.chunkSize + embedded;
   const body = new Uint8Array(length + TRAILER_BYTES);
   new DataView(body.buffer).setUint32(0, json.length, true);
   body.set(json, 4);
@@ -141,6 +207,7 @@ export async function encodeBody(header: ImageHeader, payloads: Uint8Array[]): P
     body.set(payload, offset);
     offset += payload.byteLength;
   }
+  if (moduleBytes) body.set(moduleBytes, offset);
   const digest = await sha256Hex(body.subarray(0, length));
   body.set(hexToBytes(digest), length);
   return body;
@@ -169,11 +236,23 @@ export interface ExportInput {
   moduleSha256: string;
   strategy: number;
   workFactor: number;
+  /**
+   * The running module's bytes. Given: the image is version 2 and carries them, so a page
+   * with another module can still resume it. Omitted: version 1, no module.
+   */
+  module?: Uint8Array;
   now?: () => Date;
 }
 
 export async function exportImage(input: ExportInput): Promise<{ bytes: Uint8Array; telemetry: ImageTelemetry }> {
   const t0 = performance.now();
+  if (input.module) {
+    // Never write an image whose module is not the one its header names.
+    if (input.module.byteLength === 0 || input.module.byteLength > MAX_MODULE_BYTES) {
+      throw new ImageFormatError(`The module to embed is ${input.module.byteLength} bytes; an embedded module is 1 to ${MAX_MODULE_BYTES} bytes`);
+    }
+    if ((await sha256Hex(input.module)) !== input.moduleSha256) throw new ImageIntegrityError('The module to embed does not match its hash');
+  }
   const zeroChunkHash = await input.store.getZeroChunkHash();
   const payloadHashes: string[] = [];
   const payloads: Uint8Array[] = [];
@@ -195,7 +274,7 @@ export async function exportImage(input: ExportInput): Promise<{ bytes: Uint8Arr
   if (input.log.length < cursor) throw new ImageIntegrityError('Effect log is shorter than the snapshot cursor');
   const header: ImageHeader = {
     format: IMAGE_FORMAT,
-    version: IMAGE_VERSION,
+    version: input.module ? IMAGE_VERSION : IMAGE_VERSION_WITHOUT_MODULE,
     moduleSha256: input.moduleSha256,
     createdAt: (input.now ?? (() => new Date()))().toISOString(),
     step: input.snapshot.step,
@@ -207,8 +286,9 @@ export async function exportImage(input: ExportInput): Promise<{ bytes: Uint8Arr
     manifest: input.snapshot.chunkHashes.slice(),
     payloads: payloadHashes,
     effectLog: input.log.toArray().slice(0, cursor),
+    ...(input.module ? { module: { bytes: input.module.byteLength } } : {}),
   };
-  const body = await encodeBody(header, payloads);
+  const body = await encodeBody(header, payloads, input.module);
   const bytes = await gzipCanonical(body);
   return {
     bytes,
@@ -218,6 +298,7 @@ export async function exportImage(input: ExportInput): Promise<{ bytes: Uint8Arr
       payloadChunks: payloads.length,
       zeroChunks,
       effectLogEntries: header.effectLog.length,
+      moduleBytes: input.module?.byteLength ?? 0,
       timeMs: performance.now() - t0,
     },
   };
@@ -231,23 +312,30 @@ export interface ImportedImage {
   store: ChunkStore;
   snapshot: Snapshot;
   log: EffectLog;
+  /** The module the image carries (version 2), verified against header.moduleSha256; null if none. Never instantiated here. */
+  embeddedModule: Uint8Array | null;
   telemetry: ImageTelemetry;
 }
 
 /**
- * Verify an image completely and return its contents. Nothing outside the
- * returned objects is touched, so a failure changes no state.
+ * Everything both entry points check, in the order the format has always been checked.
+ * `expected` is the hash of the module the caller has loaded. A different hash is a
+ * ModuleMismatch at the same point as before, unless `allowEmbedded` is set and the
+ * image carries a module, in which case the caller (openImage) decides what to do.
  */
-export async function importImage(file: Uint8Array, expectedModuleSha256: string): Promise<ImportedImage> {
+async function readImage(file: Uint8Array, expected: string, allowEmbedded: boolean): Promise<ImportedImage> {
   const t0 = performance.now();
+  if (file.byteLength > MAX_IMAGE_FILE_BYTES) {
+    throw new ImageFormatError(`The file is ${file.byteLength} bytes; an image is at most ${MAX_IMAGE_FILE_BYTES} (16 MiB)`);
+  }
   const body = await gunzipChecked(file);
   if (body.length < 4 + TRAILER_BYTES) throw new ImageIntegrityError('Image content is truncated');
   const contentLength = body.length - TRAILER_BYTES;
   const digest = await sha256Hex(body.subarray(0, contentLength));
   const trailer = body.subarray(contentLength);
-  const expected = hexToBytes(digest);
+  const expectedTrailer = hexToBytes(digest);
   for (let i = 0; i < TRAILER_BYTES; i++) {
-    if (trailer[i] !== expected[i]) throw new ImageIntegrityError('Image content hash does not match');
+    if (trailer[i] !== expectedTrailer[i]) throw new ImageIntegrityError('Image content hash does not match');
   }
 
   const jsonLength = new DataView(body.buffer, body.byteOffset).getUint32(0, true);
@@ -260,9 +348,21 @@ export async function importImage(file: Uint8Array, expectedModuleSha256: string
   }
   const header = parsed as Partial<ImageHeader> & Record<string, unknown>;
   if (header.format !== IMAGE_FORMAT) throw new ImageFormatError('Not a ChronoImage image');
-  if (header.version !== IMAGE_VERSION) throw new VersionMismatchError(header.version);
+  if (header.version !== IMAGE_VERSION_WITHOUT_MODULE && header.version !== IMAGE_VERSION) throw new VersionMismatchError(header.version);
   if (!isHash(header.moduleSha256)) throw new ImageFormatError('Module hash missing');
-  if (header.moduleSha256 !== expectedModuleSha256) throw new ModuleMismatchError(header.moduleSha256, expectedModuleSha256);
+
+  // The module block: version 2 may carry one, version 1 may not. Its size is bounded before anything is hashed.
+  let moduleBytes = 0;
+  if (header.module !== undefined) {
+    if (header.version !== IMAGE_VERSION) throw new ImageFormatError('A version 1 image cannot carry a module');
+    const declared = (header.module as { bytes?: unknown } | null)?.bytes;
+    if (typeof declared !== 'number' || !Number.isInteger(declared) || declared < 1 || declared > MAX_MODULE_BYTES) {
+      throw new ImageFormatError(`The embedded module's size is invalid (1 to ${MAX_MODULE_BYTES} bytes)`);
+    }
+    moduleBytes = declared;
+  }
+
+  if (header.moduleSha256 !== expected && !(allowEmbedded && moduleBytes > 0)) throw new ModuleMismatchError(header.moduleSha256, expected);
   if (header.chunkSize !== CHUNK_SIZE) throw new ImageFormatError(`Chunk size ${String(header.chunkSize)}; this app uses ${CHUNK_SIZE}`);
   if (!isCount(header.step) || header.step < 1 || !isCount(header.effectLogCursor)) throw new ImageFormatError('Step or cursor invalid');
   if (!isCount(header.strategy) || !isCount(header.workFactor)) throw new ImageFormatError('Config invalid');
@@ -272,8 +372,19 @@ export async function importImage(file: Uint8Array, expectedModuleSha256: string
   const zeroHash = await hashChunk(new Uint8Array(CHUNK_SIZE));
   if (header.zeroChunkHash !== zeroHash) throw new ImageIntegrityError('Zero-chunk hash is wrong');
 
-  const payloadBytes = contentLength - 4 - jsonLength;
+  const payloadBytes = contentLength - 4 - jsonLength - moduleBytes;
   if (payloadBytes !== header.payloads.length * CHUNK_SIZE) throw new ImageIntegrityError('Payload size does not match the header');
+
+  // Version 2: the embedded bytes must be the module the header names.
+  let embeddedModule: Uint8Array | null = null;
+  if (moduleBytes > 0) {
+    const start = 4 + jsonLength + payloadBytes;
+    embeddedModule = body.slice(start, start + moduleBytes);
+    if ((await sha256Hex(embeddedModule)) !== header.moduleSha256) {
+      throw new ImageIntegrityError('The embedded module does not match the module hash in the header');
+    }
+  }
+
   const store = new ChunkStore();
   const payloadSet = new Set<string>();
   for (let i = 0; i < header.payloads.length; i++) {
@@ -305,13 +416,56 @@ export async function importImage(file: Uint8Array, expectedModuleSha256: string
     store,
     snapshot,
     log,
+    embeddedModule,
     telemetry: {
       imageBytes: file.byteLength,
       uncompressedBytes: body.byteLength,
       payloadChunks: header.payloads.length,
       zeroChunks,
       effectLogEntries: log.length,
+      moduleBytes,
       timeMs: performance.now() - t0,
     },
   };
+}
+
+/**
+ * Verify an image completely and return its contents, for the module this app has
+ * loaded. Any other module hash is a ModuleMismatch (even if the file embeds that
+ * module: use openImage for that). Nothing outside the returned objects is touched,
+ * so a failure changes no state.
+ */
+export async function importImage(file: Uint8Array, expectedModuleSha256: string): Promise<ImportedImage> {
+  return readImage(file, expectedModuleSha256, false);
+}
+
+export type OpenedImage =
+  | { kind: 'loaded'; image: ImportedImage }
+  | {
+      /** The image runs on a module this app has not loaded. Nothing has been instantiated; the user must consent first. */
+      kind: 'foreign';
+      image: ImportedImage;
+      module: Uint8Array;
+      moduleSha256: string;
+      facts: ModuleFacts;
+    };
+
+/**
+ * Like importImage, but an image whose embedded module differs from the loaded one is
+ * returned as `foreign`, after every integrity check and inspectModule have passed. The
+ * module is not compiled or run here. A file with a different module hash and no
+ * embedded module is a ModuleMismatch, exactly as in importImage; one whose module
+ * fails inspection is a ModuleRejected.
+ */
+export async function openImage(file: Uint8Array, loadedModuleSha256: string): Promise<OpenedImage> {
+  const image = await readImage(file, loadedModuleSha256, true);
+  if (image.header.moduleSha256 === loadedModuleSha256) return { kind: 'loaded', image };
+  // readImage let it through only because it carries a module (and that module matches the header's hash).
+  const module = image.embeddedModule!;
+  const facts = inspectModule(module);
+  const memoryBytes = facts.memory.initial * WASM_PAGE_BYTES;
+  if (image.snapshot.chunkHashes.length * CHUNK_SIZE !== memoryBytes) {
+    throw new ModuleRejectedError('memory', `The image holds ${image.snapshot.chunkHashes.length} chunks (${image.snapshot.chunkHashes.length * CHUNK_SIZE} bytes) but the module's memory is ${memoryBytes} bytes`);
+  }
+  return { kind: 'foreign', image, module, moduleSha256: image.header.moduleSha256, facts };
 }
