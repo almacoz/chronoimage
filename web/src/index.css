@@ -103,6 +103,11 @@ body {
   .cell-flash { animation: none; }
 }
 
+/* Revealed panels stop below the sticky guided-demo bar (GuidedDemo.tsx, DemoBar). */
+main [id] {
+  scroll-margin-top: 5.5rem;
+}
+
 /* The guided demo outlines the panel where a result appeared (reveal.ts). */
 @keyframes chrono-emphasis {
   from { outline-color: var(--chrono-emphasis); }

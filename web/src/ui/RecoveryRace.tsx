@@ -25,6 +25,7 @@ const en = {
   race: 'Race all three',
   racing: (done: number, total: number) => `Racing… ${done}/${total} runs`,
   previewAria: 'The three recoveries',
+  stale: (step: number) => `Previous measurement (crash at step ${step}). The run has moved on since; crash again to measure the current state.`,
   intro: (step: number, cursor: number, n: number) =>
     `Recovering the state at step ${step} (${cursor} answers before it). n = ${n} per strategy, one warm-up pass discarded, order rotated each pass. Times measured with performance.now() in this browser's Worker.`,
   head: { strategy: 'strategy', median: 'median', range: 'range', compute: 'guest compute (median)', hash: 'state hash' },
@@ -57,6 +58,7 @@ const es: typeof en = {
   race: 'Competir las tres',
   racing: (done: number, total: number) => `Compitiendo… ${done}/${total} ejecuciones`,
   previewAria: 'Las tres recuperaciones',
+  stale: (step: number) => `Medición anterior (fallo en el paso ${step}). La ejecución ya siguió; vuelve a provocar el fallo para medir el estado actual.`,
   intro: (step: number, cursor: number, n: number) =>
     `Recuperando el estado del paso ${step} (${cursor} respuestas antes). n = ${n} por estrategia, una pasada de calentamiento descartada, orden rotado en cada pasada. Tiempos medidos con performance.now() en el Worker de este navegador.`,
   head: { strategy: 'estrategia', median: 'mediana', range: 'rango', compute: 'cómputo del agente (mediana)', hash: 'hash del estado' },
@@ -92,6 +94,8 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
   const crashed = state.crash !== null;
   const maxMedian = race ? Math.max(...race.summaries.map(s => s.medianMs)) : 0;
   const editedBefore = race ? main.edits.filter(e => e.step <= race.step) : [];
+  // The table measured a crash that is no longer the current state (restored, or crashed elsewhere since).
+  const stale = race !== null && state.crash?.step !== race.step;
 
   return (
     <div className="space-y-4" id="recovery">
@@ -140,7 +144,8 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
       )}
 
       {race && (
-        <div className="space-y-3" id="race-results">
+        <div className="space-y-3" id="race-results" data-stale={stale ? '' : undefined}>
+          {stale && <p id="race-stale" className="ci-tone ci-tone-info rounded-md border border-info-700/50 bg-info-950/40 px-3 py-2 text-sm text-info-200">{c.stale(race.step)}</p>}
           <p className="text-xs text-faint">{c.intro(race.step, race.cursor, race.repetitions)}</p>
           <table className="w-full text-sm">
             <thead>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppState, BranchId, ExportedImage } from '../runtime/api.js';
 import { bytes, ms } from './format.js';
 import type { ReactNode } from 'react';
@@ -7,14 +7,18 @@ import { useCopy } from './i18n.js';
 import { Button, Notice, Stat } from './Panel.js';
 
 const en = {
-  save: (step: string) => `Save image of step ${step}`,
+  branch: { main: 'main', 'fork-a': 'branch A', 'fork-b': 'branch B' } as Record<BranchId, string>,
+  save: (branch: string, step: string) => `Save image of ${branch} · step ${step}`,
+  saved: (branch: string, step: number) => `Saved: ${branch} · step ${step}`,
+  started: (name: string) => `Download started: ${name}`,
+  reload: 'Snapshots live only in this tab: reloading the page loses them. Save an image to keep one.',
   download: (name: string) => `Download ${name}`,
   resume: 'Resume from an image…',
   dropBefore: 'or drop a .chrono file',
   dropAfter: ' anywhere on this page, also in a private window.',
   imageLabel: 'portable image (gzip, measured)',
   imageHint: 'everything needed to resume: manifest, every non-zero chunk, effect-log prefix, module hash',
-  deltaLabel: (step: string, size: number) => `delta of step ${step} (changed chunks × ${size} B)`,
+  deltaLabel: (branch: string, step: string, size: number) => `delta of ${branch} · step ${step} (changed chunks × ${size} B)`,
   deltaHint: 'what one step adds to the in-memory store; not the same thing as the image',
   chunksLabel: 'chunks in the image',
   chunks: (payload: number, zero: number) => `${payload} + ${zero} zero`,
@@ -25,14 +29,18 @@ const en = {
   format: 'A .chrono file is one gzip stream: header (format version, agent module SHA-256, step, cursor, manifest), every distinct non-zero 4 KiB chunk with its hash, the effect log up to the cursor, and a SHA-256 of all of it. Any changed byte, a different agent module or another format version is rejected and nothing changes.',
 };
 const es: typeof en = {
-  save: (step: string) => `Guardar imagen del paso ${step}`,
+  branch: { main: 'principal', 'fork-a': 'rama A', 'fork-b': 'rama B' },
+  save: (branch: string, step: string) => `Guardar imagen de ${branch} · paso ${step}`,
+  saved: (branch: string, step: number) => `Guardada: ${branch} · paso ${step}`,
+  started: (name: string) => `Descarga iniciada: ${name}`,
+  reload: 'Los snapshots viven solo en esta pestaña: recargar la página los pierde. Guarda una imagen para conservar uno.',
   download: (name: string) => `Descargar ${name}`,
   resume: 'Reanudar desde una imagen…',
   dropBefore: 'o suelta un archivo .chrono',
   dropAfter: ' en cualquier parte de esta página, también en una ventana privada.',
   imageLabel: 'imagen portable (gzip, medida)',
   imageHint: 'todo lo necesario para reanudar: manifiesto, cada chunk no nulo, prefijo del registro de efectos, hash del módulo',
-  deltaLabel: (step: string, size: number) => `delta del paso ${step} (chunks cambiados × ${size} B)`,
+  deltaLabel: (branch: string, step: string, size: number) => `delta de ${branch} · paso ${step} (chunks cambiados × ${size} B)`,
   deltaHint: 'lo que un paso agrega al almacén en memoria; no es lo mismo que la imagen',
   chunksLabel: 'chunks en la imagen',
   chunks: (payload: number, zero: number) => `${payload} + ${zero} nulos`,
@@ -48,13 +56,18 @@ const COPY = { en, es };
  * Save the selected snapshot as a portable .chrono image, or resume from one
  * (also by dropping the file anywhere on the page). Image size and per-step
  * delta are different numbers and are shown separately (Requirement 7.4).
+ * The button saves the selected snapshot; everything else describes the
+ * image actually saved (its branch and step), whatever is selected now.
  */
+export type SavedImage = ExportedImage & { branch: BranchId };
+
 export function ImagePanel({ state, branch, step, busy, exported, onExport, onImport }: {
   state: AppState;
+  /** The selected snapshot, which the button would save. */
   branch: BranchId;
   step: number | null;
   busy: boolean;
-  exported: ExportedImage | null;
+  exported: SavedImage | null;
   onExport: () => void;
   onImport: (file: File) => void;
 }) {
@@ -67,17 +80,26 @@ export function ImagePanel({ state, branch, step, busy, exported, onExport, onIm
   useEffect(() => () => {
     if (href) URL.revokeObjectURL(href);
   }, [href]);
-  const record = state.branches.find(b => b.id === branch)?.records.filter(r => r.step === step).at(-1) ?? null;
+  // Which saved image's download was started (a new save clears it).
+  const [startedFor, setStartedFor] = useState<SavedImage | null>(null);
+  // Stats describe the saved image when there is one, otherwise the selection.
+  const shownBranch = exported?.branch ?? branch;
+  const shownStep = exported ? exported.step : step;
+  const record = state.branches.find(b => b.id === shownBranch)?.records.filter(r => r.step === shownStep).at(-1) ?? null;
   const delta = record ? record.capture.dirtyChunkCount * state.chunkSize : null;
 
   return (
     <div className="space-y-4" id="image-panel">
       <div className="flex flex-wrap items-center gap-3">
-        <Button id="export" variant="primary" disabled={busy || step === null} onClick={onExport}>{c.save(String(step ?? '—'))}</Button>
+        <Button id="export" variant="primary" disabled={busy || step === null} onClick={onExport}>{c.save(c.branch[branch], String(step ?? '—'))}</Button>
         {exported && href && (
-          <a id="download" href={href} download={exported.fileName} className="text-sm text-accent-300 underline">
-            {c.download(exported.fileName)}
-          </a>
+          <>
+            <span id="image-saved" className="text-sm text-body">{c.saved(c.branch[exported.branch], exported.step)}</span>
+            <a id="download" href={href} download={exported.fileName} className="text-sm text-accent-300 underline" onClick={() => setStartedFor(exported)}>
+              {c.download(exported.fileName)}
+            </a>
+            {startedFor === exported && <span id="download-started" role="status" className="text-xs text-ok-300">{c.started(exported.fileName)}</span>}
+          </>
         )}
         <Button id="import" disabled={busy} onClick={() => input.current?.click()}>{c.resume}</Button>
         <input
@@ -94,10 +116,11 @@ export function ImagePanel({ state, branch, step, busy, exported, onExport, onIm
         />
         <span className="text-xs text-faint">{c.dropBefore}<Help term="image" />{c.dropAfter}</span>
       </div>
+      <p id="reload-warning" className="ci-tone ci-tone-warn rounded-md border border-warn-600/50 bg-warn-950/40 px-3 py-2 text-xs text-warn-200">{c.reload}</p>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label={c.imageLabel} value={exported ? bytes(exported.telemetry.imageBytes) : '—'} hint={c.imageHint} />
-        <Stat label={c.deltaLabel(String(step ?? '—'), state.chunkSize)} value={bytes(delta)} hint={c.deltaHint} />
+        <Stat label={c.deltaLabel(c.branch[shownBranch], String(shownStep ?? '—'), state.chunkSize)} value={bytes(delta)} hint={c.deltaHint} />
         <Stat label={c.chunksLabel} value={exported ? c.chunks(exported.telemetry.payloadChunks, exported.telemetry.zeroChunks) : '—'} />
         <Stat label={c.saveTime} value={exported ? ms(exported.telemetry.timeMs) : '—'} />
       </div>

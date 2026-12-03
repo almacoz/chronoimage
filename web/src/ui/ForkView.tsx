@@ -64,6 +64,8 @@ const en = {
   editorTitle: 'Edit and see the effect',
   forkAt: 'Fork at step',
   aKeeps: (s: number, wf: string) => `Branch A keeps strategy ${s}, work_factor ${wf}: the unedited control.`,
+  coverageSummary: (ok: number, total: number, step: number) =>
+    `Recorded mode: ${ok} of the ${total} configs B can get run on the recorded answers for a fork at step ${step} (each one was run offline); the others say "needs Live".`,
   bConfig: 'Branch B config block',
   strategy: 'strategy',
   needsLiveOption: ' · needs Live',
@@ -137,6 +139,8 @@ const es: typeof en = {
   editorTitle: 'Edita y mira el efecto',
   forkAt: 'Bifurcar en el paso',
   aKeeps: (s: number, wf: string) => `La rama A conserva strategy ${s}, work_factor ${wf}: el control sin editar.`,
+  coverageSummary: (ok: number, total: number, step: number) =>
+    `Modo Grabado: ${ok} de las ${total} configs que puede recibir B corren con las respuestas grabadas para una bifurcación en el paso ${step} (cada una se ejecutó sin red); las demás dicen "necesita en vivo".`,
   bConfig: 'Config block de la rama B',
   strategy: 'strategy',
   needsLiveOption: ' · necesita en vivo',
@@ -239,7 +243,7 @@ function EffectPanel({ effect, chunkCount }: { effect: ForkEffect; chunkCount: n
     : c.change.score(f.step, f.term ?? '', f.from, f.to);
   const bStopped = effect.stopped.b !== 'done';
   return (
-    <section id="fork-effect" className="ci-panel scroll-mt-4 rounded-lg border border-accent-500/40 bg-inset/50 p-4" aria-labelledby="fork-effect-title">
+    <section id="fork-effect" className="ci-panel rounded-lg border border-accent-500/40 bg-inset/50 p-4" aria-labelledby="fork-effect-title">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h3 id="fork-effect-title" className="text-sm font-semibold tracking-wide text-strong uppercase">{c.effectTitle}</h3>
         <span className="text-xs text-faint">{c.effectSub(effect.forkStep)}</span>
@@ -359,6 +363,11 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
           </label>
           <span className="text-xs text-faint">{c.aKeeps(own.strategy, int(own.workFactor))}</span>
         </div>
+        {recorded && coverage && reached && (
+          <p className="text-xs text-muted" id="coverage-summary">
+            {c.coverageSummary(coverage.options.filter(o => o.needsLiveAtStep === null).length, coverage.options.length, coverage.step)}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-label">
           <span>{c.bConfig}<Help term="config" /></span>
           <label className="flex items-center gap-2">

@@ -277,8 +277,19 @@ try {
     return await h.text('#status');
   });
 
-  await step('inspector defaults to step 6 and shows state and config blocks', async () => {
-    await h.waitFor('inspector at 6', "document.getElementById('inspector-panel')?.textContent.includes('snapshot after step 6')");
+  await step('B2: with nothing selected the view follows the current step (final), not step 6', async () => {
+    await h.waitFor('inspector at the final answer', "document.getElementById('inspector-panel')?.textContent.includes('snapshot after the final answer')");
+    const current = await h.evaluate("[...document.querySelectorAll('button[data-step][aria-current=\"step\"]')].map(b => b.dataset.step)");
+    const selected = await h.evaluate("[...document.querySelectorAll('button[data-step].ci-selected')].map(b => b.dataset.step)");
+    if (JSON.stringify(current) !== '["13"]' || JSON.stringify(selected) !== '["13"]') throw new Error(`current ${current}, selected ${selected}`);
+    if (await h.evaluate("document.getElementById('fork-step').value") !== '6') throw new Error('fork selector default is not 6');
+    return 'current and selected: final; fork selector still defaults to 6';
+  });
+
+  await step('inspector shows state and config blocks of a selected step', async () => {
+    await h.click('button[data-step="6"]');
+    await h.waitFor('inspector at 6', "document.getElementById('inspector-panel')?.textContent.includes('snapshot after step 6') && document.getElementById('inspector')?.textContent.includes('Step 6, measured')");
+    if (!(await h.evaluate("document.querySelector('button[data-step=\"13\"]').getAttribute('aria-current') === 'step' && document.querySelector('button[data-step=\"6\"]').classList.contains('ci-selected')"))) throw new Error('current and selected markers are not separate');
     if ((await h.evaluate("document.querySelectorAll('#inspector tbody tr').length")) !== 10) throw new Error('top 10 missing');
     const config = await h.text('#config-block');
     if (!config.includes('strategy (in snapshot)') || !config.includes('500')) throw new Error(`config block: ${config}`);
@@ -367,7 +378,16 @@ try {
     await h.waitFor('step 9 selected', "document.getElementById('export')?.textContent.includes('step 9')");
     await h.click('#export');
     await h.waitFor('download link', "!!document.getElementById('download')");
+    // B1: after selecting something else, the panel still describes the saved image.
+    await h.click('[data-branch-tab="fork-b"]');
+    await h.waitFor('B selected', "document.getElementById('export')?.textContent.includes('branch B')");
+    const saved = await h.text('#image-saved');
+    const deltaLabel = await h.evaluate("[...document.querySelectorAll('#image-panel div')].map(d => d.textContent).find(t => t.startsWith('delta of')) ?? ''");
+    if (saved !== 'Saved: main · step 9' || !deltaLabel.startsWith('delta of main · step 9')) throw new Error(`saved "${saved}", delta "${deltaLabel}"`);
+    await h.click('[data-branch-tab="main"]');
+    await h.click('button[data-step="9"]');
     await h.click('#download');
+    await h.waitFor('download started', "document.getElementById('download-started')?.textContent.startsWith('Download started: chronoimage-main-step9')");
     for (let i = 0; i < 100 && !imagePath; i++) {
       const file = readdirSync(downloads).find(f => f.endsWith('.chrono'));
       if (file && existsSync(join(downloads, file))) imagePath = join(downloads, file);
@@ -403,6 +423,8 @@ try {
     await f.setFile('#image-file', imagePath);
     await f.waitFor('imported', "!!document.getElementById('imported')", 60_000);
     await f.waitFor('ready at 9', "document.getElementById('status')?.textContent.includes('ready, step 9')");
+    const gap = await f.text('#timeline-not-in-image');
+    if (gap !== 'Steps 1–8 are not in the image') throw new Error(`timeline after import: ${gap}`);
     const imported = (await f.text('#imported')).match(/resumed in [^(]+/)?.[0];
     await f.click('#run');
     await f.waitFor('fresh done', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 60_000);
@@ -450,13 +472,30 @@ try {
     const target = { run: 'run-panel', crash: 'recover-panel', race: 'race-results', proceed: 'run-panel', fork: 'fork-effect', save: 'image-section' };
     for (const id of ['run', 'crash', 'race', 'proceed', 'fork', 'save']) {
       await h.waitFor(`demo ${id} button`, `!!document.getElementById('demo-${id}') && !document.getElementById('demo-${id}').disabled`, 60_000);
+      if (id === 'fork') {
+        // B3: two visible actions. First "Fork": branches ready, not run.
+        if ((await h.text('#demo-fork')) !== 'Fork') throw new Error(`fork action: ${await h.text('#demo-fork')}`);
+        await h.click('#demo-fork');
+        await h.waitFor('forked, ready', "document.getElementById('demo-fork')?.textContent === 'Run both' && !document.getElementById('demo-fork').disabled", 60_000);
+        const ready = await h.evaluate("[...document.querySelectorAll('#fork [data-branch]')].map(c => c.textContent.includes('step 6 · ready'))");
+        if (ready.join() !== 'true,true') throw new Error('branches not shown ready at step 6 before running');
+        if (await h.evaluate("!!document.getElementById('fork-effect')")) throw new Error('effect panel before the branches ran');
+      }
+      // The sticky bar offers the same next action while the panel is off screen.
+      if (!(await h.evaluate(`!!document.getElementById('demo-bar-${id}')`))) throw new Error(`demo bar lacks ${id}`);
       await h.click(`#demo-${id}`);
       await h.waitFor(`demo ${id} done`, `document.querySelector('[data-demo-step="${id}"]')?.textContent.includes('✓')`, 180_000);
       await h.waitFor(`demo ${id} emphasizes #${target[id]}`, `document.getElementById('${target[id]}')?.classList.contains('ci-emphasis')`, 10_000);
       await h.waitFor(`demo ${id} scrolled to #${target[id]}`, `(() => { const r = document.getElementById('${target[id]}').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()`, 5_000);
+      if (id === 'proceed' && !(await h.text('#race-stale'))?.startsWith('Previous measurement (crash at step 9)')) throw new Error('B4: race not marked as a previous measurement');
       done.push(id);
     }
     if (!(await h.evaluate("document.querySelector('#image-section > details').open"))) throw new Error('save did not open the Image panel');
+    // B1: after steps 1-6 the Image panel says main · step 9 everywhere.
+    const image = { button: await h.text('#export'), saved: await h.text('#image-saved'), inspector: await h.text('#inspector-panel summary') };
+    if (image.button !== 'Save image of main · step 9' || image.saved !== 'Saved: main · step 9' || !image.inspector.includes('Main run, snapshot after step 9')) throw new Error(`B1: ${JSON.stringify(image)}`);
+    if (!(await h.text('#demo-move-manual'))?.startsWith('Manual step')) throw new Error('B5: Move it has no explanation');
+    if (!(await h.evaluate("!!document.getElementById('demo-bar') && getComputedStyle(document.getElementById('demo-bar')).position === 'sticky'"))) throw new Error('no sticky demo bar');
     const e = await effectOf(h);
     if (e.control !== 'true' || e.differ === 0) throw new Error(`demo fork effect: ${JSON.stringify(e)}`);
     const transcript = await h.evaluate("document.querySelectorAll('#transcript li').length");

@@ -146,7 +146,9 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir }
 
   await h.click('#run');
   await h.waitFor('done', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
-  await h.waitFor('inspector at 6', "document.getElementById('inspector-panel')?.textContent.includes('snapshot after step 6') && !!document.getElementById('config-block')");
+  // The view follows the current step (final); select step 6 for the captures below.
+  await h.click('button[data-step="6"]');
+  await h.waitFor('inspector at 6', "document.getElementById('inspector-panel')?.textContent.includes('snapshot after step 6') && !!document.getElementById('config-block') && document.getElementById('inspector').textContent.includes('Step 6, measured')");
   await h.waitFor('heatmap', "document.querySelectorAll('#heatmap [data-kind]').length === 2048");
   await capture('run', await panelOf('run', 'run'));
   // Inspector, Memory, Image and Transcript are collapsed by default; open them to capture their contents.

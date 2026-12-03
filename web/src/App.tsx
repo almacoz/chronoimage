@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Remote } from 'comlink';
-import type { AppState, BranchId, ExportedImage, ForkCoverage, ForkEdit, ForkSummary, HeatmapView, InspectView, RuntimeApi } from './runtime/api.js';
+import type { AppState, BranchId, ForkCoverage, ForkEdit, ForkSummary, HeatmapView, InspectView, RuntimeApi } from './runtime/api.js';
 import { DEFAULT_FORK_STEP } from './runtime/defaults.js';
 import type { RaceResult } from './runtime/race.js';
 import { TOTAL_STEPS } from './ui/constants.js';
 import { ForkView } from './ui/ForkView.js';
-import { GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
+import { DemoBar, GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
 import { Help } from './ui/Help.js';
 import { applyLang, initialLang, LangContext, type Lang } from './ui/i18n.js';
 import { Header } from './ui/Header.js';
 import { Heatmap } from './ui/Heatmap.js';
-import { ImagePanel } from './ui/ImagePanel.js';
+import { ImagePanel, type SavedImage } from './ui/ImagePanel.js';
 import { Inspector } from './ui/Inspector.js';
 import { Notifier } from './ui/Notifier.js';
 import { Notice, Panel } from './ui/Panel.js';
@@ -35,6 +35,9 @@ const en = {
       title: 'Edit and fork',
       detail: (step: number, edited: boolean, s: number, wf: number) => `Fork at step ${step}; B gets ${edited ? 'your edit' : "A's config"} (strategy ${s}, work_factor ${wf}). Run both, see the effect.`,
       needsLive: (step: number) => `This edit asks an unrecorded question at step ${step}. Turn Live on or pick another edit in the Fork panel.`,
+      ready: (step: number | null) => `Forked at step ${step}: both branches are ready and have not run yet. Run them to see the effect.`,
+      forkAction: 'Fork',
+      runAction: 'Run both',
     },
     save: { title: 'Save image', detail: (n: number) => `Save the main run at step ${n} as a .chrono file.` },
     move: { title: 'Move it', detail: 'Download it, open a private window here, drop the file: the agent resumes at that step.' },
@@ -87,6 +90,9 @@ const es: typeof en = {
       title: 'Editar y bifurcar',
       detail: (step: number, edited: boolean, s: number, wf: number) => `Bifurca en el paso ${step}; B recibe ${edited ? 'tu edición' : 'la config de A'} (strategy ${s}, work_factor ${wf}). Ejecuta ambas y mira el efecto.`,
       needsLive: (step: number) => `Esta edición hace una pregunta no grabada en el paso ${step}. Activa el modo en vivo o elige otra edición en el panel Fork.`,
+      ready: (step: number | null) => `Bifurcado en el paso ${step}: ambas ramas están listas y aún no se ejecutan. Ejecútalas para ver el efecto.`,
+      forkAction: 'Bifurcar',
+      runAction: 'Ejecutar ambas',
     },
     save: { title: 'Guardar imagen', detail: (n: number) => `Guarda la ejecución principal en el paso ${n} como archivo .chrono.` },
     move: { title: 'Muévela', detail: 'Descárgala, abre aquí una ventana privada y suelta el archivo: el agente sigue en ese paso.' },
@@ -136,7 +142,7 @@ export default function App() {
   const [heatmap, setHeatmap] = useState<HeatmapView | null>(null);
   const [race, setRace] = useState<RaceResult | null>(null);
   const [forkSummary, setForkSummary] = useState<ForkSummary | null>(null);
-  const [exported, setExported] = useState<ExportedImage | null>(null);
+  const [exported, setExported] = useState<SavedImage | null>(null);
   const [forkStepChoice, setForkStepChoice] = useState(DEFAULT_FORK_STEP);
   // Branch B's edit; a null work factor means "same as the main run".
   const [editStrategy, setEditStrategy] = useState(1);
@@ -160,9 +166,9 @@ export default function App() {
   const edit: ForkEdit = { strategy: editStrategy, workFactor: editWorkFactor ?? mainView?.workFactor ?? 0 };
   const branch = state?.branches.find(b => b.id === selectedBranch) ?? state?.branches[0] ?? null;
   const running = busy === 'Running' || busy === 'Running both branches';
+  // With nothing selected, the view follows the branch's current step (its latest snapshot).
   const latestStep = branch?.snapshotSteps.at(-1) ?? null;
-  const defaultStep = branch?.snapshotSteps.includes(DEFAULT_FORK_STEP) && !running ? DEFAULT_FORK_STEP : latestStep;
-  const step = selectedStep !== null && branch?.snapshotSteps.includes(selectedStep) ? selectedStep : defaultStep;
+  const step = selectedStep !== null && branch?.snapshotSteps.includes(selectedStep) ? selectedStep : latestStep;
   const revision = state ? state.branches.map(b => `${b.id}:${b.step}:${b.status}`).join('|') : '';
   const branchId = branch?.id ?? null;
   const forked = (state?.branches.length ?? 0) === 3;
@@ -288,9 +294,18 @@ export default function App() {
     },
     {
       id: 'fork', title: c.demo.fork.title,
-      detail: c.demo.fork.detail(forkStepChoice, edit.strategy !== main.strategy || edit.workFactor !== main.workFactor, edit.strategy, edit.workFactor),
+      detail: forked && !branchesStopped(state)
+        ? c.demo.fork.ready(state.forkStep)
+        : c.demo.fork.detail(forkStepChoice, edit.strategy !== main.strategy || edit.workFactor !== main.workFactor, edit.strategy, edit.workFactor),
+      action: forked && !branchesStopped(state) ? c.demo.fork.runAction : c.demo.fork.forkAction,
       done: forked && branchesStopped(state),
       run: async () => {
+        // Two visible actions: fork (branches ready at the fork step), then run both.
+        if (forked) {
+          await runLoop('Running both branches', api => api.advanceBranches(), branchesStopped);
+          void reveal('fork-effect');
+          return;
+        }
         const ok = await call('Forking', async api => {
           if (state.mode === 'recorded') {
             const check = await api.forkCoverage(forkStepChoice);
@@ -301,14 +316,15 @@ export default function App() {
         });
         if (!ok) return;
         afterFork();
-        await runLoop('Running both branches', api => api.advanceBranches(), branchesStopped);
-        void reveal('fork-effect');
+        void reveal('fork-panel');
       },
     },
     {
       id: 'save', title: c.demo.save.title, detail: c.demo.save.detail(CRASH_STEP_DEMO), done: has('export'),
       run: async () => {
-        await call('Saving the image', async api => { setExported(await api.exportImage('main', CRASH_STEP_DEMO)); });
+        setSelectedBranch('main');
+        setSelectedStep(CRASH_STEP_DEMO);
+        await call('Saving the image', async api => { setExported({ ...(await api.exportImage('main', CRASH_STEP_DEMO)), branch: 'main' }); });
         void reveal('image-section');
       },
     },
@@ -339,6 +355,7 @@ export default function App() {
         onWorkFactor={value => { setEditWorkFactor(null); void newRun(value); }}
         onLang={setLang}
       />
+      {state && main && <DemoBar steps={demo} busy={busyAction} />}
       {dragging && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent-950/70 text-lg text-accent-100">{c.drop}</div>
       )}
@@ -399,6 +416,7 @@ export default function App() {
                     selected={step}
                     forkStep={branch.forkedFrom?.step ?? (branch.id === 'main' ? state.forkStep : null)}
                     crashStep={branch.id === 'main' ? state.crash?.step ?? null : null}
+                    importedStep={branch.id === 'main' ? state.imported?.step ?? null : null}
                     onSelect={setSelectedStep}
                   />
                 </Panel>
@@ -475,7 +493,10 @@ export default function App() {
                     step={step}
                     busy={busyAction}
                     exported={exported}
-                    onExport={() => void call('Saving the image', async api => { if (step !== null) setExported(await api.exportImage(branch.id, step)); })}
+                    onExport={() => {
+                      const id = branch.id;
+                      if (step !== null) void call('Saving the image', async api => { setExported({ ...(await api.exportImage(id, step)), branch: id }); });
+                    }}
                     onImport={importFile}
                   />
                 </Panel>
