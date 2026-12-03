@@ -4,6 +4,7 @@ import type { AppState, BranchId, ForkCoverage, ForkEdit, ForkSummary, HeatmapVi
 import { DEFAULT_FORK_STEP } from './runtime/defaults.js';
 import { ImageFormatError, MAX_IMAGE_FILE_BYTES } from './runtime/image.js';
 import type { RaceResult } from './runtime/race.js';
+import { viewRevision } from './ui/viewRevision.js';
 import { TOTAL_STEPS } from './ui/constants.js';
 import { ForkView } from './ui/ForkView.js';
 import { DemoBar, GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
@@ -173,7 +174,7 @@ export default function App() {
   // With nothing selected, the view follows the branch's current step (its latest snapshot).
   const latestStep = branch?.snapshotSteps.at(-1) ?? null;
   const step = selectedStep !== null && branch?.snapshotSteps.includes(selectedStep) ? selectedStep : latestStep;
-  const revision = state ? state.branches.map(b => `${b.id}:${b.step}:${b.status}`).join('|') : '';
+  const revision = viewRevision(state);
   const branchId = branch?.id ?? null;
   const forked = (state?.branches.length ?? 0) === 3;
 
