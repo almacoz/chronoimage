@@ -1,0 +1,83 @@
+# Requirements Document: Narrative (spec 3)
+
+## Introduction
+Spec 3 changes how ChronoImage presents itself and adds the audit tools the new story needs. Numbering continues from spec 2 (which ends at 24). It starts after the freeze of Dec 3 was lifted by the author; branch `narrative`, from `main` (which includes Phase B, the live-edit refresh fix `11fa44a` by Claude, and Claude's README rewrite as committed in `9a3a4a1`).
+
+**Goal.** A jury member understands in the first minute, without knowing what a chunk or a snapshot is, that ChronoImage is a tool to audit and recover AI agents, inspired by Smalltalk-80's image.
+
+**Priorities.** P1 (target Dec 3, 18:00): Requirements 25 to 32 and 33. P2 (Dec 3, 23:00): 34 to 36. P3 (Dec 4, 02:00, only if time is left): 37. Checkpoint C by Dec 4, 06:00; whatever is not green is reverted or left on another branch.
+
+**Out of scope.** The ~1.7 s pause when pressing Step at step 7 (Claude is fixing it in the Worker). The README paragraphs Claude rewrote: the introduction, "Where this could be useful" and "What would make it practical". Signing images. Any claim about other tools' speed.
+
+## Glossary
+- **Plain first**: the everyday word first, the technical term after it and in parentheses when needed ("copy of the memory (snapshot)", "piece (chunk)", "fingerprint (SHA-256)").
+- **Verifiable copy (not signed)**: how a `.chrono` file is named in the page and the README.
+- **Next step**: how anything that does not exist yet in the page is described, never in the present tense.
+
+## Requirements
+
+### Requirement 25: Header that says what this is
+1. THE header SHALL show the title "ChronoImage", the hook ("Inspect, rewind and hand over an AI agent's whole memory: Smalltalk-80's image, rescued for auditing AI agents."), the second line ("A trace shows what an agent said. An image shows what it had in memory when it said it.") and, smaller, the third line ("The AI model is never touched: we capture the memory of the program that uses it."), each in English and Spanish.
+2. BELOW the header THE page SHALL show a three-step strip, "Copy", "Keep", "Revive", each in plain language, with a drawing (own SVG, no library): memory box, grid with some pieces highlighted, list of fingerprints, file, new agent.
+3. WHEN the page has a running state, THE strip and the drawing SHALL take every figure (number of pieces, pieces that changed) from the current run; WHEN a figure is not available yet, THE page SHALL NOT show it.
+4. THE former technical subtitle SHALL move into a collapsed "More detail" element.
+5. THE bold line under the README title SHALL match the hook.
+
+### Requirement 26: The guided demo is an audit case
+1. THE guided demo SHALL have seven steps with plain titles: "The agent works", "Something goes wrong (it falls at step 9)", "Recover it without repeating anything", "Continue from the copy", "Review its memory and correct it", "Try what would have happened", "Hand the image to someone else".
+2. EACH step description SHALL be one sentence saying what happens and which audit question it answers ("What did it know at step 9?", "Since when does it believe this?", "What would it have done without this fact?").
+3. THE panels SHALL keep the Smalltalk names (Inspector, Transcript, Image) and each SHALL carry a plain subtitle saying what is audited there.
+
+### Requirement 27: Recovery race with names that explain themselves
+1. THE three methods SHALL be named "Start from zero", "Replay with the saved answers" (log replay, the method durable-execution tools use) and "Paste the copy" (ChronoImage), each with one plain sentence.
+2. ABOVE the table THE page SHALL state the conclusion in one sentence using the numbers of the run just measured: whether the three end in the same state (equal fingerprints), the time of replay, the time of pasting the copy, and, for starting from zero, the wait for the AI and the cost, marked "derived from the recording".
+3. THE page SHALL NOT claim to be faster than any named tool: the comparison is against a log replay implemented here.
+4. THE cost box SHALL be shown at normal text size.
+
+### Requirement 28: Memory panel
+1. THE panel subtitle SHALL read "The agent's memory in N pieces of 4 KiB. Each cell is one piece." (N from the run).
+2. THE legend SHALL have three states: changed in this step, same as the previous step, empty (zeros).
+3. WHEN the selected snapshot has no previous step in this session (after resuming from an image or the autosave, or the first snapshot), THE panel SHALL say "first copy of this session: there is no earlier step to compare" and SHALL paint cells as with data or empty; THE count of changed pieces SHALL NOT be shown for it.
+4. A test SHALL fail against the code before this requirement (an all-changed map after a resume).
+
+### Requirement 29: Autosave status after Resume
+1. AFTER a successful Resume THE autosave strip SHALL say what happened and what comes next ("Resumed step 13 (verified in X, restored in Y). The next step will be saved automatically."), and SHALL NOT say "nothing saved yet" while the slot holds the record.
+
+### Requirement 30: The fork in plain words
+1. THE fork panel SHALL open with "Like a saved game: from step N the run is played twice. A is the same as before (the control) and B with another strategy."
+2. THE page SHALL explain strategy 0 and strategy 1 in one sentence each, checked against the agent's code (strategy 0 ranks terms by degree and asks "Segment analysis"; strategy 1 ranks by score and asks "Thematic focus").
+3. THE line stating that A ends identical to the main run SHALL appear first in the effect panel, as the check that the copy is exact.
+
+### Requirement 31: Editing live, understood and checked
+1. `check:ui` SHALL, after "Write into memory", check that the Inspector's table and the editor show the new name and score (the earlier check looked only at the Transcript).
+2. AFTER an edit THE Inspector SHALL show the branch's "Next question to the AI" (its pending prompt) with edited terms highlighted, updated at every step.
+3. WHEN that question has no recorded answer in Recorded mode, THE page SHALL say in plain language: "This question uses your edit («zebrafish»); there is no recorded answer for it, which shows that the agent changed. Turn on Live LLM so the AI answers it." The request hash SHALL be in a collapsed detail.
+4. THE Inspector SHALL say which edits affect the next question: with strategy 0 a score does not change the ranking (the agent continues with recorded answers); a name inside the top 10 does; with strategy 1 the score does too. A test SHALL confirm each case against the real agent.
+
+### Requirement 32: Search the memory over time
+1. THE Inspector SHALL offer a read-only search field for a word. FOR every snapshot of the branch THE result SHALL show: whether the word exists, its score, its degree, its place in the top 10 and the chunk holding its row; and SHALL highlight the step where it entered and where it left the top 10.
+2. WHEN the word was renamed by a live edit, THE search SHALL follow the row (slot), not the text, and SHALL say so.
+3. EVERYTHING SHALL be read from the snapshots, with no AI call. `check:ui` SHALL search "felix", and "father" after renaming it. WHEN it exists, THE README sentence listing the search as a next step SHALL say that it exists.
+
+### Requirement 33: Language, honesty and words (applies to every requirement)
+1. EVERY new text SHALL exist in English and Spanish through the typed copy system; `check:ui` SHALL keep requiring that ENG, ESP, ENG leaves the page text identical.
+2. NO figure SHALL be written by hand: each comes from a measurement of this session, from the provider, or is marked "derived from recorded values".
+3. THE page and the README SHALL NOT use "first", "only", "nobody", "next level", "revolutionary", nor "proof" or "evidence" in a legal sense, in the text written or changed by this spec; a check SHALL list the occurrences that remain.
+4. THE `.chrono` file SHALL be called "a verifiable copy (not signed)". ANYTHING not yet in the page SHALL be written as a "next step".
+5. BOTH themes SHALL keep WCAG AA contrast; THE visual baseline SHALL be re-based with the reason written; EACH finding SHALL be in `docs/kiro-usage.md`.
+
+### Requirement 34 (P2): Recovery time as the run gets longer
+1. THE page SHALL draw a small chart, measured live, of recovery time against the step of the crash (for example 3, 6, 9, 12) for "Replay with the saved answers" and "Paste the copy", with n and the range visible and no extrapolation.
+2. WHEN a step cannot be measured offline, THE chart SHALL NOT draw it.
+
+### Requirement 35 (P2): Where an edit lives
+1. NEXT to each edit THE page SHALL show the index of the chunk that changed (and the byte offset).
+2. WHEN it is pressed, THE memory map SHALL highlight that cell and a read-only view SHALL open with the chunk in hexadecimal and text, the edited bytes marked, and its fingerprint before and after. NOTHING SHALL be written from that view.
+
+### Requirement 36 (P2): Undo
+1. EACH edit in the list SHALL offer "Revert value" (writes the "from" values as one more live edit; it does not erase history) and "Go back to before this edit" (when the branch has moved on, a branch from the copy before the edit).
+2. THE runtime SHALL keep the manifest that an edit replaces, so both versions exist and can be compared with the fork's effect panel.
+3. THE README SHALL say that "forgetting" a word is not possible without changing the agent.
+
+### Requirement 37 (P3): A watchdog for a module from a file
+1. WHEN a step or the layout check of a module from a file runs longer than a limit proposed from measured steps, THE runtime SHALL end the Worker, raise a typed error and offer to resume the last autosave.
