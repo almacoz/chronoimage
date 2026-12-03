@@ -2,10 +2,10 @@
   "version": "v1",
   "hooks": [
     {
-      "name": "A: engine tests on save of guest/** or web/src/engine/**",
+      "name": "A: engine and runtime tests on save of guest/**, web/src/engine/** or web/src/runtime/**",
       "trigger": "PostFileSave",
-      "description": "Runs the engine tests, the frozen-module test and the image and runtime tests after saving a guest or engine file; writes PASS/FAIL to .kiro/hooks/last-hook-a.log (stdout of a PostFileSave hook does not reach the agent).",
-      "matcher": "/(guest|web/src/engine)/",
+      "description": "Runs the engine tests, the frozen-module test and the image, runtime and autosave tests after saving a guest, engine or runtime file (web/src/runtime holds image.ts and api.ts); writes PASS/FAIL to .kiro/hooks/last-hook-a.log and one line per run to .kiro/hooks/hook-a-history.log (stdout of a PostFileSave hook does not reach the agent).",
+      "matcher": "/(guest|web/src/engine|web/src/runtime)/",
       "action": {
         "type": "command",
         "command": "sh \"$(git rev-parse --show-toplevel)/web/scripts/hooks/engine-tests.sh\"",
