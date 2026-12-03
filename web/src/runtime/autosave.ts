@@ -28,6 +28,13 @@ export const AUTOSAVE_QUIET_MS = 250;
  * the author named; its cost is measured in Gate A1 (docs/kiro-usage.md) and the
  * decision rule was fixed before measuring: if the overhead of a Run with autosave
  * is more than about 2 %, report it and decide together, no change to the rule.
+ *
+ * Measured Dec 3 (Chrome, n = 12, interleaved): as shipped the cap does not act in a
+ * 13-step Run (about 540 ms at work factor 500, 940 ms at 1000) and the overhead was
+ * +2.0 % and -0.6 %. With the cap forced to 300 ms it acts once per Run and cost
+ * +34.0 ms (+6.2 %), about one save (export 33.6 ms). In a long continuous run that
+ * is one save per cap, 34.5 ms / 1000 ms, about 3.4 % (derived, not measured).
+ * Whether 1 s stays is the author's open decision.
  */
 export const AUTOSAVE_MAX_WAIT_MS = 1000;
 
