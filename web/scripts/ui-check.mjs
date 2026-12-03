@@ -12,6 +12,8 @@
 //   VISUAL_ONLY=1                  skip the functional pass
 //   SCREENSHOT_DIR=/path           also saves full-page screenshots
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,7 +38,10 @@ let server;
 let chrome;
 let failed = false;
 
+// CHECK_ONLY=<text> runs only the steps whose name contains it (to repeat one scenario in seconds).
 const step = async (name, fn) => {
+  if (process.env.CHECK_ONLY && !name.includes(process.env.CHECK_ONLY)) return;
+  if (process.env.CHECK_SKIP && name.includes(process.env.CHECK_SKIP)) return; // e.g. CHECK_SKIP="IndexedDB missing"
   const t0 = Date.now();
   const detail = await fn();
   console.log(`✓ ${name} (${Date.now() - t0} ms)${detail ? `: ${detail}` : ''}`);
@@ -512,7 +517,8 @@ try {
 
   await step('limits and credit are stated; no "kilobyte" wording', async () => {
     const limits = await h.text('#limits');
-    for (const needle of ['step boundaries', 'same agent module', 'lost on reload', 'Smalltalk-80']) if (!limits.includes(needle)) throw new Error(`missing: ${needle}`);
+    for (const needle of ['step boundaries', 'same agent module', "after a reload only the main branch's latest step survives", 'forks are not autosaved', 'Smalltalk-80']) if (!limits.includes(needle)) throw new Error(`missing: ${needle}`);
+    if (/lost on reload/i.test(limits)) throw new Error('the footer still says the state is lost on reload');
     if (/kilobyte/i.test(await h.evaluate('document.body.innerText'))) throw new Error('page says "kilobyte"');
   });
 
@@ -529,6 +535,215 @@ try {
     await h.click('#lang-en');
     await h.waitFor('english', "document.documentElement.lang === 'en'");
     return `${en.split('|').length} prompts and answers identical in both languages`;
+  });
+
+  // ---- Autosave (spec 2): real reloads, real IndexedDB, one fresh browser context per scenario ----
+  const openFresh = async (label, beforeLoad) => {
+    const { result: { browserContextId } } = await browser.send('Target.createBrowserContext', {});
+    const { result: { targetId } } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+    const target = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()).find(t => t.id === targetId);
+    const pg = await connect(target.webSocketDebuggerUrl, label);
+    const hh = pageHelpers(pg);
+    await pg.send('Runtime.enable');
+    await pg.send('Log.enable');
+    if (beforeLoad) {
+      // The Worker bundle is answered with a prelude in front of the real code, so the Worker keeps its own
+      // URL (and so its origin and relative fetches) and the app is not changed at all.
+      await pg.send('Fetch.enable', { patterns: [{ urlPattern: '*runtime.worker-*.js', requestStage: 'Response' }] });
+      pg.ws.addEventListener('message', async ({ data }) => {
+        const msg = JSON.parse(data);
+        if (msg.method !== 'Fetch.requestPaused') return;
+        const { requestId } = msg.params;
+        const body = await pg.send('Fetch.getResponseBody', { requestId });
+        const original = body.result.base64Encoded ? Buffer.from(body.result.body, 'base64').toString('utf8') : body.result.body;
+        await pg.send('Fetch.fulfillRequest', {
+          requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }],
+          body: Buffer.from(`${beforeLoad}\n${original}`).toString('base64'),
+        });
+      });
+    }
+    await pg.send('Page.navigate', { url: appUrl });
+    await hh.waitFor(`${label}: ready`, "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
+    return { pg, h: hh, close: async () => { pg.ws.close(); await browser.send('Target.disposeBrowserContext', { browserContextId }); } };
+  };
+  const reloadFresh = async s => {
+    await s.pg.send('Page.reload');
+    await s.h.waitFor('ready after a reload', "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
+  };
+  const stepTo = async (h, n) => {
+    for (let i = 1; i <= n; i++) {
+      await h.click('#step');
+      await h.waitFor(`step ${i}`, `document.getElementById('status')?.textContent.includes('ready, step ${i}')`);
+    }
+  };
+  const waitSaved = (h, n) => h.waitFor(`autosaved step ${n}`, `/saved step ${n} at/.test(document.getElementById('autosave-status')?.textContent ?? '') && !/saving/.test(document.getElementById('autosave-status')?.textContent ?? '')`, 30_000);
+  // The final memory, from a real exported image: SHA-256 over the manifest (one hash per 4 KiB chunk) determines every byte.
+  const finalMemory = async h => {
+    await h.evaluate("document.querySelector('#image-section > details').open = true"); // the Image panel starts collapsed
+    await h.click('button[data-step="13"]'); // the final memory: select the final step explicitly
+    const exportState = "JSON.stringify({ text: document.getElementById('export')?.textContent, disabled: document.getElementById('export')?.disabled, status: document.getElementById('status')?.textContent })";
+    try {
+      await h.waitFor('export enabled at the final step', "!document.getElementById('export').disabled && document.getElementById('export').textContent.endsWith('step 13')", 15_000);
+    } catch (error) {
+      throw new Error(`${error.message}\n  export button: ${await h.evaluate(exportState)}`);
+    }
+    await h.click('#export');
+    await h.waitFor('image saved', "document.getElementById('image-saved')?.textContent === 'Saved: main · step 13'");
+    const b64 = await h.evaluate("(async () => { const r = await fetch(document.getElementById('download').href); const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()");
+    const body = gunzipSync(Buffer.from(b64, 'base64'));
+    const header = JSON.parse(body.subarray(4, 4 + body.readUInt32LE(0)).toString('utf8'));
+    return { step: header.step, cursor: header.effectLogCursor, chunks: header.manifest.length, hash: createHash('sha256').update(header.manifest.join('')).digest('hex') };
+  };
+  const idbRecord = (h, mutate) => h.evaluate(`(async () => {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('chronoimage'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const tx = db.transaction('autosave', 'readwrite'); const store = tx.objectStore('autosave');
+    const value = await new Promise((res, rej) => { const q = store.get('autosave'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    ${mutate}
+    await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+    db.close();
+    return true;
+  })()`);
+
+  await step('autosave: run to step 9, reload, see the notice, nothing resumes by itself, a new run does not overwrite it', async () => {
+    const s = await openFresh('autosave-1');
+    await stepTo(s.h, 9);
+    await waitSaved(s.h, 9);
+    const strip = await s.h.text('#autosave-status');
+    if (!/export [\d.]+ ms \+ write [\d.]+ ms \(measured\)/.test(strip)) throw new Error(`save times not shown: ${strip}`);
+    await reloadFresh(s);
+    await s.h.waitFor('notice', "!!document.getElementById('autosave-notice')");
+    const meta = await s.h.text('#autosave-notice-meta');
+    if (!/^Step 9 · saved .+ · .+ KiB · work factor 500 · Recorded$/.test(meta)) throw new Error(`notice: ${meta}`);
+    if (!(await s.h.text('#status')).includes('Main run: ready, step 0')) throw new Error('the run resumed by itself');
+    if (await s.h.evaluate("!!document.getElementById('autosave-strip')")) throw new Error('the strip shows while the notice is open');
+    // A new run while the notice is open is not saved over it.
+    await s.h.click('#step');
+    await s.h.waitFor('step 1', "document.getElementById('status')?.textContent.includes('ready, step 1')");
+    await sleep(500);
+    await reloadFresh(s);
+    await s.h.waitFor('notice again', "!!document.getElementById('autosave-notice')");
+    const again = await s.h.text('#autosave-notice-meta');
+    if (!again.startsWith('Step 9 ·')) throw new Error(`the saved run was overwritten: ${again}`);
+    await s.close();
+    return meta;
+  });
+
+  await step('autosave: Resume continues at step 9 with measured times and ends on the same final memory as an uninterrupted run', async () => {
+    const reference = await openFresh('autosave-reference');
+    await reference.h.click('#run');
+    await reference.h.waitFor('uninterrupted run done', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
+    const expected = await finalMemory(reference.h);
+    await reference.close();
+
+    const s = await openFresh('autosave-2');
+    await stepTo(s.h, 9);
+    await waitSaved(s.h, 9);
+    await reloadFresh(s);
+    await s.h.waitFor('notice', "!!document.getElementById('autosave-notice')");
+    await s.h.click('#autosave-resume');
+    await s.h.waitFor('resumed at 9', "document.getElementById('status')?.textContent.includes('ready, step 9') && !!document.getElementById('autosave-resumed')");
+    const resumed = await s.h.text('#autosave-resumed');
+    if (!/^Resumed step 9: verified in [\d.]+ ms, restored in [\d.]+ ms \(measured\)\.$/.test(resumed)) throw new Error(`resume times: ${resumed}`);
+    if ((await s.h.text('#run-label')) !== 'RECORDED') throw new Error('label');
+    await s.h.click('#run');
+    await s.h.waitFor('done after resume', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
+    const actual = await finalMemory(s.h);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`final memory differs: resumed ${JSON.stringify(actual)} vs uninterrupted ${JSON.stringify(expected)}`);
+    // After the resume, autosave carries on from the next step: the slot now holds the final step.
+    await waitSaved(s.h, 13);
+    await s.close();
+    return `${resumed} Final memory ${actual.hash.slice(0, 16)}… (${actual.chunks} chunks, cursor ${actual.cursor}) equals the uninterrupted run's`;
+  });
+
+  await step('autosave: Discard and "Clear saved state" empty the slot; a new run saves again', async () => {
+    const s = await openFresh('autosave-3');
+    await stepTo(s.h, 3);
+    await waitSaved(s.h, 3);
+    await reloadFresh(s);
+    await s.h.waitFor('notice', "!!document.getElementById('autosave-notice')");
+    await s.h.click('#autosave-discard');
+    await s.h.waitFor('strip after Discard', "!!document.getElementById('autosave-strip') && document.getElementById('autosave-clear').disabled && document.getElementById('autosave-status').textContent.startsWith('nothing saved yet')");
+    await reloadFresh(s);
+    if (await s.h.evaluate("!!document.getElementById('autosave-notice')")) throw new Error('Discard left a record behind');
+    await s.h.click('#step');
+    await waitSaved(s.h, 1);
+    await s.h.click('#autosave-clear');
+    await s.h.waitFor('cleared', "document.getElementById('autosave-clear').disabled && document.getElementById('autosave-status').textContent.startsWith('nothing saved yet')");
+    await reloadFresh(s);
+    if (await s.h.evaluate("!!document.getElementById('autosave-notice')")) throw new Error('Clear saved state left a record behind');
+    await s.h.click('#step');
+    await waitSaved(s.h, 1);
+    await reloadFresh(s);
+    await s.h.waitFor('notice again', "document.getElementById('autosave-notice-meta')?.textContent.startsWith('Step 1 ·')");
+    await s.close();
+    return 'Discard, Clear saved state, then a new run saved again';
+  });
+
+  await step('autosave: a damaged saved image is refused with its typed error, nothing changes, Discard clears it', async () => {
+    const s = await openFresh('autosave-4');
+    await stepTo(s.h, 4);
+    await waitSaved(s.h, 4);
+    await idbRecord(s.h, "value.image[Math.floor(value.image.length / 2)] ^= 0x40; store.put(value, 'autosave');");
+    await reloadFresh(s);
+    await s.h.waitFor('notice', "!!document.getElementById('autosave-notice')");
+    await s.h.click('#step'); // something is running when the user resumes
+    await s.h.waitFor('step 1', "document.getElementById('status')?.textContent.includes('ready, step 1')");
+    await s.h.click('#autosave-resume');
+    await s.h.waitFor('refused', "!!document.getElementById('autosave-corrupt')");
+    const reason = await s.h.text('#autosave-corrupt');
+    if (!reason.startsWith('IntegrityError:') || !reason.includes('The run in memory was not changed')) throw new Error(`reason: ${reason}`);
+    if (!(await s.h.text('#status')).includes('ready, step 1')) throw new Error('the run changed after a refused resume');
+    if (await s.h.evaluate("!!document.getElementById('autosave-resume')")) throw new Error('Resume is still offered for an image that cannot be resumed');
+    await s.h.click('#autosave-discard');
+    await s.h.waitFor('strip', "!!document.getElementById('autosave-strip')");
+    await s.close();
+    return reason.slice(0, 120);
+  });
+
+  await step('autosave: a record that is not a record is reported as corrupt and can be discarded', async () => {
+    const s = await openFresh('autosave-5');
+    await stepTo(s.h, 2);
+    await waitSaved(s.h, 2);
+    await idbRecord(s.h, "store.put({ meta: { recordVersion: 99 } }, 'autosave');");
+    await reloadFresh(s);
+    await s.h.waitFor('corrupt', "!!document.getElementById('autosave-corrupt')");
+    const reason = await s.h.text('#autosave-corrupt');
+    if (!reason.startsWith('AutosaveCorrupt:')) throw new Error(`reason: ${reason}`);
+    await s.h.click('#autosave-discard');
+    await s.h.waitFor('strip', "!!document.getElementById('autosave-strip')");
+    await s.close();
+    return reason.slice(0, 100);
+  });
+
+  await step('autosave: IndexedDB missing in the Worker, then IndexedDB refusing to open: a neutral notice, the app keeps working', async () => {
+    // The Worker's global has no indexedDB (the page's own Worker constructor is wrapped before the app loads).
+    // Runs first inside the Worker: indexedDB is gone from its global, as in a browser that lacks it.
+    const withoutIdb = "Object.defineProperty(self, 'indexedDB', { value: undefined, configurable: true });";
+    const a = await openFresh('autosave-6', withoutIdb);
+    try {
+      await a.h.waitFor('unavailable', "!!document.getElementById('autosave-unavailable')", 10_000);
+    } catch (error) {
+      throw new Error(`${error.message}\n  autosave UI: ${await a.h.evaluate("JSON.stringify({ strip: document.getElementById('autosave-status')?.textContent, notice: document.getElementById('autosave-notice')?.textContent, unavailable: document.getElementById('autosave-unavailable')?.textContent, workerWrapped: String(window.Worker).slice(0, 60) })")}`);
+    }
+    const reasonA = await a.h.text('#autosave-unavailable');
+    if (!reasonA.startsWith('Autosave unavailable: IndexedDB is not available in this browser')) throw new Error(`reason: ${reasonA}`);
+    if (await a.h.evaluate("!!document.getElementById('autosave-clear')")) throw new Error('a Clear button without a store');
+    await a.h.click('#run');
+    await a.h.waitFor('a full run still completes', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
+    await a.close();
+
+    // A database of a newer version already exists: opening version 1 fails with a real VersionError.
+    const b = await openFresh('autosave-7');
+    await b.h.evaluate("new Promise((res, rej) => { const r = indexedDB.open('chronoimage', 9); r.onsuccess = () => { r.result.close(); res(true); }; r.onerror = () => rej(r.error); })");
+    await reloadFresh(b);
+    await b.h.waitFor('unavailable', "!!document.getElementById('autosave-unavailable')");
+    const reasonB = await b.h.text('#autosave-unavailable');
+    if (!/^Autosave unavailable: IndexedDB could not be opened: VersionError/.test(reasonB)) throw new Error(`reason: ${reasonB}`);
+    await b.h.click('#run');
+    await b.h.waitFor('a full run still completes', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
+    await b.close();
+    return `${reasonA.slice(0, 90)} | ${reasonB.slice(0, 110)}`;
   });
 
   page.ws.close();
