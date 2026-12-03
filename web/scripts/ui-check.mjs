@@ -346,7 +346,9 @@ try {
     if ((await h.evaluate("document.querySelectorAll('#inspector tbody tr').length")) !== 10) throw new Error('top 10 missing');
     const config = await h.text('#config-block');
     if (!config.includes('strategy (in snapshot)') || !config.includes('500')) throw new Error(`config block: ${config}`);
-    if (await h.evaluate("!!document.querySelector('#inspector select, #inspector input')")) throw new Error('the Inspector has an editable control');
+    // No control that writes to the memory (the live editor). The search field is allowed: it only reads the saved copies (spec 3, N8).
+    if (await h.evaluate("!!document.querySelector('#inspector #live-editor, #inspector select, #inspector input:not(#term-search)')")) throw new Error('the Inspector has an editable control');
+    if (!(await h.evaluate("!!document.getElementById('term-search') && !document.querySelector('#term-search-panel #live-apply')"))) throw new Error('the search must exist and must not carry a write control');
     if (!(await h.text('#config-read-only'))?.includes('edit it in the Fork panel')) throw new Error('read-only note missing');
     if (await h.evaluate("!!document.getElementById('live-editor')")) throw new Error('a finished run offers a live edit');
     if (!(await h.text('#live-unavailable-note'))?.includes('history')) throw new Error('history note missing');
@@ -906,6 +908,52 @@ try {
     await s.h.waitFor('English again', "document.documentElement.lang === 'en'", 10_000);
     await s.close();
     return `renamed father to zebrafish at step 6: the table and the editor show it; after one Step the question marks "${marked}"; the next Step stops with the plain message (fingerprint folded), in both languages`;
+  });
+  // ---- Spec 3, N8: search one word through every snapshot (read-only) ----
+  await step('search the memory over time: "felix" step by step, and "father" after renaming it (the search follows the row)', async () => {
+    const s = await openFresh('term-search');
+    await stepTo(s.h, 9);
+    await s.h.evaluate("document.querySelector('#inspector-panel > details').open = true");
+    await s.h.waitFor('the search field', "!!document.getElementById('term-search')");
+    const hashBefore = await s.h.evaluate("document.querySelector('#status').textContent");
+    const search = async word => {
+      await s.h.evaluate(`(() => { const el = document.getElementById('term-search'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(word)}); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      await s.h.click('#term-search-go');
+      // The previous result stays on screen until the new one arrives, so wait for the one that belongs to this word.
+      await s.h.waitFor(`result for ${word}`, `document.getElementById('term-search-result')?.dataset.word === ${JSON.stringify(word)} || document.getElementById('term-search-absent')?.dataset.word === ${JSON.stringify(word)}`, 15_000);
+    };
+    // felix: one row per snapshot, a place in the top 10, entry and exit marked, the chunk of its row.
+    await search('felix');
+    const felix = JSON.parse(await s.h.evaluate("JSON.stringify({ rows: [...document.querySelectorAll('#term-search-result tbody tr')].map(tr => ({ step: Number(tr.dataset.step), found: tr.dataset.found === 'true', rank: tr.dataset.rank === '' ? null : Number(tr.dataset.rank), text: tr.children[1].textContent })), entered: !!document.querySelector('#term-search-result [data-mark=\"entered\"]'), row: document.getElementById('term-search-row').textContent, slot: Number(document.getElementById('term-search-result').dataset.slot), chunk: Number(document.getElementById('term-search-result').dataset.chunk) })"));
+    if (felix.rows.map(r => r.step).join() !== '1,2,3,4,5,6,7,8,9') throw new Error(`felix rows: ${JSON.stringify(felix.rows)}`);
+    if (!felix.rows.some(r => r.found) || felix.rows.some(r => r.found && r.text !== 'felix')) throw new Error(`felix: ${JSON.stringify(felix.rows)}`);
+    const placed = felix.rows.filter(r => r.rank !== null);
+    if (felix.entered !== (placed.length > 0)) throw new Error(`the entry mark does not match the places: ${JSON.stringify(felix)}`);
+    if (!new RegExp(`slot ${felix.slot}, byte [\\d,]+, in chunk ${felix.chunk}\\.`).test(felix.row) || felix.chunk !== Math.floor((1538220 + felix.slot * 48) / 4096)) throw new Error(`felix row text: ${felix.row} (slot ${felix.slot}, chunk ${felix.chunk})`);
+    // The result agrees with the Inspector's own top 10 at the last step.
+    const topNow = await s.h.evaluate("[...document.querySelectorAll('#inspector table')[0].querySelectorAll('tbody tr')].map(tr => tr.children[1].textContent)");
+    if ((felix.rows.at(-1).rank !== null) !== topNow.includes('felix')) throw new Error(`felix in the table at step 9: ${topNow.join(',')} against rank ${felix.rows.at(-1).rank}`);
+    // Read-only: nothing moved.
+    if ((await s.h.evaluate("document.querySelector('#status').textContent")) !== hashBefore) throw new Error('the status changed after searching');
+    // father: rename it, take one step, search again. The search follows the row and says so.
+    await s.h.evaluate(`(() => { const sel = document.getElementById('live-term'); const o = [...sel.options].find(x => x.textContent === 'father'); sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    await s.h.evaluate(`(() => { const el = document.getElementById('live-name'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'zebrafish'); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await s.h.click('#live-apply');
+    await s.h.waitFor('renamed in the table', "[...document.querySelectorAll('#inspector table tbody tr')].some(tr => tr.textContent.includes('zebrafish'))", 15_000);
+    await search('father');
+    const father = JSON.parse(await s.h.evaluate("JSON.stringify({ rows: [...document.querySelectorAll('#term-search-result tbody tr')].map(tr => ({ step: Number(tr.dataset.step), text: tr.children[1].textContent })), renamed: document.getElementById('term-search-renamed')?.textContent ?? null })"));
+    const last = father.rows.at(-1);
+    if (father.rows.length !== 9 || last.step !== 9 || last.text !== 'zebrafish') throw new Error(`father after the rename: ${JSON.stringify(father.rows)}`);
+    if (!father.rows.slice(0, 5).every(r => r.text === 'father')) throw new Error(`father before the rename: ${JSON.stringify(father.rows)}`);
+    if (!father.renamed || !/renamed \(father → zebrafish, step 9\)/.test(father.renamed) || !/Followed by its row, not by its text/.test(father.renamed)) throw new Error(`rename note: ${father.renamed}`);
+    // The Spanish page says the same, and English comes back identical.
+    await s.h.click('#lang-es');
+    await s.h.waitFor('Spanish', "document.getElementById('term-search-renamed')?.textContent.includes('Se siguió por su fila, no por su texto')", 10_000);
+    await s.h.click('#lang-en');
+    await s.h.waitFor('English', "document.documentElement.lang === 'en'", 10_000);
+    // The review step of the demo may promise the search only because it exists.
+    await s.close();
+    return `felix: 9 snapshots, ${placed.length} in the top 10, row ${felix.slot} in chunk ${felix.chunk}; father followed by its row to "${last.text}" (renamed at step 9); nothing written`;
   });
   // ---- A module that comes inside an image (spec 2, Phase B, Requirements 21, 22 and 23.2) ----
   // The page under test bundles the frozen agent plus a custom section: the same code under another SHA-256, so an image of

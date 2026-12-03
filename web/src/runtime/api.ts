@@ -34,6 +34,7 @@ import {
 } from './runtime.js';
 import { parseStateBlock, type GuestConfig, type GuestState } from './state.js';
 import { readTerms, SCORE_MAX, TERM_PATTERN, TERM_TABLE, TERM_TABLE_BYTES, topTen, type TermPatch, type TermSlot } from './termTable.js';
+import { searchTerm, type TermSearch } from './termSearch.js';
 import { ForegroundGate } from './gate.js';
 
 export interface Loaders {
@@ -337,6 +338,11 @@ export interface RuntimeApi {
   /** One step on every branch that is not finished, concurrently. */
   advanceBranches(): Promise<AppState>;
   inspect(branch: BranchId, step: number): Promise<InspectView>;
+  /**
+   * Read-only: where one word is, snapshot by snapshot, on a branch (its score, degree, place in the top 10 and the chunk holding its
+   * row). Follows the row, not the text, so a renamed word is still found. Read from the snapshots; no AI call, nothing written.
+   */
+  searchTerm(branch: BranchId, word: string): Promise<TermSearch>;
   /**
    * Smalltalk-style live edit: write a term's new name and/or score into the
    * branch's running instance at the next safepoint and re-capture the
@@ -1141,6 +1147,14 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         }
         return state();
       });
+    },
+    async searchTerm(branch, word) {
+      const rt = runtimeFor(branch);
+      if (!liveEdit.available) throw new InvalidActionError(`The memory search is unavailable: ${liveEdit.reason}`);
+      const wanted = word.trim().toLowerCase();
+      if (!/^[a-z]{1,31}$/.test(wanted)) throw new InvalidActionError('Search for one word of 1 to 31 lowercase letters');
+      const snapshots = rt.snapshotSteps().map(step => ({ step, terms: rt.termsAt(step), strategy: rt.configAt(step).strategy }));
+      return searchTerm(wanted, snapshots, rt.liveEdits());
     },
     async inspect(branch, step) {
       const rt = runtimeFor(branch);

@@ -39,7 +39,7 @@ const en = {
     crash: { title: (n: number) => `Something goes wrong (it falls at step ${n})`, detail: (n: number) => `The live agent is discarded at step ${n}, as in a crash: its copies survive, so what is lost and what is kept?` },
     race: { title: 'Recover it without repeating anything', detail: 'Three ways back to the crash step, each timed five times: start from zero, replay with the saved answers, or paste the copy. How much does recovering cost?' },
     proceed: { title: 'Continue from the copy', detail: 'Paste the copy into a new agent and run to the end. Does it end exactly as if it had never crashed?' },
-    review: { title: 'Review its memory and correct it', detail: 'Open the Inspector at the crash step: read what it held and fix a value. Since when does it believe this?' },
+    review: { title: 'Review its memory and correct it', detail: 'Open the Inspector at the crash step: read what it held, search a word through time, fix a value. Since when does it believe this?' },
     fork: {
       title: 'Try what would have happened',
       detail: (step: number, edited: boolean, s: number, wf: number) => `Like a saved game, play step ${step} twice: A as before, B with ${edited ? 'your edit' : "A's config"} (strategy ${s}, work_factor ${wf}). What would it have done with another strategy? Run both and see the effect.`,
@@ -94,7 +94,7 @@ const es: typeof en = {
     crash: { title: (n: number) => `Algo sale mal (se cae en el paso ${n})`, detail: (n: number) => `El agente vivo se descarta en el paso ${n}, como en un fallo: sus copias sobreviven, ¿qué se pierde y qué se conserva?` },
     race: { title: 'Recuperarlo sin repetir nada', detail: 'Tres caminos de vuelta al paso del fallo, cada uno medido cinco veces: empezar de cero, repetir con las respuestas guardadas o pegar la copia. ¿Cuánto cuesta recuperarlo?' },
     proceed: { title: 'Seguir desde la copia', detail: 'Pega la copia en un agente nuevo y ejecuta hasta el final. ¿Termina igual que si nunca se hubiera caído?' },
-    review: { title: 'Revisar su memoria y corregirla', detail: 'Abre el Inspector en el paso del fallo: lee lo que guardaba y corrige un valor. ¿Desde cuándo cree esto?' },
+    review: { title: 'Revisar su memoria y corregirla', detail: 'Abre el Inspector en el paso del fallo: lee lo que guardaba, busca una palabra a lo largo del tiempo, corrige un valor. ¿Desde cuándo cree esto?' },
     fork: {
       title: 'Probar qué habría pasado',
       detail: (step: number, edited: boolean, s: number, wf: number) => `Como en una partida guardada, juega el paso ${step} dos veces: A como antes, B con ${edited ? 'tu edición' : 'la config de A'} (strategy ${s}, work_factor ${wf}). ¿Qué habría hecho con otra estrategia? Ejecuta ambas y mira el efecto.`,
@@ -538,6 +538,16 @@ export default function App() {
                     liveEditReason={state.liveEdit.available ? null : state.liveEdit.reason}
                     // Not a busy-gated call: the edit may be made while the run is going;
                     // the Worker writes it at the next safepoint.
+                    onSearch={async (id, word) => {
+                      const result = await query(async api => {
+                        try {
+                          return await api.searchTerm(id, word);
+                        } catch (error) {
+                          return toUiError(error);
+                        }
+                      });
+                      return result ?? { name: 'Error', message: 'The search could not run' };
+                    }}
                     onEditTerm={async (slot, patch) => {
                       const id = branch.id;
                       const result = await query(async api => {

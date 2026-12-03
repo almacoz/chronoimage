@@ -1,4 +1,5 @@
-import type { InspectView } from '../runtime/api.js';
+import type { BranchId, InspectView } from '../runtime/api.js';
+import type { TermSearch as TermSearchResult } from '../runtime/termSearch.js';
 import type { LiveEdit } from '../runtime/runtime.js';
 import type { TermPatch } from '../runtime/termTable.js';
 import { bytes, int, ms, NA, usd } from './format.js';
@@ -6,6 +7,7 @@ import { Help } from './Help.js';
 import { runtimeText, useLang } from './i18n.js';
 import { LiveEditor } from './LiveEditor.js';
 import { NextQuestion } from './NextQuestion.js';
+import { TermSearch } from './TermSearch.js';
 import { Stat } from './Panel.js';
 import type { UiError } from './useRuntime.js';
 
@@ -103,8 +105,10 @@ const COPY = { en, es };
  * At a branch's latest step it also edits the live instance (LiveEditor).
  * Branch B's config is edited in the Fork panel.
  */
-export function Inspector({ view, chunkSize, chunkCount, recorded, edits, pendingPrompt, liveEditReason, onEditTerm }: {
+export function Inspector({ view, chunkSize, chunkCount, recorded, edits, pendingPrompt, liveEditReason, onEditTerm, onSearch }: {
   view: InspectView | null;
+  /** Read-only search of one word through every snapshot of the branch; null when the memory cannot be read. */
+  onSearch: ((branch: BranchId, word: string) => Promise<TermSearchResult | UiError>) | null;
   /** The branch's pending question (its prompt) at its latest step, or null when it has none. */
   pendingPrompt: string | null;
   chunkSize: number;
@@ -166,6 +170,7 @@ export function Inspector({ view, chunkSize, chunkCount, recorded, edits, pendin
               {liveEditReason ? c.unavailable(runtimeText(lang, liveEditReason)) : c.history}
             </p>
           )}
+          {onSearch && view.terms && <TermSearch branch={view.branch} onSearch={onSearch} />}
         </div>
 
         <div>
