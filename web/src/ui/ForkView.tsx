@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { Help } from './Help.js';
 import { useCopy } from './i18n.js';
 import { Button, Notice } from './Panel.js';
+import { PlainError } from './PlainError.js';
 
 const mono = (text: string) => <span className="font-mono">{text}</span>;
 
@@ -36,7 +37,7 @@ const en = {
   effectTitle: 'Effect of your edit',
   effectSub: (step: number) => `computed from both branches' snapshots after step ${step}`,
   stopped: (step: number, error: string | null) => `Branch B stopped at step ${step}${error ? ` (${error})` : ''}; compared up to there.`,
-  stoppedLive: ' Its edited memory asks a question nobody recorded: turn Live on to see the rest.',
+  stoppedAt: (step: number) => `Branch B stopped at step ${step}; compared up to there.`,
   noEffect: (noChanges: boolean) => `No effect: ${noChanges ? "B's config equals A's, and" : 'after this edit'} both branches stayed identical in every step.`,
   controlCheck: 'Check that the copy is exact',
   controlUnknown: (step: number) => `Not checked: the main run has no snapshot at step ${step} yet; run it to the end.`,
@@ -115,7 +116,7 @@ const es: typeof en = {
   effectTitle: 'Efecto de tu edición',
   effectSub: (step: number) => `calculado con los snapshots de ambas ramas después del paso ${step}`,
   stopped: (step: number, error: string | null) => `La rama B se detuvo en el paso ${step}${error ? ` (${error})` : ''}; se compara hasta ahí.`,
-  stoppedLive: ' Su memoria editada hace una pregunta que nadie grabó: activa el modo en vivo para ver el resto.',
+  stoppedAt: (step: number) => `La rama B se detuvo en el paso ${step}; se compara hasta ahí.`,
   noEffect: (noChanges: boolean) => `Sin efecto: ${noChanges ? 'la config de B es igual a la de A, y' : 'tras esta edición'} ambas ramas quedaron idénticas en cada paso.`,
   controlCheck: 'Comprobación de que la copia es exacta',
   controlUnknown: (step: number) => `Sin comprobar: la ejecución principal aún no tiene snapshot en el paso ${step}; ejecútala hasta el final.`,
@@ -204,7 +205,7 @@ function BranchColumn({ branch, summary, other, forkStep, modified }: {
         </h3>
         <span className="shrink-0 font-mono text-xs text-muted">{c.position(branch.status === 'done', branch.step)} · {c.status(branch.status)} · {c.label(branch.run.label)}</span>
       </div>
-      {branch.error && <Notice tone="error">{branch.error.name}: {branch.error.message}</Notice>}
+      {branch.error && <Notice tone="error"><PlainError error={branch.error} pending={branch.pending} edits={branch.edits} /></Notice>}
       {summary && (
         <>
           <div className="mb-1 text-xs text-faint">{c.topAt(branch.status === 'done', summary.step, c.ranks[branch.strategy])}</div>
@@ -240,7 +241,7 @@ function BranchColumn({ branch, summary, other, forkStep, modified }: {
 }
 
 /** Every value here is computed from the two branches' snapshots and step records. */
-function EffectPanel({ effect, chunkCount }: { effect: ForkEffect; chunkCount: number }) {
+function EffectPanel({ effect, chunkCount, branchB }: { effect: ForkEffect; chunkCount: number; branchB: BranchView | undefined }) {
   const c = useCopy(COPY);
   const remaining = effect.steps.length;
   const noEffect = effect.topDifferSteps === 0 && effect.firstAnswerDiffStep === null && effect.divergedChunks === 0;
@@ -266,8 +267,9 @@ function EffectPanel({ effect, chunkCount }: { effect: ForkEffect; chunkCount: n
       </p>
       {bStopped && (
         <p id="fork-stopped" className="ci-tone ci-tone-warn mb-3 rounded-md border border-warn-600/50 bg-warn-950/40 px-3 py-2 text-sm text-warn-200">
-          {c.stopped(effect.finalStep, effect.stopped.bError ? `${effect.stopped.bError.name}: ${effect.stopped.bError.message}` : null)}
-          {effect.stopped.bError?.name === 'LiveRequired' && c.stoppedLive}
+          {effect.stopped.bError?.name === 'LiveRequired'
+            ? <>{c.stoppedAt(effect.finalStep)} <PlainError error={effect.stopped.bError} pending={branchB?.pending ?? null} edits={branchB?.edits ?? []} /></>
+            : c.stopped(effect.finalStep, effect.stopped.bError ? `${effect.stopped.bError.name}: ${effect.stopped.bError.message}` : null)}
         </p>
       )}
       {noEffect && (
@@ -435,7 +437,7 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
       </div>
       {branches.length === 2 && (
         <>
-          {summary?.effect && <EffectPanel effect={summary.effect} chunkCount={summary.chunkCount} />}
+          {summary?.effect && <EffectPanel effect={summary.effect} chunkCount={summary.chunkCount} branchB={branches[1]} />}
           {summary && !summary.effect && (
             <p id="fork-sharing" className="rounded-md border border-line bg-inset/50 px-3 py-2 text-sm text-body">
               {c.sharing(<strong>{int(summary.shared)}</strong>, int(summary.chunkCount), pct.toFixed(1), <strong>{int(summary.diverged)}</strong>, bytes(summary.diverged * summary.chunkSize))}

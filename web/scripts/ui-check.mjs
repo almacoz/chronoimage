@@ -416,13 +416,31 @@ try {
     await screenshotOf(page, '#inspector-panel', `ui-${CHECK_THEME}-live-edit`);
     await h.click('#live-apply');
     await h.waitFor('edit in the transcript', `[...document.querySelectorAll('#transcript li')].some(li => li.textContent.includes('live edit on B at step 6: "${term}" score'))`);
+    // Spec 3, N7-A: the Inspector's own table and the editor show the new score, not only the Transcript (the Transcript alone hid a stale Inspector).
+    await h.waitFor('the Inspector table shows the new score', `[...document.querySelectorAll('#inspector table tbody tr')].some(tr => tr.textContent.includes('${term}') && tr.textContent.includes('1,000,000,000'))`, 15_000);
+    await h.waitFor('the editor lists the edit', `document.getElementById('live-edits')?.textContent.includes('${term}') && document.getElementById('live-edits').textContent.includes('1000000000')`, 15_000);
+    await h.waitFor('the editor field shows the new score', "(() => { const s = document.getElementById('live-term'); const t = [...s.options].find(o => o.textContent === '" + term + "'); return !!t; })()", 15_000);
+    // N7-D: the editor says which edits change the next question (here strategy 0: a score does not; a name does).
+    const hint = await h.text('#live-editor');
+    const byScore = /ranks by score \(strategy 1\).*A new score moves the word in the ranking, and so changes the question; so does a new name for a word in the top 10/s.test(hint);
+    const byDegree = /ranks by degree \(strategy 0\).*A new score is kept but does not move the word.*A new name for a word in the top 10 does change the question/s.test(hint);
+    const branchStrategy = await h.evaluate("document.querySelector('#fork [data-branch=\"fork-b\"]')?.textContent.match(/strategy (\\d)/)?.[1] ?? null");
+    if (!(branchStrategy === '1' ? byScore && !byDegree : branchStrategy === '0' ? byDegree && !byScore : false)) throw new Error(`editor hint for the strategy of branch B (${branchStrategy}): ${hint}`);
+    // N7-B: the branch's next question is shown; a score edit under strategy 0 does not put the word in it yet.
+    const question = await h.text('#next-question');
+    if (!question.includes('Next question to the AI') || !/Key terms: /.test(question)) throw new Error(`next question: ${question}`);
     await h.click('#run-branches');
     await h.waitFor('effect panel after B stops', "!!document.getElementById('fork-effect') && !!document.getElementById('fork-stopped')", 120_000);
     const edit = await h.text('#fork-edit');
     if (!edit.includes(`score of "${term}"`)) throw new Error(`effect edit: ${edit}`);
     const stopped = (await h.text('#fork-stopped')).trim();
-    if (!stopped.includes('LiveRequired')) throw new Error(`B stopped: ${stopped}`);
-    return `"${term}" score → 1,000,000,000; ${stopped.slice(0, 90)}…`;
+    // N7-B: not "LiveRequired: ... <hash>" but plain words, with the fingerprint in a folded detail.
+    if (!stopped.includes('there is no recorded answer') && !stopped.includes('There is no recorded answer')) throw new Error(`B stopped (plain): ${stopped}`);
+    const rawVisible = await h.evaluate("(() => { const p = document.getElementById('fork-stopped'); const c = p.cloneNode(true); c.querySelectorAll('details').forEach(d => d.remove()); return c.textContent; })()");
+    if (/LiveRequired|[0-9a-f]{16,}/.test(rawVisible)) throw new Error(`the raw error is visible outside the detail: ${rawVisible}`);
+    const detail = await h.evaluate("(() => { const d = document.querySelector('#fork-stopped details'); return d ? { open: d.open, text: d.textContent } : null; })()");
+    if (!detail || detail.open || !/LiveRequired: request fingerprint \(SHA-256\) [0-9a-f]{16,}/.test(detail.text)) throw new Error(`the technical detail: ${JSON.stringify(detail)}`);
+    return `"${term}" score → 1,000,000,000 shown in the table and the editor; ${stopped.slice(0, 110)}…`;
   });
 
   await step('heatmap distinguishes shared and diverged chunks', async () => {
@@ -845,6 +863,50 @@ try {
     return `${reasonA.slice(0, 90)} | ${reasonB.slice(0, 110)}`;
   });
 
+  // ---- Spec 3, N7: a name edit on the main run, followed through the Inspector, the question and the plain error ----
+  await step('live edit of a name (father to zebrafish): the table and the editor show it, the next question carries it, and the run stops with a plain message', async () => {
+    const s = await openFresh('name-edit');
+    await stepTo(s.h, 6);
+    await s.h.evaluate("document.querySelector('#inspector-panel > details').open = true");
+    await s.h.waitFor('live editor', "!!document.getElementById('live-editor') && !!document.getElementById('next-question')");
+    // Before any edit: the question is shown as it is, nothing marked.
+    const before = await s.h.text('#next-question-text');
+    if (!/^Segment analysis\. Key terms: /.test(before) || before.includes('◆')) throw new Error(`question before the edit: ${before}`);
+    await s.h.evaluate(`(() => { const s = document.getElementById('live-term'); const o = [...s.options].find(x => x.textContent === 'father'); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    await s.h.evaluate(`(() => { const el = document.getElementById('live-name'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'zebrafish'); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await s.h.click('#live-apply');
+    // A: the Inspector's own table and the editor, not the Transcript, show the new name (the old row is gone).
+    await s.h.waitFor('the table shows zebrafish', "[...document.querySelectorAll('#inspector table tbody tr')].some(tr => tr.textContent.includes('zebrafish'))", 15_000);
+    if (await s.h.evaluate("[...document.querySelectorAll('#inspector table tbody tr')].some(tr => tr.textContent.includes('father'))")) throw new Error('the table still lists father after the rename');
+    await s.h.waitFor('the editor lists the edit', "document.getElementById('live-edits')?.textContent.includes('father') && document.getElementById('live-edits').textContent.includes('zebrafish')", 15_000);
+    const options = await s.h.evaluate("[...document.getElementById('live-term').options].map(o => o.textContent)");
+    if (!options.includes('zebrafish') || options.includes('father')) throw new Error(`the editor's term list: ${options.join(', ')}`);
+    // B: the question already asked was made before the edit, so it says so; after one Step the question is built from the edited memory.
+    const note = await s.h.text('#next-question-note');
+    if (!/None of your edits is in this question yet/.test(note)) throw new Error(`note before Step: ${note}`);
+    await s.h.click('#step');
+    await s.h.waitFor('step 7', "document.getElementById('status')?.textContent.includes('ready, step 7')");
+    await s.h.waitFor('the question carries the edit', "document.querySelectorAll('#next-question-text mark[data-edited-word]').length === 1", 15_000);
+    const marked = await s.h.evaluate("document.querySelector('#next-question-text mark[data-edited-word]').textContent");
+    if (marked !== '◆zebrafish') throw new Error(`marked word: ${marked}`);
+    const note2 = await s.h.text('#next-question-note');
+    if (!note2.includes('It uses your edit (zebrafish).')) throw new Error(`note after Step: ${note2}`);
+    // Pressing Step again: no recorded answer for that question. In plain words, with the fingerprint folded.
+    await s.h.click('#step');
+    await s.h.waitFor('the plain message', "!!document.querySelector('#run-panel [data-plain-error=\"live-required\"]') || !!document.querySelector('#error [data-plain-error=\"live-required\"]')", 30_000);
+    const msg = await s.h.evaluate("(() => { const el = document.querySelector('[data-plain-error=\"live-required\"]'); const c = el.cloneNode(true); c.querySelectorAll('details').forEach(d => d.remove()); return c.textContent.trim(); })()");
+    if (msg !== 'This question uses your edit («zebrafish»); there is no recorded answer for it, which shows that the agent changed. Turn on Live LLM so the AI answers it.') throw new Error(`plain message: ${msg}`);
+    if (/LiveRequired|[0-9a-f]{16,}/.test(msg)) throw new Error(`the raw error shows outside the detail: ${msg}`);
+    const folded = await s.h.evaluate("(() => { const d = document.querySelector('[data-plain-error=\"live-required\"] details'); return d ? { open: d.open, text: d.textContent } : null; })()");
+    if (!folded || folded.open || !/request fingerprint \(SHA-256\) [0-9a-f]{16,}/.test(folded.text)) throw new Error(`folded detail: ${JSON.stringify(folded)}`);
+    // The same message in Spanish, and back to English unchanged.
+    await s.h.click('#lang-es');
+    await s.h.waitFor('Spanish plain message', "[...document.querySelectorAll('[data-plain-error]')].some(e => e.textContent.includes('Esta pregunta usa tu edición («zebrafish»); no hay respuesta grabada para ella, lo que muestra que el agente cambió. Activa el LLM en vivo para que la IA la responda.'))", 10_000);
+    await s.h.click('#lang-en');
+    await s.h.waitFor('English again', "document.documentElement.lang === 'en'", 10_000);
+    await s.close();
+    return `renamed father to zebrafish at step 6: the table and the editor show it; after one Step the question marks "${marked}"; the next Step stops with the plain message (fingerprint folded), in both languages`;
+  });
   // ---- A module that comes inside an image (spec 2, Phase B, Requirements 21, 22 and 23.2) ----
   // The page under test bundles the frozen agent plus a custom section: the same code under another SHA-256, so an image of
   // the frozen agent is "foreign" to it. Three pieces of scaffolding are injected; none is shown as a result:

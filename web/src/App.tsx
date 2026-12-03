@@ -18,6 +18,7 @@ import { AutosaveBar } from './ui/AutosavePanel.js';
 import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel, type SavedImage } from './ui/ImagePanel.js';
 import { Inspector } from './ui/Inspector.js';
+import { PlainError } from './ui/PlainError.js';
 import { ModuleConsent } from './ui/ModuleConsent.js';
 import { Notifier } from './ui/Notifier.js';
 import { Notice, Panel } from './ui/Panel.js';
@@ -254,6 +255,8 @@ export default function App() {
   const shownInspect = inspect && inspect.branch === branchId && inspect.step === step ? inspect : null;
   const shownHeatmap = heatmap && heatmap.branch === branchId && heatmap.step === step ? heatmap : null;
   const shownFork = forked ? forkSummary : null;
+  // The branch that has a question waiting without an answer, for the plain LiveRequired message.
+  const blockedBranch = state?.branches.find(b => b.status === 'blocked' && b.pending) ?? null;
   const busyAction = busy !== null;
   const main = state?.branches[0];
 
@@ -420,7 +423,7 @@ export default function App() {
         {error && (
           <Notice tone="error" id="error">
             <div className="flex items-start justify-between gap-3">
-              <span><strong>{error.name}</strong>: {runtimeText(lang, error.message)}</span>
+              {error.name === 'LiveRequired' && blockedBranch ? <span><PlainError error={error} pending={blockedBranch.pending} edits={blockedBranch.edits} /></span> : <span><strong>{error.name}</strong>: {runtimeText(lang, error.message)}</span>}
               <button type="button" className="text-xs underline" onClick={clearError}>{c.dismiss}</button>
             </div>
           </Notice>
@@ -474,7 +477,7 @@ export default function App() {
                     </span>
                   </div>
                   {branch.error && branch.status !== 'crashed' && (
-                    <div className="mb-3"><Notice tone="error">{branch.error.name}: {branch.error.message}</Notice></div>
+                    <div className="mb-3"><Notice tone="error"><PlainError error={branch.error} pending={branch.pending} edits={branch.edits} /></Notice></div>
                   )}
                   <Timeline
                     branch={branch}
@@ -531,6 +534,7 @@ export default function App() {
                     chunkCount={state.chunkCount}
                     recorded={state.mode === 'recorded'}
                     edits={branch.edits}
+                    pendingPrompt={branch.pending?.prompt ?? null}
                     liveEditReason={state.liveEdit.available ? null : state.liveEdit.reason}
                     // Not a busy-gated call: the edit may be made while the run is going;
                     // the Worker writes it at the next safepoint.

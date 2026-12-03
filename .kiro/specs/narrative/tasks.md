@@ -10,7 +10,7 @@ One commit per task, no push, no merge. After each task: `tsc`, `eslint`, `npm t
 - [x] N4. Memory panel: legend and "no earlier step" after a resume (Req 28). Failing test first
 - [x] N5. Autosave strip after Resume (Req 29). Failing test first
 - [x] N6. Fork in plain words, strategies checked against the guest (Req 30)
-- [ ] N7. Live edit: browser check of the refresh, next question with highlights, plain LiveRequired, which edits matter (Req 31)
+- [x] N7. Live edit: browser check of the refresh, next question with highlights, plain LiveRequired, which edits matter (Req 31)
 - [ ] N8. Search the memory over time (Req 32)
 
 ## P2 (target Dec 3, 23:00)

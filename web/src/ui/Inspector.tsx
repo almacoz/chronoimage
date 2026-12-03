@@ -5,6 +5,7 @@ import { bytes, int, ms, NA, usd } from './format.js';
 import { Help } from './Help.js';
 import { runtimeText, useLang } from './i18n.js';
 import { LiveEditor } from './LiveEditor.js';
+import { NextQuestion } from './NextQuestion.js';
 import { Stat } from './Panel.js';
 import type { UiError } from './useRuntime.js';
 
@@ -102,8 +103,10 @@ const COPY = { en, es };
  * At a branch's latest step it also edits the live instance (LiveEditor).
  * Branch B's config is edited in the Fork panel.
  */
-export function Inspector({ view, chunkSize, chunkCount, recorded, edits, liveEditReason, onEditTerm }: {
+export function Inspector({ view, chunkSize, chunkCount, recorded, edits, pendingPrompt, liveEditReason, onEditTerm }: {
   view: InspectView | null;
+  /** The branch's pending question (its prompt) at its latest step, or null when it has none. */
+  pendingPrompt: string | null;
   chunkSize: number;
   chunkCount: number;
   recorded: boolean;
@@ -155,6 +158,7 @@ export function Inspector({ view, chunkSize, chunkCount, recorded, edits, liveEd
             </tbody>
           </table>
           <p className="mt-2 text-xs text-faint">{c.topNote(c.rank[rankLabel], view.liveConfig !== null, view.terms !== null)}</p>
+          {view.live && <NextQuestion prompt={pendingPrompt} edits={edits} />}
           {view.live && view.terms ? (
             <LiveEditor terms={view.terms} strategy={effective.strategy} recorded={recorded} edits={edits} onApply={onEditTerm} />
           ) : (
