@@ -435,6 +435,11 @@ try {
     await h.waitFor('effect panel after B stops', "!!document.getElementById('fork-effect') && !!document.getElementById('fork-stopped')", 120_000);
     const edit = await h.text('#fork-edit');
     if (!edit.includes(`score of "${term}"`)) throw new Error(`effect edit: ${edit}`);
+    // The same stop opens the dialog on branch B (spec 3, N7-B): it names the score edit, and there is no red banner on the branch's column.
+    const bDialog = JSON.parse(await h.evaluate("JSON.stringify(document.getElementById('edit-dialog') ? { open: document.getElementById('edit-dialog').open, edit: document.getElementById('edit-dialog-edit').textContent, branch: document.getElementById('edit-dialog-branch')?.textContent ?? null, alerts: document.querySelectorAll('[role=\"alert\"]').length } : null)"));
+    if (!bDialog || !bDialog.open || !new RegExp(`^You changed the score of «${term}» from [\\d,]+ to 1,000,000,000 in the agent's memory, at step 6\\.$`).test(bDialog.edit) || bDialog.branch !== 'Branch B' || bDialog.alerts !== 0) throw new Error(`the dialog on branch B: ${JSON.stringify(bDialog)}`);
+    await h.evaluate("document.getElementById('edit-dialog-close').click()");
+    await h.waitFor('dialog closed', "!document.getElementById('edit-dialog')", 10_000);
     const stopped = (await h.text('#fork-stopped')).trim();
     // N7-B: not "LiveRequired: ... <hash>" but plain words, with the fingerprint in a folded detail.
     if (!stopped.includes('there is no recorded answer') && !stopped.includes('There is no recorded answer')) throw new Error(`B stopped (plain): ${stopped}`);
@@ -866,7 +871,7 @@ try {
   });
 
   // ---- Spec 3, N7: a name edit on the main run, followed through the Inspector, the question and the plain error ----
-  await step('live edit of a name (father to zebrafish): the table and the editor show it, the next question carries it, and the run stops with a plain message', async () => {
+  await step('live edit of a name (father to zebrafish): the table and the editor show it, the next question carries it, and the run stops with one dialog', async () => {
     const s = await openFresh('name-edit');
     await stepTo(s.h, 6);
     await s.h.evaluate("document.querySelector('#inspector-panel > details').open = true");
@@ -901,21 +906,107 @@ try {
     if (marked !== '◆zebrafish') throw new Error(`marked word: ${marked}`);
     const note2 = await s.h.text('#next-question-note');
     if (!note2.includes('It uses your edit (zebrafish).')) throw new Error(`note after Step: ${note2}`);
-    // Pressing Step again: no recorded answer for that question. In plain words, with the fingerprint folded.
+    // Pressing Step again: the question has no recorded answer. ONE dialog explains it (spec 3, N7-B), made of the run's own values.
     await s.h.click('#step');
-    await s.h.waitFor('the plain message', "!!document.querySelector('#run-panel [data-plain-error=\"live-required\"]') || !!document.querySelector('#error [data-plain-error=\"live-required\"]')", 30_000);
-    const msg = await s.h.evaluate("(() => { const el = document.querySelector('[data-plain-error=\"live-required\"]'); const c = el.cloneNode(true); c.querySelectorAll('details').forEach(d => d.remove()); return c.textContent.trim(); })()");
-    if (msg !== 'This question uses your edit («zebrafish»); there is no recorded answer for it, which shows that the agent changed. Turn on Live LLM so the AI answers it.') throw new Error(`plain message: ${msg}`);
-    if (/LiveRequired|[0-9a-f]{16,}/.test(msg)) throw new Error(`the raw error shows outside the detail: ${msg}`);
-    const folded = await s.h.evaluate("(() => { const d = document.querySelector('[data-plain-error=\"live-required\"] details'); return d ? { open: d.open, text: d.textContent } : null; })()");
-    if (!folded || folded.open || !/request fingerprint \(SHA-256\) [0-9a-f]{16,}/.test(folded.text)) throw new Error(`folded detail: ${JSON.stringify(folded)}`);
-    // The same message in Spanish, and back to English unchanged.
+    await s.h.waitFor('the edit dialog', "document.querySelectorAll('dialog#edit-dialog').length === 1 && document.getElementById('edit-dialog').open", 30_000);
+    const dlg = JSON.parse(await s.h.evaluate(`JSON.stringify({
+      dialogs: document.querySelectorAll('dialog').length,
+      modal: document.getElementById('edit-dialog').matches(':modal'),
+      labelled: document.getElementById('edit-dialog').getAttribute('aria-labelledby'),
+      focusInside: document.getElementById('edit-dialog').contains(document.activeElement),
+      focused: document.activeElement?.id ?? null,
+      title: document.getElementById('edit-dialog-title').textContent,
+      edit: document.getElementById('edit-dialog-edit').textContent,
+      read: document.getElementById('edit-dialog-read').textContent,
+      question: document.getElementById('edit-dialog-question').textContent,
+      marked: [...document.querySelectorAll('#edit-dialog-question mark')].map(m => m.textContent),
+      stopped: document.getElementById('edit-dialog-stopped').textContent,
+      liveDisabled: document.getElementById('edit-dialog-live').disabled,
+      liveNote: document.getElementById('edit-dialog-live-note').textContent,
+      detailOpen: document.querySelector('#edit-dialog-detail').open,
+      detail: document.querySelector('#edit-dialog-detail').textContent,
+      redBanners: document.querySelectorAll('[role="alert"]').length,
+      plainErrors: document.querySelectorAll('[data-plain-error]').length,
+      status: document.getElementById('status').textContent,
+    })`));
+    if (dlg.dialogs !== 1) throw new Error(`expected one dialog, found ${dlg.dialogs}`);
+    if (!dlg.modal || dlg.labelled !== 'edit-dialog-title' || !dlg.focusInside) throw new Error(`dialog accessibility: ${JSON.stringify({ modal: dlg.modal, labelled: dlg.labelled, focusInside: dlg.focusInside })}`);
+    if (dlg.title !== "Your edit changed the agent's question") throw new Error(`title: ${dlg.title}`);
+    // The values are the run's: the rename, the step of the edit (6), the step at which the question was written (7), the number of words.
+    if (dlg.edit !== "You renamed «father» → «zebrafish» in the agent's memory, at step 6.") throw new Error(`edit line: ${dlg.edit}`);
+    if (dlg.read !== "At step 7, the agent read its own table, chose its 10 words and wrote the question for the AI including «zebrafish»:") throw new Error(`read line: ${dlg.read}`);
+    if (!/^Segment analysis\. Key terms: .*◆zebrafish.*\. Describe theme in max 25 words\.$/.test(dlg.question) || dlg.marked.join() !== '◆zebrafish') throw new Error(`question: ${dlg.question} / ${dlg.marked}`);
+    if (dlg.stopped !== 'You are in Recorded mode and there is no recorded answer for this question, so the agent stopped. That shows the edit changed what the agent thinks.') throw new Error(`stopped: ${dlg.stopped}`);
+    // Without a key (no proxy here) the Live button says why, with the real reason; the cost note is not shown in its place.
+    if (!dlg.liveDisabled || !/^Not available: Live proxy unavailable \(HTTP \d+\)$/.test(dlg.liveNote)) throw new Error(`Live button: ${dlg.liveDisabled} / ${dlg.liveNote}`);
+    if (dlg.detailOpen || !/LiveRequired: question fingerprint \(SHA-256\) [0-9a-f]{16,}/.test(dlg.detail)) throw new Error(`technical detail: ${dlg.detailOpen} / ${dlg.detail}`);
+    // The page behind it is inert while it is open: the browser's modal dialog keeps the focus inside, so a real click at the Step button's
+    // position lands on the dialog's backdrop, not on the button (checked with the element at that point, not with a key press).
+    const behind = await s.h.evaluate("(() => { const r = document.getElementById('step').getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { reachesStep: hit === document.getElementById('step') || document.getElementById('step').contains(hit), hit: hit?.id || hit?.tagName }; })()");
+    if (behind.reachesStep) throw new Error(`the page behind the dialog is reachable: ${JSON.stringify(behind)}`);
+    // No red banner anywhere, and no second plain message: the dialog is the only explanation.
+    if (dlg.redBanners !== 0 || dlg.plainErrors !== 0) throw new Error(`duplicate banners: alerts ${dlg.redBanners}, plain errors ${dlg.plainErrors}`);
+    // Spanish, with the same values; back to English identical.
     await s.h.click('#lang-es');
-    await s.h.waitFor('Spanish plain message', "[...document.querySelectorAll('[data-plain-error]')].some(e => e.textContent.includes('Esta pregunta usa tu edición («zebrafish»); no hay respuesta grabada para ella, lo que muestra que el agente cambió. Activa el LLM en vivo para que la IA la responda.'))", 10_000);
+    await s.h.waitFor('Spanish dialog', "document.getElementById('edit-dialog-title')?.textContent === 'Tu edición cambió la pregunta del agente'", 10_000);
+    const es = JSON.parse(await s.h.evaluate("JSON.stringify({ edit: document.getElementById('edit-dialog-edit').textContent, read: document.getElementById('edit-dialog-read').textContent, stopped: document.getElementById('edit-dialog-stopped').textContent, note: document.getElementById('edit-dialog-live-note').textContent, ask: document.getElementById('edit-dialog-live').textContent, close: document.getElementById('edit-dialog-close').textContent })"));
+    if (es.edit !== 'Renombraste «father» → «zebrafish» en la memoria del agente, en el paso 6.') throw new Error(`Spanish edit line: ${es.edit}`);
+    if (es.read !== 'En el paso 7, el agente leyó su propia tabla, eligió sus 10 palabras y escribió la pregunta para la IA incluyendo «zebrafish»:') throw new Error(`Spanish read line: ${es.read}`);
+    if (!es.stopped.startsWith('Estás en modo Grabado y no hay respuesta grabada para esta pregunta') || es.ask !== 'Preguntarle a la IA en vivo' || es.close !== 'Cerrar' || !es.note.startsWith('No disponible: ')) throw new Error(`Spanish dialog: ${JSON.stringify(es)}`);
     await s.h.click('#lang-en');
-    await s.h.waitFor('English again', "document.documentElement.lang === 'en'", 10_000);
+    await s.h.waitFor('English again', "document.getElementById('edit-dialog-title')?.textContent === \"Your edit changed the agent's question\"", 10_000);
+    // Close: the dialog goes, the branch stays stopped (as before), there is still no red banner, and the reason can be reopened.
+    await s.h.evaluate("document.getElementById('edit-dialog-close').click()");
+    await s.h.waitFor('dialog closed', "!document.getElementById('edit-dialog')", 10_000);
+    const after = JSON.parse(await s.h.evaluate("JSON.stringify({ status: document.getElementById('status').textContent, alerts: document.querySelectorAll('[role=\"alert\"]').length, note: document.getElementById('edit-stop-note')?.textContent ?? null })"));
+    if (!/blocked|stopped|step 7/.test(after.status) || after.alerts !== 0 || !/This branch is stopped by your edit\. Why\?/.test(after.note ?? '')) throw new Error(`after Close: ${JSON.stringify(after)}`);
+    // It does not open again by itself for the same stop (a re-render must not bring it back)...
+    await sleep(700);
+    if (await s.h.evaluate("!!document.getElementById('edit-dialog')")) throw new Error('the dialog came back for the same stop');
+    // ...and "Why?" opens the same one again (still one dialog).
+    await s.h.evaluate("document.getElementById('edit-stop-why').click()");
+    await s.h.waitFor('dialog again', "document.querySelectorAll('dialog#edit-dialog').length === 1 && document.getElementById('edit-dialog').open", 10_000);
+    await s.h.evaluate("document.getElementById('edit-dialog-close').click()");
+    await s.h.waitFor('closed again', "!document.getElementById('edit-dialog')", 10_000);
     await s.close();
-    return `renamed father to zebrafish at step 6: the table and the editor show it; after one Step the question marks "${marked}"; the next Step stops with the plain message (fingerprint folded), in both languages`;
+    return `renamed father to zebrafish at step 6: the table and the editor show it; after one Step the question marks "${marked}"; the next Step stops with ONE dialog (values from the run, no red banner, Live explained by the real reason), in both languages; Close leaves the branch stopped`;
+  });
+  // ---- Spec 3, N7-B: the dialog's "Ask the AI live" button, against a test proxy in the Worker ----
+  await step('the edit dialog\'s "Ask the AI live" turns Live on and continues from the stopped question (test proxy)', async () => {
+    // TEST DATA ONLY: a fake /api/llm inside the Worker that says it is live and answers every question with a fixed sentence.
+    // It stands in for a provider; nothing it says is a result of the app.
+    const fakeProxy = `(() => {
+      const realFetch = self.fetch.bind(self);
+      const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      self.fetch = async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, self.location.href);
+        if (url.pathname === '/api/llm') {
+          if (((init && init.method) || 'GET') === 'GET') return json({ live: true });
+          return json({ text: 'test answer', model: 'test-model', provider: null, finishReason: 'stop', usage: null, cost: null, reasoningTokens: null });
+        }
+        return realFetch(input, init);
+      };
+    })();`;
+    const s = await openFresh('ask-live', fakeProxy);
+    await stepTo(s.h, 6);
+    await s.h.evaluate("document.querySelector('#inspector-panel > details').open = true");
+    await s.h.waitFor('live editor', "!!document.getElementById('live-editor')");
+    await s.h.evaluate(`(() => { const sel = document.getElementById('live-term'); const o = [...sel.options].find(x => x.textContent === 'father'); sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); const el = document.getElementById('live-name'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'zebrafish'); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await s.h.click('#live-apply');
+    await s.h.waitFor('edited', "document.getElementById('live-edits')?.textContent.includes('zebrafish')");
+    await s.h.click('#step');
+    await s.h.waitFor('step 7', "document.getElementById('status')?.textContent.includes('ready, step 7')");
+    await s.h.click('#step');
+    await s.h.waitFor('the dialog', "!!document.getElementById('edit-dialog')?.open", 30_000);
+    // Live is available here: the button is enabled and the note says what it costs.
+    const before = JSON.parse(await s.h.evaluate("JSON.stringify({ disabled: document.getElementById('edit-dialog-live').disabled, note: document.getElementById('edit-dialog-live-note').textContent, live: document.getElementById('live-toggle').checked })"));
+    if (before.disabled || before.note !== 'Sends this question to the model provider and spends credit.' || before.live) throw new Error(`before asking: ${JSON.stringify(before)}`);
+    await s.h.evaluate("document.getElementById('edit-dialog-live').click()");
+    await s.h.waitFor('Live on and the run continued', "document.getElementById('live-toggle').checked === true && /ready, step 8/.test(document.getElementById('status').textContent) && !document.getElementById('edit-dialog')", 30_000);
+    const after = JSON.parse(await s.h.evaluate("JSON.stringify({ status: document.getElementById('status').textContent, alerts: document.querySelectorAll('[role=\"alert\"]').length, transcript: [...document.querySelectorAll('#transcript li')].some(li => /answer \\d+ live/.test(li.textContent)) })"));
+    if (after.alerts !== 0 || !after.transcript) throw new Error(`after asking: ${JSON.stringify(after)}`);
+    await s.close();
+    return `with a test proxy the button turned Live on and the branch went from the stopped step 7 to step 8 with a live answer; no dialog, no red banner left`;
   });
   // ---- Spec 3, N8: search one word through every snapshot (read-only) ----
   await step('search the memory over time: "felix" step by step, and "father" after renaming it (the search follows the row)', async () => {

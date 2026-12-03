@@ -7,6 +7,7 @@ import { Help } from './Help.js';
 import { useCopy } from './i18n.js';
 import { Button, Notice } from './Panel.js';
 import { PlainError } from './PlainError.js';
+import { editDialogFor } from './editDialogData.js';
 
 const mono = (text: string) => <span className="font-mono">{text}</span>;
 
@@ -182,7 +183,8 @@ function ModifiedBadge() {
   return <span className="ci-tone ci-tone-warn ml-2 rounded-sm border border-warn-500/60 bg-warn-950/40 px-1.5 py-0.5 text-[11px] font-semibold text-warn-200" data-modified>{c.modified}</span>;
 }
 
-function BranchColumn({ branch, summary, other, forkStep, modified }: {
+function BranchColumn({ branch, summary, other, forkStep, modified, mode }: {
+  mode: AppState['mode'];
   branch: BranchView;
   summary: ForkSummary['branches'][number] | null;
   other: ForkSummary['branches'][number] | null;
@@ -190,6 +192,8 @@ function BranchColumn({ branch, summary, other, forkStep, modified }: {
   modified: boolean;
 }) {
   const c = useCopy(COPY);
+  // The stop that the edit dialog already tells (spec 3, N7-B): no second red banner for it.
+  const editStop = editDialogFor([branch], mode) !== null;
   const prompts = new Map(branch.records.filter(r => r.requested).map(r => [r.requested!.seq, r.requested!.prompt]));
   const after = branch.records.filter(r => r.step > forkStep);
   const name = c.name[branch.id];
@@ -205,7 +209,7 @@ function BranchColumn({ branch, summary, other, forkStep, modified }: {
         </h3>
         <span className="shrink-0 font-mono text-xs text-muted">{c.position(branch.status === 'done', branch.step)} · {c.status(branch.status)} · {c.label(branch.run.label)}</span>
       </div>
-      {branch.error && <Notice tone="error"><PlainError error={branch.error} pending={branch.pending} edits={branch.edits} /></Notice>}
+      {branch.error && !(branch.error.name === 'LiveRequired' && editStop) && <Notice tone="error"><PlainError error={branch.error} pending={branch.pending} edits={branch.edits} /></Notice>}
       {summary && (
         <>
           <div className="mb-1 text-xs text-faint">{c.topAt(branch.status === 'done', summary.step, c.ranks[branch.strategy])}</div>
@@ -453,6 +457,7 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
                 branch={b}
                 forkStep={state.forkStep ?? forkStep}
                 modified={forkedModified}
+                mode={state.mode}
                 summary={summary?.branches.find(s => s.id === b.id) ?? null}
                 other={summary?.branches.find(s => s.id === branches[1 - i].id) ?? null}
               />

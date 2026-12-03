@@ -19,6 +19,8 @@ import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel, type SavedImage } from './ui/ImagePanel.js';
 import { Inspector } from './ui/Inspector.js';
 import { PlainError } from './ui/PlainError.js';
+import { EditDialog } from './ui/EditDialog.js';
+import { editDialogFor } from './ui/editDialogData.js';
 import { ModuleConsent } from './ui/ModuleConsent.js';
 import { Notifier } from './ui/Notifier.js';
 import { Notice, Panel } from './ui/Panel.js';
@@ -50,6 +52,7 @@ const en = {
     },
     save: { title: 'Hand the image to someone else', detail: (n: number) => `Save the run at step ${n} as a .chrono file (a verifiable copy, not signed) and open it in another window: can another person see exactly what you saw?` },
   },
+  editStop: { note: 'This branch is stopped by your edit.', why: 'Why?' },
   drop: 'Drop a .chrono image to resume it',
   dismiss: 'dismiss',
   guided: { title: 'Guided demo', subtitle: 'The story in order. Every button performs the real operation; nothing is replayed from a video.' },
@@ -105,6 +108,7 @@ const es: typeof en = {
     },
     save: { title: 'Entregar la imagen a otra persona', detail: (n: number) => `Guarda la ejecución en el paso ${n} como archivo .chrono (una copia verificable, no firmada) y ábrelo en otra ventana: ¿otra persona puede ver exactamente lo que viste?` },
   },
+  editStop: { note: 'Esta rama está detenida por tu edición.', why: '¿Por qué?' },
   drop: 'Suelta una imagen .chrono para reanudarla',
   dismiss: 'cerrar',
   guided: { title: 'Demo guiada', subtitle: 'La historia en orden. Cada botón hace la operación real; nada se reproduce desde un video.' },
@@ -257,6 +261,10 @@ export default function App() {
   const shownFork = forked ? forkSummary : null;
   // The branch that has a question waiting without an answer, for the plain LiveRequired message.
   const blockedBranch = state?.branches.find(b => b.status === 'blocked' && b.pending) ?? null;
+  // One dialog for a stop caused by the user's own edit. Closing it leaves the branch stopped; it does not open again for the same stop.
+  const [closedStop, setClosedStop] = useState<string | null>(null);
+  const stopDialog = state ? editDialogFor(state.branches, state.mode) : null;
+  const openDialog = stopDialog && stopDialog.key !== closedStop ? stopDialog : null;
   const busyAction = busy !== null;
   const main = state?.branches[0];
 
@@ -420,7 +428,26 @@ export default function App() {
       )}
 
       <main className="mx-auto max-w-[1500px] space-y-6 px-6 py-6">
-        {error && (
+        {openDialog && state && (
+          <EditDialog
+            key={openDialog.key}
+            data={openDialog}
+            branchName={openDialog.branchId === 'main' ? null : c.branch[openDialog.branchId]}
+            liveAvailable={state.liveAvailable}
+            liveReason={state.liveUnavailableReason}
+            busy={busyAction}
+            onClose={() => setClosedStop(openDialog.key)}
+            onAskLive={() => {
+              const id = openDialog.branchId;
+              setClosedStop(openDialog.key);
+              void call('Asking the AI', async api => {
+                await api.setLive(true);
+                await (id === 'main' ? api.advance() : api.advanceBranches());
+              });
+            }}
+          />
+        )}
+        {error && !(error.name === 'LiveRequired' && stopDialog) && (
           <Notice tone="error" id="error">
             <div className="flex items-start justify-between gap-3">
               {error.name === 'LiveRequired' && blockedBranch ? <span><PlainError error={error} pending={blockedBranch.pending} edits={blockedBranch.edits} /></span> : <span><strong>{error.name}</strong>: {runtimeText(lang, error.message)}</span>}
@@ -476,7 +503,13 @@ export default function App() {
                       {busy ? `${c.busy(busy)}…` : c.run.line(c.branch[branch.id], c.status(branch.status), branch.status === 'done', branch.step, TOTAL_STEPS)}
                     </span>
                   </div>
-                  {branch.error && branch.status !== 'crashed' && (
+                  {stopDialog && !openDialog && stopDialog.branchId === branch.id && (
+                    <p id="edit-stop-note" className="mb-3 text-sm text-muted">
+                      {c.editStop.note}{' '}
+                      <button type="button" id="edit-stop-why" className="text-accent-300 underline" onClick={() => setClosedStop(null)}>{c.editStop.why}</button>
+                    </p>
+                  )}
+                  {branch.error && branch.status !== 'crashed' && stopDialog?.branchId !== branch.id && (
                     <div className="mb-3"><Notice tone="error"><PlainError error={branch.error} pending={branch.pending} edits={branch.edits} /></Notice></div>
                   )}
                   <Timeline

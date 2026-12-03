@@ -35,7 +35,7 @@ export function NextQuestion({ prompt, edits }: { prompt: string | null; edits: 
             {q.words.map((w, i) => (
               <span key={i}>
                 {i > 0 && ', '}
-                {w.edited ? <mark data-edited-word className="ci-mark-edit rounded-sm bg-accent-900/60 px-0.5 font-semibold text-strong underline decoration-2 underline-offset-2">◆{w.text}</mark> : w.text}
+                {w.edited ? <mark data-edited-word className="ci-mark-edit rounded-sm bg-accent-600 px-1 font-semibold text-on-fill underline decoration-2 underline-offset-2">◆{w.text}</mark> : w.text}
               </span>
             ))}
             {q.after}
