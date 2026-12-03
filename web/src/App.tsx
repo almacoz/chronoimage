@@ -427,7 +427,7 @@ export default function App() {
                       state={state}
                       busy={busyAction}
                       onProceed={() => void call('Restoring', api => api.resumeFromSnapshot())}
-                      onInspect={() => { setSelectedBranch('main'); setSelectedStep(state.crash!.step); void reveal('inspector-panel'); }}
+                      onInspect={() => { setSelectedBranch('main'); setSelectedStep(state.crash!.step); void reveal('inspector-panel', 5000, false); }}
                       onAbandon={() => void newRun(state.workFactor)}
                     />
                     <RecoveryRace
@@ -453,7 +453,7 @@ export default function App() {
                 onEdit={next => { setEditStrategy(next.strategy); setEditWorkFactor(next.workFactor); }}
                 coverage={shownCoverage}
                 onFork={() => void call('Forking', forkWithEdit).then(ok => { if (ok) afterFork(); })}
-                onRun={() => void runLoop('Running both branches', api => api.advanceBranches(), branchesStopped).then(() => reveal('fork-effect'))}
+                onRun={() => void runLoop('Running both branches', api => api.advanceBranches(), branchesStopped).then(() => reveal('fork-effect', 5000, false))}
               />
             </Panel>
 

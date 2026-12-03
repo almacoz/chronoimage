@@ -9,7 +9,7 @@ import { Notice } from './Panel.js';
 import { ThemeToggle } from './ThemeToggle.js';
 
 const en = {
-  tagline: 'A WebAssembly agent whose whole memory is snapshotted after every step.',
+  tagline: "A WebAssembly agent whose whole memory is snapshotted after every step: Smalltalk's image idea, brought back. Smalltalk saved the whole running system in one file and resumed it later; today's compiled-file tooling gave that up, so a stopped program loses its state.",
   labelTitle: 'Live only if every LLM answer in this run came from the provider; otherwise Recorded.',
   live: 'LIVE',
   recorded: 'RECORDED',
@@ -23,7 +23,7 @@ const en = {
   liveOff: (reason: string): ReactNode => `Live is off: ${reason}. Recorded mode needs no network.`,
 };
 const es: typeof en = {
-  tagline: 'Un agente WebAssembly cuya memoria completa se guarda en un snapshot después de cada paso.',
+  tagline: 'Un agente WebAssembly cuya memoria completa se guarda en un snapshot después de cada paso: la idea de la imagen de Smalltalk, recuperada. Smalltalk guardaba todo el sistema en ejecución en un solo archivo y lo reanudaba después; las herramientas actuales, basadas en archivos compilados, perdieron eso, y un programa detenido pierde su estado.',
   labelTitle: 'En vivo solo si todas las respuestas del LLM de esta ejecución vinieron del proveedor; si no, Grabado.',
   live: 'EN VIVO',
   recorded: 'GRABADO',

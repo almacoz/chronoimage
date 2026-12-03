@@ -86,7 +86,7 @@
   background: #09090b;
   --chrono-flash: #f5f3ff;
   --chrono-flash-glow: rgba(196, 181, 253, 0.9);
-  --chrono-emphasis: #a78bfa;
+  --chrono-emphasis: #ef4444;
 }
 
 body {
@@ -108,15 +108,18 @@ main [id] {
   scroll-margin-top: 5.5rem;
 }
 
-/* The guided demo outlines the panel where a result appeared (reveal.ts). */
+/* The guided demo outlines the panel where a result appeared (reveal.ts).
+ * Red, thick and held for most of the animation so it is hard to miss; the
+ * dashed style keeps it from relying on color alone. Duration matches
+ * EMPHASIS_MS in reveal.ts. */
 @keyframes chrono-emphasis {
-  from { outline-color: var(--chrono-emphasis); }
-  to { outline-color: transparent; }
+  0%, 70% { outline-color: var(--chrono-emphasis); }
+  100% { outline-color: transparent; }
 }
 .ci-emphasis {
-  outline: 3px solid transparent;
-  outline-offset: 4px;
-  animation: chrono-emphasis 2.4s ease-out;
+  outline: 4px dashed transparent;
+  outline-offset: 5px;
+  animation: chrono-emphasis 3.6s ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
   .ci-emphasis { animation: none; outline-color: var(--chrono-emphasis); }
@@ -146,7 +149,7 @@ main [id] {
   --radius-bar: 0;
   --chrono-flash: #000;
   --chrono-flash-glow: transparent;
-  --chrono-emphasis: #000;
+  --chrono-emphasis: #dc2626; /* the one red accent in this 1-bit theme: the demo's "look here" frame */
 
   /* Surfaces */
   --color-canvas: #fff;
@@ -328,10 +331,11 @@ main [id] {
   outline: 1px solid #000;
 }
 
-/* Emphasis: a dashed frame instead of a fading glow */
+/* Emphasis: a thick dashed red frame, held while the class is on (reveal.ts) */
 [data-theme='smalltalk'] .ci-emphasis {
   animation: none;
-  outline: 3px dashed #000;
+  outline: 4px dashed var(--chrono-emphasis);
+  outline-offset: 5px;
 }
 
 /* Help buttons and tooltips: framed, square, hard shadow */
