@@ -11,6 +11,7 @@ const en = {
   unchanged: 'same as the previous step',
   empty: 'empty (zeros)',
   data: 'with data',
+  edited: 'changed by your edit',
   noPrevious: 'First copy of this session: there is no earlier step to compare. Cells with data are painted; the rest are empty (zeros).',
   aria: (count: number, changed: number, step: number, diverged: number | null) =>
     `${count} chunks; ${changed} changed in step ${step}${diverged !== null ? `; ${diverged} differ between branches` : ''}`,
@@ -27,6 +28,7 @@ const es: typeof en = {
   unchanged: 'igual que el paso anterior',
   empty: 'vacío (ceros)',
   data: 'con datos',
+  edited: 'cambiado por tu edición',
   noPrevious: 'Primera copia de esta sesión: no hay paso anterior para comparar. Se pintan las celdas con datos; el resto está vacío (ceros).',
   aria: (count: number, changed: number, step: number, diverged: number | null) =>
     `${count} chunks; ${changed} cambiaron en el paso ${step}${diverged !== null ? `; ${diverged} difieren entre ramas` : ''}`,
@@ -45,6 +47,7 @@ const CELL_STYLE: Record<CellKind, string> = {
   'diverged-changed': 'ci-cell ci-cell-diverged-changed bg-cell-diverged-changed',
   empty: 'ci-cell ci-cell-empty bg-cell-empty',
   data: 'ci-cell ci-cell-unchanged bg-cell-unchanged',
+  edited: 'ci-cell ci-cell-edited bg-cell-edited',
 };
 
 /** One cell per 4 KiB chunk (Requirement 6.1), from snapshot manifests (6.3). */
@@ -52,7 +55,7 @@ export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSi
   const c = useCopy(COPY);
   if (!view) return <p className="text-sm text-faint">{c.none}</p>;
   const diverged = view.comparison?.diverged ?? null;
-  const cells = classifyCells({ chunkCount: view.chunkCount, changed: view.changed, diverged, filled: view.filled, previous: view.previous });
+  const cells = classifyCells({ chunkCount: view.chunkCount, changed: view.changed, diverged, filled: view.filled, previous: view.previous, edited: view.edited });
   const counts = countKinds(cells);
   const { columns } = gridShape(view.chunkCount);
   const legend: Array<[CellKind, string, number]> = diverged
@@ -71,6 +74,7 @@ export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSi
           ['data', c.data, counts.data],
           ['empty', c.empty, counts.empty],
         ];
+  if (counts.edited > 0) legend.push(['edited', c.edited, counts.edited]);
   return (
     <div id="heatmap">
       <div

@@ -71,6 +71,7 @@
   --color-cell-unchanged: var(--color-zinc-600);   /* has data, same as the previous step */
   --color-cell-empty: var(--color-zinc-900);       /* all zeros */
   --color-cell-changed: var(--color-violet-400);
+  --color-cell-edited: var(--color-rose-500);      /* changed by a live edit */
   --color-cell-shared: var(--color-zinc-700);
   --color-cell-diverged: var(--color-amber-600);
   --color-cell-diverged-changed: var(--color-amber-300);
@@ -189,6 +190,7 @@ main [id] {
   --color-cell-unchanged: #fff;   /* a halftone pattern is added below: data that did not change */
   --color-cell-empty: #fff;       /* plain white: nothing there */
   --color-cell-changed: #000;
+  --color-cell-edited: #fff;      /* a grid pattern is added below: changed by a live edit */
   --color-cell-shared: #fff;
   --color-cell-diverged: #fff;
   --color-cell-diverged-changed: #000;
@@ -332,6 +334,11 @@ main [id] {
 [data-theme='smalltalk'] .ci-cell-unchanged {
   background-image: conic-gradient(#000 25%, #fff 0 50%, #000 0 75%, #fff 0);
   background-size: 2px 2px;
+}
+/* Changed by a live edit: a grid of crossing lines, unlike the stripes of the branch comparison and the halftone of unchanged data */
+[data-theme='smalltalk'] .ci-cell-edited {
+  background-image: repeating-linear-gradient(0deg, #000 0 1px, transparent 1px 3px), repeating-linear-gradient(90deg, #000 0 1px, transparent 1px 3px);
+  outline: 1px solid #000;
 }
 [data-theme='smalltalk'] span.ci-cell {
   outline: 1px solid #000;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LiveEdit } from '../runtime/runtime.js';
 import { describeRequired, editedNames, parseQuestion } from './questionWords.js';
 // TEST DATA ONLY: invented edits and questions, to check the splitting and marking.
-const edit = (over: Partial<LiveEdit>): LiveEdit => ({ branch: 'main', step: 6, slot: 1, term: 'father', field: 'name', from: 'father', to: 'zebrafish', captureMs: 1, changedChunks: 1, ...over });
+const edit = (over: Partial<LiveEdit>): LiveEdit => ({ branch: 'main', step: 6, slot: 1, term: 'father', field: 'name', from: 'father', to: 'zebrafish', captureMs: 1, changedChunks: 1, chunks: [], ...over });
 const QUESTION = 'Segment analysis. Key terms: zebrafish, man, myself. Describe theme in max 25 words.';
 describe('the next question with the user\'s edits marked', () => {
   it('marks the new name of a renamed term, and the term of a score edit', () => {

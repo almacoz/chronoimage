@@ -262,6 +262,11 @@ export interface HeatmapView {
   previous: boolean;
   /** Chunks that hold data (not all zeros) in this snapshot. Zero chunks are never stored, so this is read from the store. */
   filled: number[];
+  /**
+   * Chunks a live edit changed in this step's snapshot, from the manifest diff before and after each edit (not from where the edited
+   * row is expected to be). Empty when this step was not edited.
+   */
+  edited: number[];
   /** With two branches: chunks that differ between their latest snapshots. */
   comparison: { leftStep: number; rightStep: number; diverged: number[]; shared: number } | null;
 }
@@ -1214,7 +1219,8 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       const filled: number[] = [];
       for (let i = 0; i < snapshot.chunkHashes.length; i++) if (rt.chunkStore.get(snapshot.chunkHashes[i])) filled.push(i);
       // Without an earlier step there is nothing to compare: rt.changedChunks would answer "every chunk" for the first one.
-      return { chunkCount: snapshot.chunkHashes.length, branch, step, changed: previous ? rt.changedChunks(step) : [], previous, filled, comparison };
+      const edited = [...new Set(rt.liveEdits().filter(e => e.step === step).flatMap(e => e.chunks))].sort((x, y) => x - y);
+      return { chunkCount: snapshot.chunkHashes.length, branch, step, changed: previous ? rt.changedChunks(step) : [], previous, filled, edited, comparison };
     },
     async memoryHash(branch) {
       return runtimeFor(branch).memoryHash();

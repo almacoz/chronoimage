@@ -98,6 +98,11 @@ export interface LiveEdit {
   to: string | number;
   captureMs: number;
   changedChunks: number;
+  /**
+   * Indices of the chunks whose hash differs between the snapshot before this edit and the one after it (the manifest diff), so a
+   * row that straddles two chunks reports both. Not the chunk where the row is expected to be.
+   */
+  chunks: number[];
 }
 
 export type RuntimeEvent =
@@ -607,6 +612,7 @@ export class Runtime {
       const table = memory.subarray(TERM_TABLE.offset, TERM_TABLE.offset + TERM_TABLE_BYTES);
       const before = readTerms(table).find(t => t.slot === slot);
       if (!before) throw new RangeError(`Slot ${slot} is empty`);
+      const previous = this.snapshots.get(this.stepCount);
       writeTerm(table, slot, patch);
       // Not busy and the guest is not executing: by definition a safepoint
       // (a restored branch has not stepped yet, so the Engine was not told).
@@ -614,7 +620,10 @@ export class Runtime {
       const { snapshot, telemetry } = await this.engine.capture(memory, this.stepCount, this.cursor, this.branchId);
       this.snapshots.set(this.stepCount, snapshot);
       const made: LiveEdit[] = [];
-      const base = { branch: this.branchId, step: this.stepCount, slot, term: before.term, captureMs: telemetry.captureTimeMs, changedChunks: telemetry.dirtyChunkCount };
+      // The manifest diff: which chunks the edit really changed, compared hash by hash with the snapshot it replaces.
+      const chunks: number[] = [];
+      if (previous) for (let i = 0; i < snapshot.chunkHashes.length; i++) if (snapshot.chunkHashes[i] !== previous.chunkHashes[i]) chunks.push(i);
+      const base = { branch: this.branchId, step: this.stepCount, slot, term: before.term, captureMs: telemetry.captureTimeMs, changedChunks: telemetry.dirtyChunkCount, chunks };
       if (patch.name !== undefined && patch.name !== before.term) made.push({ ...base, field: 'name', from: before.term, to: patch.name });
       if (patch.score !== undefined && patch.score !== before.score) made.push({ ...base, field: 'score', from: before.score, to: patch.score });
       this.edits.push(...made);

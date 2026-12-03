@@ -883,6 +883,14 @@ try {
     await s.h.waitFor('the editor lists the edit', "document.getElementById('live-edits')?.textContent.includes('father') && document.getElementById('live-edits').textContent.includes('zebrafish')", 15_000);
     const options = await s.h.evaluate("[...document.getElementById('live-term').options].map(o => o.textContent)");
     if (!options.includes('zebrafish') || options.includes('father')) throw new Error(`the editor's term list: ${options.join(', ')}`);
+    // N7-C: the Memory map paints the chunks the edit changed (from the manifest diff), with its own legend entry. The renamed row is 48 bytes,
+    // so at least one chunk, and every painted cell has the 'edited' kind, not 'changed'.
+    await s.h.evaluate("document.querySelector('#memory-panel > details').open = true");
+    await s.h.waitFor('edited cells on the map', "document.querySelectorAll('#heatmap [data-kind=\"edited\"]').length >= 1", 15_000);
+    const edited = await s.h.evaluate("document.querySelectorAll('#heatmap [data-kind=\"edited\"]').length");
+    const legend = await s.h.text('#heatmap');
+    if (!new RegExp(`changed by your edit: ${edited}\\b`).test(legend)) throw new Error(`legend: ${legend} (cells: ${edited})`);
+    if (edited > 2) throw new Error(`a rename of one row should change one or two chunks, the map paints ${edited}`);
     // B: the question already asked was made before the edit, so it says so; after one Step the question is built from the edited memory.
     const note = await s.h.text('#next-question-note');
     if (!/None of your edits is in this question yet/.test(note)) throw new Error(`note before Step: ${note}`);

@@ -38,7 +38,7 @@ describe('searching a word through the snapshots', () => {
       snap(3, [t(9, 'zebrafish', 6, 9), ...filler(5)]),      // renamed by a live edit at step 3
       snap(4, [t(9, 'zebrafish', 7, 10), ...filler(5)]),
     ];
-    const edit = { branch: 'main', step: 3, slot: 9, term: 'father', field: 'name', from: 'father', to: 'zebrafish', captureMs: 1, changedChunks: 1 } as LiveEdit;
+    const edit = { branch: 'main', step: 3, slot: 9, term: 'father', field: 'name', from: 'father', to: 'zebrafish', captureMs: 1, changedChunks: 1, chunks: [] } as LiveEdit;
     const r = searchTerm('father', snaps, [edit]);
     expect(r.rows.map(x => x.term)).toEqual(['father', 'father', 'zebrafish', 'zebrafish']);
     expect(r.renames).toEqual([{ step: 3, from: 'father', to: 'zebrafish' }]);
