@@ -25,5 +25,14 @@ verdict=PASS
   echo "$out" | tail -30
 } > "$log"
 echo "$started $verdict $(( $(date +%s) - t0 ))s ${file:-unknown}" >> "$root/.kiro/hooks/hook-a-history.log"
+# A FAIL keeps the last 15 lines of vitest's output, so "what failed" is a record and not a guess
+# (the history line only has the verdict; an unexplained FAIL on Dec 3 at 02:20:31 could not be investigated).
+if [ "$verdict" = FAIL ]; then
+  {
+    echo "# $started FAIL saved: ${file:-unknown} (vitest exit $code)"
+    echo "$out" | tail -15
+    echo
+  } >> "$root/.kiro/hooks/hook-a-failures.log"
+fi
 echo "hook A: $verdict (saved ${file:-unknown})"
 exit 0
