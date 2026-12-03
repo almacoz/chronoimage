@@ -38,6 +38,10 @@ import { connect, pageHelpers, sleep } from './cdp.mjs';
 const RUNS = Number(process.env.GATE_RUNS ?? 12);
 const WF = Number(process.env.GATE_WF ?? 500);
 const PATHS = (process.env.GATE_PATHS ?? 'run,click').split(',');
+// GATE_CLICK_GAP_MS: how long the user "thinks" between two clicks on Step (click path only). 0 is the original method: the next
+// click comes in the same animation frame. With the idle grace of the fork-coverage check (Dec 3), 0 never lets that check start between
+// clicks, so a gap is what exercises a click that lands while the check is running. The gap is not part of the measured latency.
+const CLICK_GAP_MS = Number(process.env.GATE_CLICK_GAP_MS ?? 0);
 // GATE_CAP_MS replaces the default cap (1000) in the copy of the Worker bundle that Chrome receives, for
 // this measurement only; the app is not changed. It exists to exercise the cap, because a 13-step Run
 // (about 540 ms at work factor 500, about 960 ms at 1000) is shorter than the shipped 1 s cap.
@@ -130,6 +134,7 @@ try {
           await until(i === 13 ? 'done, final answer stored' : 'ready, step ' + i, () => document.getElementById('step').click());
           out.push(performance.now() - t0);
           await new Promise(r => requestAnimationFrame(() => r()));
+          if (${CLICK_GAP_MS} > 0) await new Promise(r => setTimeout(r, ${CLICK_GAP_MS}));
         }
         return out;
       })()`);
@@ -163,7 +168,7 @@ try {
     results[mode] = runs;
   }
 
-  console.log(`GATE A1 (Chrome headless ${version.Browser}; work factor ${WF}; cap ${CAP_MS ?? 1000} ms${CAP_MS === null ? '' : ' (OVERRIDDEN for this measurement only)'}; 13 steps per run; n = ${RUNS} per condition and path, interleaved; 1 warm-up run per condition discarded)`);
+  console.log(`GATE A1 (Chrome headless ${version.Browser}; click gap ${CLICK_GAP_MS} ms; work factor ${WF}; cap ${CAP_MS ?? 1000} ms${CAP_MS === null ? '' : ' (OVERRIDDEN for this measurement only)'}; 13 steps per run; n = ${RUNS} per condition and path, interleaved; 1 warm-up run per condition discarded)`);
   for (const mode of PATHS) {
     const runs = results[mode];
     const on = runs.on.map(r => r.wall);
