@@ -12,7 +12,8 @@ export const STEP_PANELS: Readonly<Record<string, readonly PanelId[]>> = {
   proceed: ['run-panel'],
   // The red cells of an edit live in Memory, so the review step shows it next to the Inspector.
   review: ['inspector-panel', 'memory-panel'],
-  fork: ['fork-panel'],
+  // Branch B is corrected in the Inspector before both branches run, so the fork step shows it next to the Fork panel.
+  fork: ['fork-panel', 'inspector-panel'],
   save: ['image-section'],
   // The short demo of an opened image.
   continue: ['run-panel'],

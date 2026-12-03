@@ -1,6 +1,6 @@
-import { useContext, type ReactNode } from 'react';
+import { useContext, useEffect, type ReactNode } from 'react';
 import { ShownPanels } from './panelShown.js';
-import { currentStepIndex, visiblePanels, type PanelId } from './simpleView.js';
+import { currentStepIndex, STEP_PANELS, visiblePanels, type PanelId } from './simpleView.js';
 
 /**
  * Which panels are shown (spec 3, U4). In the full view every panel is; in the simple view only those of the demo's current step and
@@ -14,6 +14,14 @@ export function PanelVisibility({ simple, steps, looked, children }: {
   children: ReactNode;
 }) {
   const stepId = steps[currentStepIndex(steps)]?.id ?? null;
+  // Arriving at a step (or at the simple view) opens the collapsible panels that step uses, so what it is about is not behind a click.
+  useEffect(() => {
+    if (!simple || stepId === null || !Object.hasOwn(STEP_PANELS, stepId)) return;
+    for (const id of STEP_PANELS[stepId]) {
+      const own = document.getElementById(id)?.querySelector(':scope > details');
+      if (own instanceof HTMLDetailsElement) own.open = true;
+    }
+  }, [simple, stepId]);
   return <ShownPanels.Provider value={simple ? visiblePanels(stepId, looked) : null}>{children}</ShownPanels.Provider>;
 }
 

@@ -11,8 +11,11 @@ describe('the panels of each demo step', () => {
   it('the review step shows the Inspector and the Memory map, where the edited cells are', () => {
     expect([...visiblePanels('review', null)].sort()).toEqual(['inspector-panel', 'memory-panel']);
   });
+  it('the fork step shows the Inspector with the Fork panel: the word of branch B is corrected there before both branches run', () => {
+    expect([...visiblePanels('fork', null)].sort()).toEqual(['fork-panel', 'inspector-panel']);
+  });
   it('a step shows its own panels and no other', () => {
-    expect([...visiblePanels('fork', null)]).toEqual(['fork-panel']);
+    expect([...visiblePanels('save', null)]).toEqual(['image-section']);
     expect([...visiblePanels('race', null)]).toEqual(['recover-panel']);
     expect([...visiblePanels('continue', null)]).toEqual(['run-panel']);
   });

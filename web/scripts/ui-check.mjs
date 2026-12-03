@@ -590,13 +590,15 @@ try {
     const target = { run: 'run-panel', crash: 'recover-panel', race: 'race-results', proceed: 'run-panel', review: 'inspector-panel', fork: 'fork-effect', save: 'image-section' };
     // Spec 3, N2: seven steps with plain titles, in this order, each answering an audit question.
     const titles = await h.evaluate("[...document.querySelectorAll('#guided-demo [data-demo-step]')].map(li => li.querySelector('div').textContent.replace(/^[✓\\d]+/, '').trim())");
-    const wanted = ['The agent works', 'Something goes wrong (it falls at step 9)', 'Recover it without repeating anything', 'Continue from the copy', 'Review its memory and correct it', 'Try what would have happened', 'Hand the image to someone else'];
+    const wanted = ['The agent works', 'Something goes wrong (it falls at step 9)', 'Recover it without repeating anything', 'Continue from the copy', 'Review its memory', 'Correct and test what would have happened', 'Hand the image to someone else'];
     if (JSON.stringify(titles) !== JSON.stringify(wanted)) throw new Error(`demo titles: ${JSON.stringify(titles)}`);
     const questions = await h.evaluate("[...document.querySelectorAll('#guided-demo [data-demo-step] p:first-of-type')].map(p => p.textContent.includes('?'))");
     if (questions.some(q => !q)) throw new Error(`a demo step has no audit question: ${JSON.stringify(questions)}`);
     const details = await h.evaluate("Object.fromEntries([...document.querySelectorAll('#guided-demo [data-demo-step]')].map(li => [li.dataset.demoStep, li.querySelector('p').textContent]))");
     if (!details.proceed.includes('Does it end exactly as if it had never crashed?')) throw new Error(`step 4 question: ${details.proceed}`);
-    if (!/What would it have done with another strategy\?/.test(details.fork)) throw new Error(`step 6 question: ${details.fork}`);
+    if (!/What would it have done differently\?/.test(details.fork) || !/you can correct a word of B in the Inspector/.test(details.fork)) throw new Error(`step 6 text: ${details.fork}`);
+    // Step 5 reads, step 6 corrects: the review step must not promise an edit that the finished run would refuse.
+    if (/correct|fix a value/i.test(details.review)) throw new Error(`step 5 promises an edit: ${details.review}`);
     for (const id of ['run', 'crash', 'race', 'proceed', 'review', 'fork', 'save']) {
       await h.waitFor(`demo ${id} button`, `!!document.getElementById('demo-${id}') && !document.getElementById('demo-${id}').disabled`, 60_000);
       if (id === 'fork') {
@@ -1285,17 +1287,17 @@ try {
   // ---- Spec 3, U4: the simple view (the default on a first visit) and the button that shows the whole page ----
   const PANELS = ['run-panel', 'recover-panel', 'fork-panel', 'inspector-panel', 'memory-panel', 'image-section', 'transcript-panel'];
   /** The panels the simple view must show for each demo step. Written here on purpose, not read from the page: it is the oracle. */
-  const OWN_PANELS = { run: ['run-panel'], crash: ['recover-panel'], race: ['recover-panel'], proceed: ['run-panel'], review: ['inspector-panel', 'memory-panel'], fork: ['fork-panel'], save: ['image-section'], continue: ['run-panel'] };
+  const OWN_PANELS = { run: ['run-panel'], crash: ['recover-panel'], race: ['recover-panel'], proceed: ['run-panel'], review: ['inspector-panel', 'memory-panel'], fork: ['fork-panel', 'inspector-panel'], save: ['image-section'], continue: ['run-panel'] };
   /** The place each step's button scrolls to, and the panel that holds it (the race results are in the recovery panel, the fork effect in the fork panel). */
   const LOOK_AT = { run: ['run-panel', 'run-panel'], crash: ['recover-panel', 'recover-panel'], race: ['race-results', 'recover-panel'], proceed: ['run-panel', 'run-panel'], review: ['inspector-panel', 'inspector-panel'], fork: ['fork-effect', 'fork-panel'], save: ['image-section', 'image-section'], continue: ['run-panel', 'run-panel'] };
   const shownPanels = h => h.evaluate(`${JSON.stringify(PANELS)}.filter(id => { const el = document.getElementById(id); return !!el && !el.closest('[hidden]'); })`);
   /** Walk a demo in the simple view: at each step the big card is the step, and the panels shown are its own plus the one the last button took the user to. */
-  const walkSimple = async (s, ids) => {
+  const walkSimple = async (s, ids, total = ids.length) => {
     let previous = null;
     for (const [i, id] of ids.entries()) {
       await s.h.waitFor(`the big card is step ${id}`, `document.getElementById('demo-current')?.dataset.currentStep === '${id}'`, 60_000);
       const count = await s.h.text('#demo-current-count');
-      if (count !== `Step ${i + 1} of ${ids.length}`) throw new Error(`step counter at ${id}: ${count}`);
+      if (count !== `Step ${i + 1} of ${total}`) throw new Error(`step counter at ${id}: ${count}`);
       await s.h.waitFor(`demo ${id} button`, `!!document.getElementById('demo-${id}') && !document.getElementById('demo-${id}').disabled`, 60_000);
       const expected = [...new Set([...OWN_PANELS[id], ...(previous ? [LOOK_AT[previous][1]] : [])])].sort();
       const shown = (await shownPanels(s.h)).sort();
@@ -1355,7 +1357,7 @@ try {
   await step('simple view: the 7 steps one at a time, each with its panel shown and the rest hidden', async () => {
     const s = await openFresh('simple-walk', undefined, undefined, simpleUrl);
     try {
-      const wanted = ['The agent works', 'Something goes wrong (it falls at step 9)', 'Recover it without repeating anything', 'Continue from the copy', 'Review its memory and correct it', 'Try what would have happened', 'Hand the image to someone else'];
+      const wanted = ['The agent works', 'Something goes wrong (it falls at step 9)', 'Recover it without repeating anything', 'Continue from the copy', 'Review its memory', 'Correct and test what would have happened', 'Hand the image to someone else'];
       const ids = ['run', 'crash', 'race', 'proceed', 'review', 'fork', 'save'];
       // Before anything is done: the big card has the first step's title, a sentence with its audit question, and the button; no other step's button.
       const title = await s.h.text('#demo-current-title');
@@ -1369,6 +1371,38 @@ try {
       const trouble = await s.h.evaluate("({ alerts: document.querySelectorAll('[role=\"alert\"]').length })");
       if (trouble.alerts !== 0) throw new Error(`alerts after the demo: ${trouble.alerts}`);
       return 'run → crash → race → proceed → review → fork → save: at every step the page showed exactly its panels (plus the one the last button took you to); the last card keeps the manual note';
+    } finally {
+      await s.close();
+    }
+  });
+  await step('simple view, step 6: after Fork the Inspector is on branch B with its editor; renaming a top word and running both opens the edit dialog, Close removes it, and the step still counts as done', async () => {
+    const s = await openFresh('simple-fork-edit', undefined, undefined, simpleUrl);
+    try {
+      await walkSimple(s, ['run', 'crash', 'race', 'proceed', 'review'], 7);
+      await s.h.waitFor('the big card is the fork step', "document.getElementById('demo-current')?.dataset.currentStep === 'fork'");
+      const card = await s.h.text('#demo-current');
+      if (!card.includes('Correct and test what would have happened') || !card.includes('you can correct a word of B in the Inspector') || !card.includes('What would it have done differently?')) throw new Error(`step 6 card: ${card}`);
+      // Arriving at the step opens the Inspector, so the editor is not behind a click.
+      if (!(await s.h.evaluate("document.querySelector('#inspector-panel > details').open"))) throw new Error('the Inspector is closed on arrival at step 6');
+      await s.h.click('#demo-fork');
+      await s.h.waitFor('forked, ready', "document.getElementById('demo-fork')?.textContent === 'Run both' && !document.getElementById('demo-fork').disabled", 60_000);
+      await s.h.waitFor('the editor of branch B', "!!document.getElementById('live-editor') && document.getElementById('live-editor').checkVisibility()", 15_000);
+      const heading = await s.h.text('#inspector-panel summary');
+      if (!heading.includes('Branch B')) throw new Error(`the Inspector is not on branch B: ${heading}`);
+      const word = await s.h.evaluate("(() => { const sel = document.getElementById('live-term'); const o = sel.options[0]; sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); return o.textContent; })()");
+      await s.h.evaluate(`(() => { const el = document.getElementById('live-name'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'zebrafish'); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      await s.h.click('#live-apply');
+      await s.h.waitFor('the edit is listed', "document.getElementById('live-edits')?.textContent.includes('zebrafish')", 15_000);
+      await s.h.click('#demo-fork'); // Run both
+      await s.h.waitFor('the edit dialog on branch B', "document.getElementById('edit-dialog')?.open === true", 120_000);
+      const dialog = await s.h.text('#edit-dialog-edit');
+      if (!dialog.includes(`«${word}»`) || !dialog.includes('«zebrafish»')) throw new Error(`the dialog does not name the edit: ${dialog}`);
+      if ((await s.h.text('#edit-dialog-branch')) !== 'Branch B') throw new Error('the dialog is not about branch B');
+      await s.h.evaluate("document.getElementById('edit-dialog-close').click()");
+      await s.h.waitFor('dialog closed', "!document.getElementById('edit-dialog')", 10_000);
+      // The edit stopped branch B, and the step counts as done all the same.
+      await s.h.waitFor('step 6 done', "document.querySelector('[data-bar-step=\"fork\"]')?.textContent.includes('✓')", 15_000);
+      return `after Fork the Inspector showed branch B with its editor; «${word}» → «zebrafish» and Run both opened the dialog (Branch B); Close removed it; step 6 shows ✓`;
     } finally {
       await s.close();
     }
