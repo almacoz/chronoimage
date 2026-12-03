@@ -1,0 +1,64 @@
+# Requirements Document: Memory cell view (spec 4)
+
+## Introduction
+In the Memory panel each cell stands for one 4 KiB piece (chunk) of the agent's memory. Spec 4 describes the card that shows what is inside the piece under the pointer or the keyboard focus (`#memory-cell-preview`), and four adjustments to it asked for on Dec 3.
+
+**Provenance, said plainly.** The first version of the card (requirements 38 to 42) was written and working in the working tree before this spec existed, and it was **not made by Kiro in this session**. Kiro read it, ran its tests (`tsc`, `eslint`, `memoryMap.test.ts`, the `check:ui` scenario "memory cell preview shows bytes on hover and keyboard focus") and wrote this spec from what the code does. Requirements 43 to 46 are the adjustments Kiro implements.
+
+**Out of scope.** Writing to memory from the card (it is read-only). The byte editor of spec 3, task N10. Reading any snapshot other than the one the map shows.
+
+## Glossary
+- **Piece (chunk)**: 4,096 bytes of the agent's memory; the map has one cell per piece.
+- **Card**: the small panel that appears under the map with the content of one piece.
+- **Term table**: the agent's table of words, 48 bytes per row, which starts at byte 1,538,220 (`TERM_TABLE`).
+
+## Requirements
+
+### Requirement 38: The card shows the piece under the pointer or the focus
+1. WHEN the pointer enters a cell, or a cell receives the focus, THE page SHALL show the card for that cell after a short delay, and SHALL replace it when another cell is entered.
+2. THE card SHALL name the piece and its position: "Chunk {index} · byte {offset}", where the offset is the index times the chunk size.
+3. WHILE the bytes are being read THE card SHALL say so; IF they cannot be read THE card SHALL say "Could not read this chunk." and nothing else.
+4. A card for a cell of another branch or step SHALL NOT be shown: it is dropped when the branch or the step shown by the map changes.
+
+### Requirement 39: The bytes come from the saved snapshot, exactly
+1. THE runtime SHALL provide `readChunk(branch, step, index)` that returns the 4,096 bytes of that piece in the snapshot of that step.
+2. A piece that is all zeros (never stored) SHALL be returned as 4,096 zero bytes, not as an error.
+3. WHEN the index is not an integer inside the snapshot, or the step has no snapshot, THE runtime SHALL raise `InvalidAction` and change nothing.
+4. READING SHALL NOT change the memory, the snapshots or the effect log.
+
+### Requirement 40: What the card says about the content
+1. THE card SHALL say how many of the 4,096 bytes are not zero.
+2. THE card SHALL show 32 bytes in hexadecimal (see 43).
+3. THE card SHALL list the readable text found in the piece with the offset of each run, at most 8 runs, each shortened to 160 characters (see 46).
+4. WHEN there is no readable text THE card SHALL say so.
+
+### Requirement 41: The cells are reachable by keyboard
+1. THE map SHALL be a grid (`role="grid"`) with rows and cells, `aria-rowcount` and `aria-colcount`, and be reachable with Tab.
+2. THE arrow keys SHALL move the focus one cell left, right, up or down; Home SHALL go to the first cell and End to the last; the focus SHALL stay inside the map.
+3. THE card of the focused cell SHALL be linked to it with `aria-describedby`, and be announced politely (`aria-live="polite"`).
+
+### Requirement 42: The card does not slow the map
+1. THE card SHALL read at most one piece per pause of the pointer: a cell entered and left within the delay SHALL cause no read, and a late answer for an earlier cell SHALL be discarded.
+
+### Requirement 43 (adjustment): 32 bytes where something is
+1. INSTEAD of the first 32 bytes of the piece (usually zeros), THE card SHALL show 32 bytes around the first readable text of the piece or, when the piece has no readable text and the step changed it, around the first byte that changed in that step; when neither exists, the first 32 bytes.
+2. THE card SHALL give the position of those 32 bytes inside the piece and in the whole memory.
+3. WHEN the 32 bytes are not the start of the piece, THE card SHALL say why ("around the first readable text", "around the first byte that changed").
+
+### Requirement 44 (adjustment): what lives there, when it is known
+1. WHEN the piece overlaps the term table, THE card SHALL say that a table of words lives there and give the first and last row that fall in this piece (the rows are `(byte - 1,538,220) / 48`; a row that crosses the border counts for both pieces).
+2. WHEN the piece overlaps the agent's state block, or its config block, THE card SHALL name it.
+3. WHEN nothing is known about the piece, THE card SHALL say "no known structure" and SHALL NOT guess.
+4. THE positions of those structures SHALL come from the agent's own exports and from `TERM_TABLE`, not from numbers typed in the page.
+
+### Requirement 45 (adjustment): language and numbers
+1. EVERY cell SHALL have an `aria-label` in the language of the page (English or Spanish), saying its piece, its byte and its kind.
+2. EVERY number in the card and in the labels SHALL use a thousands separator in both languages.
+3. THE English and Spanish text SHALL leave the page identical after English, Spanish, English.
+
+### Requirement 46 (adjustment): three-letter words
+1. THE readable text SHALL accept runs of 3 or more printable characters, the agent's minimum word length, so that words such as "man" are shown.
+
+### Requirement 47: honesty
+1. EVERY number the card shows SHALL be read from the snapshot or computed from it; none is typed in.
+2. THE card SHALL be tested in a real browser: hover and keyboard focus.
