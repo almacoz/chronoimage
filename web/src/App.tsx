@@ -56,6 +56,15 @@ const en = {
     save: { title: 'Hand the image to someone else', detail: (n: number) => `Save the run at step ${n} as a .chrono file (a verifiable copy, not signed) and open it in another window: can another person see exactly what you saw?` },
   },
   editStop: { note: 'This branch is stopped by your edit.', why: 'Why?' },
+  shortDemo: {
+    from: (step: number) => `This run comes from an image of step ${step}.`,
+    fromZero: 'Start the demo from zero',
+    noRace: (step: number) => `The race is not offered here: this run begins at step ${step} and an image does not carry the steps before it, which two of the three ways need.`,
+    cont: { title: 'Continue from the image', detail: (step: number) => `Run the agent from step ${step} to its final answer. What does it do with what it already knew?` },
+    review: { title: 'Review its memory', detail: (step: number) => `Open the Inspector at step ${step}: read what it held, search a word across the saved copies, fix a value. Since when does it believe this?` },
+    fork: { title: 'Try another strategy', detail: (step: number, s: number, wf: number) => `Like a saved game, play step ${step} twice: A as before, B with strategy ${s} (work_factor ${wf}). What would it have done with another strategy?`, needsLive: (step: number) => `This needs Live: from step ${step} the other strategy asks questions that have no recorded answer. Turn Live on to use it.` },
+    save: { title: 'Save it again', detail: (step: number) => `Save the run at step ${step} as a new .chrono file (a verifiable copy, not signed). Can another person see exactly what you saw?` },
+  },
   drop: 'Drop a .chrono image to resume it',
   dismiss: 'dismiss',
   guided: { title: 'Guided demo', subtitle: 'The story in order. Every button performs the real operation; nothing is replayed from a video.' },
@@ -112,6 +121,15 @@ const es: typeof en = {
     save: { title: 'Entregar la imagen a otra persona', detail: (n: number) => `Guarda la ejecución en el paso ${n} como archivo .chrono (una copia verificable, no firmada) y ábrelo en otra ventana: ¿otra persona puede ver exactamente lo que viste?` },
   },
   editStop: { note: 'Esta rama está detenida por tu edición.', why: '¿Por qué?' },
+  shortDemo: {
+    from: (step: number) => `Esta ejecución viene de una imagen del paso ${step}.`,
+    fromZero: 'Empezar la demo desde cero',
+    noRace: (step: number) => `La carrera no se ofrece aquí: esta ejecución empieza en el paso ${step} y una imagen no trae los pasos anteriores, que dos de las tres formas necesitan.`,
+    cont: { title: 'Seguir desde la imagen', detail: (step: number) => `Ejecuta el agente desde el paso ${step} hasta su respuesta final. ¿Qué hace con lo que ya sabía?` },
+    review: { title: 'Revisar su memoria', detail: (step: number) => `Abre el Inspector en el paso ${step}: lee lo que guardaba, busca una palabra entre las copias guardadas, corrige un valor. ¿Desde cuándo cree esto?` },
+    fork: { title: 'Probar otra estrategia', detail: (step: number, s: number, wf: number) => `Como en una partida guardada, juega el paso ${step} dos veces: A como antes, B con la estrategia ${s} (work_factor ${wf}). ¿Qué habría hecho con otra estrategia?`, needsLive: (step: number) => `Esto necesita el modo en vivo: desde el paso ${step} la otra estrategia hace preguntas sin respuesta grabada. Activa el modo en vivo para usarla.` },
+    save: { title: 'Guardarla de nuevo', detail: (step: number) => `Guarda la ejecución en el paso ${step} como un archivo .chrono nuevo (una copia verificable, no firmada). ¿Otra persona puede ver exactamente lo que viste?` },
+  },
   drop: 'Suelta una imagen .chrono para reanudarla',
   dismiss: 'cerrar',
   guided: { title: 'Demo guiada', subtitle: 'La historia en orden. Cada botón hace la operación real; nada se reproduce desde un video.' },
@@ -297,6 +315,7 @@ export default function App() {
     if (result && result.autosave.status.kind === 'idle' && result.autosave.resumed) {
       resetView();
       setSelectedStep(result.autosave.resumed.step);
+      setForkStepChoice(Math.max(DEFAULT_FORK_STEP, result.autosave.resumed.step));
     }
   };
   const importFile = (file: File) => {
@@ -310,6 +329,7 @@ export default function App() {
       if (opened.kind === 'resumed') {
         resetView();
         setSelectedStep(opened.result.step);
+        setForkStepChoice(Math.max(DEFAULT_FORK_STEP, opened.result.step));
       }
     });
   };
@@ -320,6 +340,7 @@ export default function App() {
       const result = await api.confirmForeignModule(pending.token);
       resetView();
       setSelectedStep(result.step);
+      setForkStepChoice(Math.max(DEFAULT_FORK_STEP, result.step));
     });
   };
   const cancelModule = () => void call('Cancelling', api => api.cancelForeignModule());
@@ -409,6 +430,60 @@ export default function App() {
       },
     },
   ] : [];
+  // Spec 3, U3: a run that begins from an image has no steps before it, so the demo becomes a short path in which no step offers an action
+  // that would fail. "Done" counts what happened since the image was opened (sinceRun starts at the last boot or import).
+  const startStep = state?.imported?.step ?? null;
+  const forkFrom = startStep === null ? forkStepChoice : Math.max(forkStepChoice, startStep);
+  const needsLiveAt = state?.mode === 'recorded' && shownCoverage && shownCoverage.step === forkFrom
+    ? shownCoverage.options.find(o => o.strategy === edit.strategy && o.workFactor === edit.workFactor)?.needsLiveAtStep ?? null
+    : null;
+  const shortDemo: DemoStep[] = state && main && startStep !== null ? [
+    {
+      id: 'continue', title: c.shortDemo.cont.title, detail: c.shortDemo.cont.detail(startStep), done: main.status === 'done',
+      run: async () => {
+        await runLoop('Running', api => api.advance(), mainStopped);
+        void reveal('run-panel');
+      },
+    },
+    {
+      id: 'review', title: c.shortDemo.review.title, detail: c.shortDemo.review.detail(startStep), done: reviewed,
+      run: async () => {
+        setReviewed(true);
+        setSelectedBranch('main');
+        setSelectedStep(startStep);
+        void reveal('inspector-panel');
+      },
+    },
+    {
+      id: 'fork', title: c.shortDemo.fork.title,
+      detail: c.shortDemo.fork.detail(forkFrom, edit.strategy, edit.workFactor),
+      action: forked && !branchesStopped(state) ? c.demo.fork.runAction : c.demo.fork.forkAction,
+      done: forked && branchesStopped(state),
+      blocked: !forked && needsLiveAt !== null ? c.shortDemo.fork.needsLive(needsLiveAt) : undefined,
+      run: async () => {
+        if (forked) {
+          await runLoop('Running both branches', api => api.advanceBranches(), branchesStopped);
+          void reveal('fork-effect');
+          return;
+        }
+        const ok = await call('Forking', async api => forkWithEdit(api));
+        if (!ok) return;
+        afterFork();
+        void reveal('fork-panel');
+      },
+    },
+    {
+      id: 'save', title: c.shortDemo.save.title, detail: c.shortDemo.save.detail(main.step), done: has('export'), manual: true,
+      run: async () => {
+        setSelectedBranch('main');
+        setSelectedStep(main.step);
+        await call('Saving the image', async api => { setExported({ ...(await api.exportImage('main', main.step)), branch: 'main' }); });
+        void reveal('image-section');
+      },
+    },
+  ] : [];
+  const demoSteps = startStep !== null ? shortDemo : demo;
+
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -434,7 +509,7 @@ export default function App() {
       />
       <HowItWorks chunkCount={state?.chunkCount ?? null} changed={latestChange && latestChange.step === mainStep && latestChange.previous ? latestChange.changed : null} changedStep={latestChange && latestChange.step === mainStep && latestChange.previous ? latestChange.step : null} />
       {state && main && (
-        <DemoBar steps={demo} busy={busyAction}>
+        <DemoBar steps={demoSteps} busy={busyAction}>
           <Narrator narration={narration} onLook={panel => void reveal(panel)} />
         </DemoBar>
       )}
@@ -487,7 +562,16 @@ export default function App() {
               onClear={() => void call('Clearing the saved state', api => api.clearAutosave())}
             />
             <Panel title={c.guided.title} subtitle={c.guided.subtitle}>
-              <GuidedDemo steps={demo} busy={busyAction} />
+              {startStep !== null && (
+                <div id="demo-from-image" className="mb-3 space-y-1 rounded-md border border-line bg-inset/30 p-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-semibold text-strong">{c.shortDemo.from(startStep)}</span>
+                    <Button id="demo-from-zero" disabled={busyAction} onClick={() => void newRun(state?.workFactor)}>{c.shortDemo.fromZero}</Button>
+                  </div>
+                  <p id="demo-no-race" className="text-xs text-muted">{c.shortDemo.noRace(startStep)}</p>
+                </div>
+              )}
+              <GuidedDemo steps={demoSteps} busy={busyAction} />
             </Panel>
 
             <div className="grid gap-6 xl:grid-cols-2">

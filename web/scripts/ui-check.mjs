@@ -304,12 +304,15 @@ try {
     const rows = await raceRows(h);
     assertRaceHashes(rows, 5);
     // Spec 3, U1: the narrator repeats the table's sentence word for word, and points to the results.
+    await h.waitFor('the race conclusion and the narrator', "!!document.getElementById('race-conclusion') && document.getElementById('narrator-text')?.textContent === document.getElementById('race-conclusion').textContent", 15_000);
     const said = await narrated(h);
     if (said.text !== (await h.text('#race-conclusion')) || said.panel !== 'race-results') throw new Error(`narrator on the race: ${JSON.stringify(said)}`);
     // Spec 3, N3: names that explain themselves, and one sentence above the table made of this run's own medians.
     const names = await h.evaluate("[...document.querySelectorAll('#race-results tr[data-strategy]')].map(r => r.dataset.strategy + '=' + r.querySelector('td div').firstChild.textContent.trim())");
     const wantNames = ['cold=Start from zero', 'replay=Replay with the saved answers', 'restore=Paste the copy'];
     if (JSON.stringify(names) !== JSON.stringify(wantNames)) throw new Error(`race names: ${JSON.stringify(names)}`);
+    // The sentence is drawn with the results; under load the first read can come before it, so wait for it.
+    await h.waitFor('the race conclusion', "!!document.getElementById('race-conclusion')", 15_000);
     const conclusion = await h.text('#race-conclusion');
     const m = /^All three reach the same state \(equal fingerprints\)\. Replaying takes ([\d.]+ (?:ms|s)); pasting the copy takes ([\d.]+ (?:ms|s))\. Starting from zero would also wait ([\d.]+ (?:ms|s)) for the AI(?: and cost (\$[\d.]+))? \(derived from the recorded answers\)\.$/.exec(conclusion ?? '');
     if (!m) throw new Error(`race conclusion: ${conclusion}`);
@@ -1130,6 +1133,54 @@ try {
     await s.h.waitFor('a new run', "document.getElementById('status')?.textContent.includes('ready, step 0') && !document.getElementById('error')", 30_000);
     await s.close();
     return `opened an image of step 6, asked to crash at step 3: "${seen.text.slice(0, 60)}…", button "${seen.action}", technical name folded, one alert; the button started a new run`;
+  });
+  // ---- Spec 3, U3: a run that comes from an image gets a short demo in which no step offers an action that would fail ----
+  await step('opening an image of step 6 turns the demo into a short path, and the four steps run with no error', async () => {
+    const image = join(downloads, 'u2-step6.chrono'); // written by the U2 scenario above
+    if (!existsSync(image)) throw new Error('the step 6 image from the U2 scenario is missing');
+    const s = await openFresh('u3');
+    // Before opening an image the demo is the long one.
+    const longTitles = await s.h.evaluate("[...document.querySelectorAll('#guided-demo [data-demo-step]')].map(li => li.dataset.demoStep)");
+    if (longTitles.join() !== 'run,crash,race,proceed,review,fork,save') throw new Error(`the normal demo: ${longTitles.join()}`);
+    await s.h.setFile('#image-file', image);
+    await s.h.waitFor('the image is open', "document.getElementById('status')?.textContent.includes('ready, step 6') && !!document.getElementById('demo-from-image')", 60_000);
+    const shape = JSON.parse(await s.h.evaluate(`JSON.stringify({
+      ids: [...document.querySelectorAll('#guided-demo [data-demo-step]')].map(li => li.dataset.demoStep),
+      titles: [...document.querySelectorAll('#guided-demo [data-demo-step]')].map(li => li.querySelector('div').textContent.replace(/^[✓\\d]+/, '').trim()),
+      note: document.querySelector('#demo-from-image span').textContent,
+      noRace: document.getElementById('demo-no-race').textContent,
+      zero: document.getElementById('demo-from-zero').textContent,
+      bar: [...document.querySelectorAll('#demo-bar [data-bar-step]')].map(li => li.dataset.barStep),
+    })`));
+    if (shape.ids.join() !== 'continue,review,fork,save') throw new Error(`short demo steps: ${shape.ids.join()}`);
+    if (shape.titles.join('|') !== 'Continue from the image|Review its memory|Try another strategy|Save it again') throw new Error(`titles: ${shape.titles.join('|')}`);
+    if (shape.note !== 'This run comes from an image of step 6.' || shape.zero !== 'Start the demo from zero') throw new Error(`note: ${shape.note} / ${shape.zero}`);
+    if (!/^The race is not offered here: this run begins at step 6 and an image does not carry the steps before it/.test(shape.noRace)) throw new Error(`race sentence: ${shape.noRace}`);
+    if (shape.bar.join() !== 'continue,review,fork,save') throw new Error(`the sticky bar: ${shape.bar.join()}`);
+    // The four steps, in order, no error at any point, each one scrolled to and framed.
+    const target = { continue: 'run-panel', review: 'inspector-panel', fork: 'fork-effect', save: 'image-section' };
+    for (const id of ['continue', 'review', 'fork', 'save']) {
+      await s.h.waitFor(`demo ${id} button`, `!!document.getElementById('demo-${id}') && !document.getElementById('demo-${id}').disabled`, 60_000);
+      if (id === 'fork') {
+        // The fork starts at the image's step or later, and its first action is "Fork", then "Run both".
+        const from = await s.h.evaluate("document.getElementById('fork-step').value");
+        if (Number(from) < 6) throw new Error(`the fork starts at step ${from}, before the image`);
+        await s.h.click('#demo-fork');
+        await s.h.waitFor('forked', "document.getElementById('demo-fork')?.textContent === 'Run both' && !document.getElementById('demo-fork').disabled", 60_000);
+      }
+      await s.h.click(`#demo-${id}`);
+      await s.h.waitFor(`demo ${id} done`, `document.querySelector('[data-demo-step="${id}"]')?.textContent.includes('✓')`, 180_000);
+      await s.h.waitFor(`demo ${id} frames #${target[id]}`, `document.getElementById('${target[id]}')?.classList.contains('ci-emphasis')`, 10_000);
+      const trouble = await s.h.evaluate("({ alerts: document.querySelectorAll('[role=\"alert\"]').length, name: /InvalidAction|Error:/.test(document.body.innerText) })");
+      if (trouble.alerts !== 0 || trouble.name) throw new Error(`after ${id}: ${JSON.stringify(trouble)}`);
+    }
+    const effect = await effectOf(s.h);
+    if (effect.control !== 'true') throw new Error(`the control check of the short demo: ${effect.control}`);
+    // "Start the demo from zero" gives the long demo back.
+    await s.h.click('#demo-from-zero');
+    await s.h.waitFor('the long demo is back', "!document.getElementById('demo-from-image') && document.querySelectorAll('#guided-demo [data-demo-step]').length === 7 && document.getElementById('status').textContent.includes('ready, step 0')", 30_000);
+    await s.close();
+    return `image of step 6: the demo became 4 steps (continue, review, fork from step ${6}+, save), each ran with no alert and no technical name; the control line is true; "Start the demo from zero" brought the 7-step demo back`;
   });
   // ---- A module that comes inside an image (spec 2, Phase B, Requirements 21, 22 and 23.2) ----
   // The page under test bundles the frozen agent plus a custom section: the same code under another SHA-256, so an image of

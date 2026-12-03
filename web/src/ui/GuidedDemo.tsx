@@ -10,6 +10,8 @@ export interface DemoStep {
   run?: () => Promise<void>;
   /** Button text when the step has more than one action (e.g. "Fork", then "Run both"). */
   action?: string;
+  /** Why the step's action is not offered right now (it would fail): shown instead of the button. */
+  blocked?: string;
   /** The step ends with something the user does outside this page (open the file in another window): shown once the button has run. */
   manual?: boolean;
   done: boolean;
@@ -66,7 +68,8 @@ export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }
               {step.title}
             </div>
             <p className="mb-2 text-xs text-muted">{step.detail}</p>
-            {step.run && active && (
+            {step.run && active && step.blocked && <p id={`demo-${step.id}-blocked`} className="text-xs text-warn-300">{step.blocked}</p>}
+            {step.run && active && !step.blocked && (
               <Button id={`demo-${step.id}`} variant="primary" disabled={busy} onClick={() => void step.run!()}>{step.action ?? c.doIt}</Button>
             )}
             {step.manual && step.done && (
@@ -117,7 +120,7 @@ export function DemoBar({ steps, busy, children }: { steps: DemoStep[]; busy: bo
           {next ? (
             <>
               <span>{c.next} <strong className="text-strong">{next.title}</strong></span>
-              {next.run && <Button id={`demo-bar-${next.id}`} variant="primary" disabled={busy} onClick={() => void next.run!()}>{next.action ?? c.doIt}</Button>}
+              {next.run && !next.blocked && <Button id={`demo-bar-${next.id}`} variant="primary" disabled={busy} onClick={() => void next.run!()}>{next.action ?? c.doIt}</Button>}
             </>
           ) : <span>{c.allDone}</span>}
         </div>
