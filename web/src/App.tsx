@@ -19,6 +19,8 @@ import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel, type SavedImage } from './ui/ImagePanel.js';
 import { Inspector } from './ui/Inspector.js';
 import { PlainError } from './ui/PlainError.js';
+import { Narrator } from './ui/Narrator.js';
+import { narrate } from './ui/narration.js';
 import { EditDialog } from './ui/EditDialog.js';
 import { editDialogFor } from './ui/editDialogData.js';
 import { ModuleConsent } from './ui/ModuleConsent.js';
@@ -259,6 +261,8 @@ export default function App() {
   const shownInspect = inspect && inspect.branch === branchId && inspect.step === step ? inspect : null;
   const shownHeatmap = heatmap && heatmap.branch === branchId && heatmap.step === step ? heatmap : null;
   const shownFork = forked ? forkSummary : null;
+  // What the page says about the last thing done (spec 3, U1), from the Transcript and the state.
+  const narration = state ? narrate({ state, race }, lang) : null;
   // The branch that has a question waiting without an answer, for the plain LiveRequired message.
   const blockedBranch = state?.branches.find(b => b.status === 'blocked' && b.pending) ?? null;
   // One dialog for a stop caused by the user's own edit. Closing it leaves the branch stopped; it does not open again for the same stop.
@@ -422,7 +426,11 @@ export default function App() {
         onLang={setLang}
       />
       <HowItWorks chunkCount={state?.chunkCount ?? null} changed={latestChange && latestChange.step === mainStep && latestChange.previous ? latestChange.changed : null} changedStep={latestChange && latestChange.step === mainStep && latestChange.previous ? latestChange.step : null} />
-      {state && main && <DemoBar steps={demo} busy={busyAction} />}
+      {state && main && (
+        <DemoBar steps={demo} busy={busyAction}>
+          <Narrator narration={narration} onLook={panel => void reveal(panel)} />
+        </DemoBar>
+      )}
       {dragging && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent-950/70 text-lg text-accent-100">{c.drop}</div>
       )}

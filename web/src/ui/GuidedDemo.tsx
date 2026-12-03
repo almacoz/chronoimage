@@ -93,7 +93,7 @@ export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }
  * each "Do it" scrolls to its result and the full Guided demo panel leaves the
  * screen. Its button runs the same action as the panel's.
  */
-export function DemoBar({ steps, busy }: { steps: DemoStep[]; busy: boolean }) {
+export function DemoBar({ steps, busy, children }: { steps: DemoStep[]; busy: boolean; children?: ReactNode }) {
   const c = useCopy(COPY);
   const current = steps.findIndex(s => !s.done);
   const next = current >= 0 ? steps[current] : null;
@@ -122,6 +122,7 @@ export function DemoBar({ steps, busy }: { steps: DemoStep[]; busy: boolean }) {
           ) : <span>{c.allDone}</span>}
         </div>
       </div>
+      {children}
     </nav>
   );
 }

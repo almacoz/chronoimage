@@ -278,10 +278,24 @@ try {
     return reason;
   });
 
+  /** The narrator's current sentence and the panel it points to; "Look at it here" must scroll there and frame it (spec 3, U1). */
+  const narrated = async who => ({ text: await who.text('#narrator-text'), panel: await who.evaluate("document.getElementById('narrator').dataset.panel") });
+  const lookAtIt = async who => {
+    const { panel } = await narrated(who);
+    await who.evaluate("window.scrollTo(0, 0)");
+    await who.evaluate("document.getElementById('narrator-look').click()");
+    await who.waitFor(`the narrator frames #${panel}`, `document.getElementById('${panel}')?.classList.contains('ci-emphasis') && (() => { const r = document.getElementById('${panel}').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()`, 10_000);
+    return panel;
+  };
   await step('crash at step 9: notifier with surviving storage', async () => {
     await h.click('#crash');
     await h.waitFor('notifier', "!!document.getElementById('notifier')");
-    return (await h.text('#crashed')).slice(0, 150);
+    // The narrator says it with the number of copies the engine holds, and points to the recovery panel.
+    await h.waitFor('the narrator on the crash', "document.getElementById('narrator-text')?.textContent.startsWith('The agent fell at step 9.')");
+    const crashed = await narrated(h);
+    if (crashed.text !== 'The agent fell at step 9. Its live memory was lost; its 9 copies were not. Now compare three ways to get back.' || crashed.panel !== 'recover-panel') throw new Error(`narrator on the crash: ${JSON.stringify(crashed)}`);
+    const framed = await lookAtIt(h);
+    return `${(await h.text('#crashed')).slice(0, 110)} | narrator: "${crashed.text.slice(0, 60)}…" → frames #${framed}`;
   });
 
   await step('race all three, 5 repetitions', async () => {
@@ -289,6 +303,9 @@ try {
     await h.waitFor('race results', "!!document.getElementById('race-results')", 120_000);
     const rows = await raceRows(h);
     assertRaceHashes(rows, 5);
+    // Spec 3, U1: the narrator repeats the table's sentence word for word, and points to the results.
+    const said = await narrated(h);
+    if (said.text !== (await h.text('#race-conclusion')) || said.panel !== 'race-results') throw new Error(`narrator on the race: ${JSON.stringify(said)}`);
     // Spec 3, N3: names that explain themselves, and one sentence above the table made of this run's own medians.
     const names = await h.evaluate("[...document.querySelectorAll('#race-results tr[data-strategy]')].map(r => r.dataset.strategy + '=' + r.querySelector('td div').firstChild.textContent.trim())");
     const wantNames = ['cold=Start from zero', 'replay=Replay with the saved answers', 'restore=Paste the copy'];
@@ -516,7 +533,11 @@ try {
     await f.waitFor('ready at 9', "document.getElementById('status')?.textContent.includes('ready, step 9')");
     const gap = await f.text('#timeline-not-in-image');
     if (gap !== 'Steps 1–8 are not in the image') throw new Error(`timeline after import: ${gap}`);
-    const imported = (await f.text('#imported')).match(/resumed in [^(]+/)?.[0];
+    // The restore time moved from the Image panel to the narrator (spec 3, U1); the panel keeps one short line.
+    const short = await f.text('#imported');
+    if (!/^Resumed from an image of step 9 \(saved .* UTC, [\d.]+ KiB\)\. What it did is in "What just happened"\.$/.test(short)) throw new Error(`short line: ${short}`);
+    const imported = (await f.text('#narrator-text')).match(/came back at step 9 in [\d.]+ ms/)?.[0];
+    if (!imported) throw new Error(`narrator after opening an image: ${await f.text('#narrator-text')}`);
     await f.click('#run');
     await f.waitFor('fresh done', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 60_000);
     if ((await f.text('#run-label')) !== 'RECORDED') throw new Error('label');
@@ -888,6 +909,18 @@ try {
     await s.h.waitFor('the editor lists the edit', "document.getElementById('live-edits')?.textContent.includes('father') && document.getElementById('live-edits').textContent.includes('zebrafish')", 15_000);
     const options = await s.h.evaluate("[...document.getElementById('live-term').options].map(o => o.textContent)");
     if (!options.includes('zebrafish') || options.includes('father')) throw new Error(`the editor's term list: ${options.join(', ')}`);
+    // Spec 3, U1: right after the edit the narrator says what changed, with the pieces rewritten (the same count the map paints in red).
+    const editedCells = await s.h.evaluate("document.querySelectorAll('#heatmap [data-kind=\"edited\"]').length");
+    await s.h.waitFor('the narrator on the edit', "/^You changed «father» to «zebrafish»\\./.test(document.getElementById('narrator-text')?.textContent ?? '')", 15_000);
+    const said = await narrated(s.h);
+    const expectedSaid = `You changed «father» to «zebrafish». ${editedCells} ${editedCells === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory). At the next step the agent will use it in its question.`;
+    if (said.text !== expectedSaid || said.panel !== 'memory-panel') throw new Error(`narrator on the edit: ${JSON.stringify(said)} (expected ${expectedSaid})`);
+    await s.h.click('#lang-es');
+    await s.h.waitFor('Spanish narrator', "document.getElementById('narrator-text')?.textContent.startsWith('Cambiaste «father» por «zebrafish».')", 10_000);
+    if ((await s.h.text('#narrator-look')) !== 'Míralo aquí →') throw new Error('the look button in Spanish');
+    await s.h.click('#lang-en');
+    await s.h.waitFor('English narrator', "document.getElementById('narrator-text')?.textContent === " + JSON.stringify(expectedSaid), 10_000);
+    if (await s.h.evaluate("document.querySelectorAll('#narrator').length") !== 1) throw new Error('more than one narrator');
     // N7-C: the Memory map paints the chunks the edit changed (from the manifest diff), with its own legend entry. The renamed row is 48 bytes,
     // so at least one chunk, and every painted cell has the 'edited' kind, not 'changed'.
     await s.h.evaluate("document.querySelector('#memory-panel > details').open = true");

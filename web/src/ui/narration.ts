@@ -1,0 +1,125 @@
+import type { AppState, BranchView } from '../runtime/api.js';
+import type { RaceResult } from '../runtime/race.js';
+import { bytes, int } from './format.js';
+import type { Lang } from './i18n.js';
+import { HEADLINE_COPY, raceHeadline, sentenceMs } from './raceHeadline.js';
+type Entry = AppState['transcript'][number];
+export interface Narration {
+  /** The two plain sentences (the second may be empty), with the key figure of the action, measured. */
+  text: string;
+  /** The panel "Look at it here" scrolls to and frames. */
+  panel: string;
+  /** Identifies the action narrated, so the page can tell a new one from the same one shown again. */
+  seq: number;
+}
+export interface NarratorInput {
+  state: AppState;
+  race: RaceResult | null;
+}
+const COPY = {
+  en: {
+    boot: (wf: number) => `You started a new run of the agent (work factor ${wf}). Nothing has run yet.`,
+    bootNext: 'Press Run, or take one step at a time.',
+    stepMid: (step: number, compute: string, capture: string, changed: string) => `The agent took step ${step} in ${compute}, and a copy of its memory was saved in ${capture}: ${changed} pieces changed.`,
+    stepFinal: (step: number) => `The agent finished: its final answer arrived at step ${step}.`,
+    stepAfter: (copies: number) => `You now have ${copies} saved copies of its memory, one per step.`,
+    crash: (step: number, copies: number) => `The agent fell at step ${step}. Its live memory was lost; its ${copies} copies were not.`,
+    crashNext: 'Now compare three ways to get back.',
+    restore: (step: number, ms: string) => `You pasted the copy of step ${step} into a new agent in ${ms}. No step was repeated.`,
+    fork: (step: number, a: number, b: number) => `You forked at step ${step}: A keeps strategy ${a} (the control) and B tries strategy ${b}.`,
+    forkNext: 'Run both to see what changes.',
+    exportLine: (step: number, size: string, ms: string) => `You saved a copy of step ${step}: ${size}, written in ${ms}. It is a .chrono file, a verifiable copy (not signed).`,
+    exportNext: 'Open it in another window to hand it over.',
+    importLine: (step: number, ms: string) => `You opened an image: a new agent came back at step ${step} in ${ms}, with every piece of memory checked by its fingerprint.`,
+    importNext: (step: number) => step > 1 ? `Steps 1–${step - 1} are not in the image, only the copy of step ${step}.` : 'It carries only that first copy.',
+    editName: (from: string, to: string, chunks: number) => `You changed «${from}» to «${to}». ${chunks} ${chunks === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory).`,
+    editScore: (term: string, from: string, to: string, chunks: number) => `You changed the score of «${term}» from ${from} to ${to}. ${chunks} ${chunks === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory).`,
+    editNext: 'At the next step the agent will use it in its question.',
+    editNextScore0: 'This branch ranks by degree, so a score does not move the word: the agent keeps asking recorded questions.',
+    editNextScore1: 'This branch ranks by score, so the next question can change.',
+    module: 'The file carries its own agent module. Nothing has run: you decide whether to run it.',
+    moduleDone: (action: 'confirmed' | 'cancelled') => action === 'confirmed' ? 'You accepted the module from the file; it is now the module of this run.' : 'You declined the module from the file; nothing changed.',
+    live: 'Live LLM is on: the next questions go to the model provider and spend credit.',
+    recorded: 'Back to Recorded: the agent answers from saved answers, with no network.',
+    here: 'Look at it here →',
+  },
+  es: {
+    boot: (wf: number) => `Empezaste una ejecución nueva del agente (work factor ${wf}). Todavía no ha corrido nada.`,
+    bootNext: 'Pulsa Ejecutar, o avanza paso a paso.',
+    stepMid: (step: number, compute: string, capture: string, changed: string) => `El agente dio el paso ${step} en ${compute}, y se guardó una copia de su memoria en ${capture}: cambiaron ${changed} trozos.`,
+    stepFinal: (step: number) => `El agente terminó: su respuesta final llegó en el paso ${step}.`,
+    stepAfter: (copies: number) => `Ahora tienes ${copies} copias guardadas de su memoria, una por paso.`,
+    crash: (step: number, copies: number) => `El agente se cayó en el paso ${step}. Su memoria viva se perdió; sus ${copies} copias no.`,
+    crashNext: 'Ahora compara tres formas de volver.',
+    restore: (step: number, ms: string) => `Pegaste la copia del paso ${step} en un agente nuevo en ${ms}. No se repitió ningún paso.`,
+    fork: (step: number, a: number, b: number) => `Bifurcaste en el paso ${step}: A conserva la estrategia ${a} (el control) y B prueba la estrategia ${b}.`,
+    forkNext: 'Ejecuta ambas para ver qué cambia.',
+    exportLine: (step: number, size: string, ms: string) => `Guardaste una copia del paso ${step}: ${size}, escrita en ${ms}. Es un archivo .chrono, una copia verificable (no firmada).`,
+    exportNext: 'Ábrelo en otra ventana para entregarlo.',
+    importLine: (step: number, ms: string) => `Abriste una imagen: un agente nuevo volvió al paso ${step} en ${ms}, con cada trozo de memoria comprobado por su huella.`,
+    importNext: (step: number) => step > 1 ? `Los pasos 1–${step - 1} no vienen en la imagen, solo la copia del paso ${step}.` : 'Solo trae esa primera copia.',
+    editName: (from: string, to: string, chunks: number) => `Cambiaste «${from}» por «${to}». Se reescribió${chunks === 1 ? '' : 'ron'} ${chunks} ${chunks === 1 ? 'trozo' : 'trozos'} (en rojo en Memoria).`,
+    editScore: (term: string, from: string, to: string, chunks: number) => `Cambiaste el score de «${term}» de ${from} a ${to}. Se reescribió${chunks === 1 ? '' : 'ron'} ${chunks} ${chunks === 1 ? 'trozo' : 'trozos'} (en rojo en Memoria).`,
+    editNext: 'En el próximo paso el agente lo usará en su pregunta.',
+    editNextScore0: 'Esta rama ordena por grado, así que un score no mueve la palabra: el agente sigue haciendo preguntas grabadas.',
+    editNextScore1: 'Esta rama ordena por score, así que la próxima pregunta puede cambiar.',
+    module: 'El archivo trae su propio módulo del agente. No se ha ejecutado nada: tú decides si correrlo.',
+    moduleDone: (action: 'confirmed' | 'cancelled') => action === 'confirmed' ? 'Aceptaste el módulo del archivo; ahora es el módulo de esta ejecución.' : 'Rechazaste el módulo del archivo; nada cambió.',
+    live: 'El LLM en vivo está activado: las próximas preguntas van al proveedor del modelo y gastan crédito.',
+    recorded: 'De vuelta a Grabado: el agente responde con respuestas guardadas, sin red.',
+    here: 'Míralo aquí →',
+  },
+} as const;
+export const narratorHere = (lang: Lang): string => COPY[lang].here;
+/**
+ * What the page says right after the last thing done, in two plain sentences with that action's measured figure. It reads the Transcript's
+ * last action (the order of actions is the order of the Transcript) and the engine's state; a figure that is not available is left out,
+ * never filled. Errors are not narrated here: they have their own message (spec 3, U2).
+ */
+export function narrate(input: NarratorInput, lang: Lang): Narration | null {
+  const { state, race } = input;
+  const c = COPY[lang];
+  const last = [...state.transcript].reverse().find((e: Entry) => e.kind !== 'error');
+  if (!last) return null;
+  const main = state.branches[0];
+  const two = (a: string, b: string) => (b ? `${a} ${b}` : a);
+  switch (last.kind) {
+    case 'boot':
+      return { seq: last.seq, panel: 'run-panel', text: two(c.boot(last.workFactor), c.bootNext) };
+    case 'step': {
+      if (last.final) return { seq: last.seq, panel: 'run-panel', text: two(c.stepFinal(last.step), c.stepAfter(branchOf(state, last.branch)?.snapshotSteps.length ?? 0)) };
+      const copies = branchOf(state, last.branch)?.snapshotSteps.length ?? 0;
+      return { seq: last.seq, panel: 'run-panel', text: two(c.stepMid(last.step, sentenceMs(last.computeMs), sentenceMs(last.captureMs), int(last.changedChunks)), copies > 0 ? c.stepAfter(copies) : '') };
+    }
+    case 'crash':
+      return { seq: last.seq, panel: 'recover-panel', text: two(c.crash(last.step, main.snapshotSteps.filter(s => s <= last.step).length), c.crashNext) };
+    case 'race': {
+      const headline = race && race.step === last.step ? raceHeadline(race, HEADLINE_COPY[lang]) : null;
+      return headline ? { seq: last.seq, panel: 'race-results', text: headline } : null;
+    }
+    case 'restore':
+      return { seq: last.seq, panel: 'run-panel', text: c.restore(last.step, sentenceMs(last.restoreMs)) };
+    case 'fork':
+      return { seq: last.seq, panel: 'fork-panel', text: two(c.fork(last.step, last.strategies[0], last.strategies[1]), c.forkNext) };
+    case 'export':
+      return { seq: last.seq, panel: 'image-section', text: two(c.exportLine(last.step, bytes(last.imageBytes), sentenceMs(last.timeMs)), c.exportNext) };
+    case 'import':
+      return { seq: last.seq, panel: 'run-panel', text: two(c.importLine(last.step, sentenceMs(last.restoreMs)), c.importNext(last.step)) };
+    case 'edit': {
+      const edit = branchOf(state, last.branch)?.edits.filter(e => e.step === last.step && e.field === last.field && e.term === last.term).at(-1);
+      const chunks = edit?.chunks.length;
+      if (chunks === undefined) return null;
+      const strategy = branchOf(state, last.branch)?.strategy ?? 0;
+      const first = last.field === 'name' ? c.editName(String(last.from), String(last.to), chunks) : c.editScore(last.term, int(Number(last.from)), int(Number(last.to)), chunks);
+      const next = last.field === 'name' ? c.editNext : strategy === 0 ? c.editNextScore0 : c.editNextScore1;
+      return { seq: last.seq, panel: 'memory-panel', text: two(first, next) };
+    }
+    case 'module':
+      return { seq: last.seq, panel: 'module-consent', text: last.action === 'found' ? c.module : c.moduleDone(last.action) };
+    case 'mode':
+      return { seq: last.seq, panel: 'run-panel', text: last.mode === 'live' ? c.live : c.recorded };
+  }
+}
+function branchOf(state: AppState, id: string): BranchView | undefined {
+  return state.branches.find(b => b.id === id);
+}

@@ -7,7 +7,7 @@ import { Help } from './Help.js';
 import type { HelpTerm } from './helpText.js';
 import { runtimeText, useCopy, useLang } from './i18n.js';
 import { Button, Stat } from './Panel.js';
-import { raceHeadline } from './raceHeadline.js';
+import { HEADLINE_COPY, raceHeadline } from './raceHeadline.js';
 
 const HELP_TERM: Record<RecoveryStrategy, HelpTerm> = { cold: 'cold', replay: 'replay', restore: 'restore' };
 
@@ -30,11 +30,6 @@ const en = {
   stale: (step: number) => `Previous measurement (crash at step ${step}). The run has moved on since; crash again to measure the current state.`,
   intro: (step: number, cursor: number, n: number) =>
     `Recovering the state at step ${step} (${cursor} answers before it). n = ${n} per strategy, one warm-up pass discarded, order rotated each pass. Times measured with performance.now() in this browser's Worker.`,
-  conclusion: {
-    same: (replay: string, restore: string) => `All three reach the same state (equal fingerprints). Replaying takes ${replay}; pasting the copy takes ${restore}.`,
-    notSame: (replay: string, restore: string) => `The three methods do not all reach the same state (see the table). Replaying took ${replay}; pasting the copy took ${restore}.`,
-    cold: (wait: string, cost: string | null) => ` Starting from zero would also wait ${wait} for the AI${cost ? ` and cost ${cost}` : ''} (derived from the recorded answers).`,
-  },
   head: { strategy: 'strategy', median: 'median', range: 'range', compute: 'guest compute (median)', hash: 'state hash' },
   stopped: (k: number, n: number) => `stopped ${k}/${n}`,
   match: (k: number, n: number) => `${k}/${n} match`,
@@ -69,11 +64,6 @@ const es: typeof en = {
   stale: (step: number) => `Medición anterior (fallo en el paso ${step}). La ejecución ya siguió; vuelve a provocar el fallo para medir el estado actual.`,
   intro: (step: number, cursor: number, n: number) =>
     `Recuperando el estado del paso ${step} (${cursor} respuestas antes). n = ${n} por estrategia, una pasada de calentamiento descartada, orden rotado en cada pasada. Tiempos medidos con performance.now() en el Worker de este navegador.`,
-  conclusion: {
-    same: (replay: string, restore: string) => `Las tres llegan al mismo estado (huellas iguales). Repetir tarda ${replay}; pegar la copia tarda ${restore}.`,
-    notSame: (replay: string, restore: string) => `Los tres métodos no llegan todos al mismo estado (mira la tabla). Repetir tardó ${replay}; pegar la copia tardó ${restore}.`,
-    cold: (wait: string, cost: string | null) => ` Empezar de cero además esperaría ${wait} a la IA${cost ? ` y costaría ${cost}` : ''} (derivado de las respuestas grabadas).`,
-  },
   head: { strategy: 'estrategia', median: 'mediana', range: 'rango', compute: 'cómputo del agente (mediana)', hash: 'hash del estado' },
   stopped: (k: number, n: number) => `detenida ${k}/${n}`,
   match: (k: number, n: number) => `${k}/${n} coinciden`,
@@ -110,7 +100,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
   const editedBefore = race ? main.edits.filter(e => e.step <= race.step) : [];
   // The table measured a crash that is no longer the current state (restored, or crashed elsewhere since).
   const stale = race !== null && state.crash?.step !== race.step;
-  const headline = race ? raceHeadline(race, c.conclusion) : null;
+  const headline = race ? raceHeadline(race, HEADLINE_COPY[lang]) : null;
 
   return (
     <div className="space-y-4" id="recovery">
