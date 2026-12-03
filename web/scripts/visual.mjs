@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { connect, pageHelpers, sleep } from './cdp.mjs';
 
 export const VISUAL_WIDTHS = [1280, 390];
-export const VISUAL_STATES = ['initial', 'run', 'inspector', 'heatmap', 'crash', 'race', 'fork'];
+export const VISUAL_STATES = ['initial', 'consent', 'run', 'inspector', 'heatmap', 'crash', 'race', 'fork'];
 
 const STYLE_PROPS = [
   'color', 'background-color', 'background-image', 'background-size',
@@ -106,7 +106,7 @@ const MASK = `(on) => {
   return true;
 }`;
 
-export async function visualPass({ browser, cdpPort, url, theme, width, outDir }) {
+export async function visualPass({ browser, cdpPort, url, theme, width, outDir, foreignImage }) {
   mkdirSync(outDir, { recursive: true });
   const { result: { browserContextId } } = await browser.send('Target.createBrowserContext', {});
   const { result: { targetId } } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -150,6 +150,12 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir }
   // Harness-only CSS: no transitions, so a capture never lands mid-fade.
   await h.evaluate(`(() => { const st = document.createElement('style'); st.dataset.visualHarness = ''; st.textContent = '*, *::before, *::after { transition: none !important; caret-color: transparent !important; }'; document.head.append(st); return true; })()`);
   await capture('initial', 'html');
+  // The consent notice (a module found in a file, not yet confirmed): it exists only while a file waits, so no other state shows it.
+  await h.setFile('#image-file', foreignImage);
+  await h.waitFor('consent notice', "!!document.getElementById('module-consent')");
+  await capture('consent', '#module-consent');
+  await h.click('#module-cancel');
+  await h.waitFor('consent notice closed', "!document.getElementById('module-consent')");
 
   await h.click('#run');
   await h.waitFor('done', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);

@@ -78,6 +78,36 @@ const press = async (page, key) => {
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(key === 'Enter' ? { text: '\r' } : key === ' ' ? { text: ' ' } : {}) });
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
 };
+/**
+ * An image of the real agent, at step 3, that carries `makeModule(frozenWasm, helpers)` as its module instead of the frozen one.
+ * Built in Node with the same vite the build uses, so the TypeScript sources are the ones under test. Returns the file's path.
+ */
+async function buildForeignImage(fileName, makeModule) {
+  const frozen = readFileSync(new URL('../public/agent.wasm', import.meta.url));
+  const vite = await createServer({ root: new URL('..', import.meta.url).pathname, server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { Runtime } = await vite.ssrLoadModule('/src/runtime/runtime.ts');
+    const { EffectRouter, RecordedExecutor } = await vite.ssrLoadModule('/src/runtime/effects.ts');
+    const { exportImage } = await vite.ssrLoadModule('/src/runtime/image.ts');
+    const builders = await vite.ssrLoadModule('/src/runtime/wasmBuilder.ts');
+    const fixtures = JSON.parse(readFileSync(new URL('../public/fixtures/recorded.json', import.meta.url), 'utf8'));
+    const run = await Runtime.create({
+      module: await WebAssembly.compile(frozen), router: new EffectRouter(await RecordedExecutor.fromFixtureSet(fixtures), null), workFactor: 500,
+    });
+    for (let i = 0; i < 3; i++) await run.advance();
+    const module = makeModule(new Uint8Array(frozen), builders);
+    if (!WebAssembly.validate(module)) throw new Error(`${fileName}: the module does not validate`);
+    const { bytes } = await exportImage({
+      store: run.chunkStore, snapshot: run.snapshot(3), log: run.effectLog, moduleSha256: createHash('sha256').update(module).digest('hex'),
+      strategy: 0, workFactor: 500, module,
+    });
+    const path = join(downloads, fileName);
+    writeFileSync(path, bytes);
+    return path;
+  } finally {
+    await vite.close();
+  }
+}
 const COLLAPSIBLE = ['inspector-panel', 'memory-panel', 'image-section', 'transcript-panel'];
 const effectOf = h => h.evaluate(`(() => { const q = id => document.getElementById(id); return q('fork-effect') && {
   control: q('fork-control').dataset.matches, differ: Number(q('fork-top').dataset.differ), chunks: Number(q('fork-chunks').dataset.chunks),
@@ -110,9 +140,11 @@ try {
     const out = VISUAL === 'baseline' ? BASELINE_DIR : (process.env.VISUAL_OUT ?? mkdtempSync(join(tmpdir(), `chrono-visual-${VISUAL_THEME}-`)));
     const theme = VISUAL === 'baseline' ? 'default' : VISUAL_THEME;
     const contrastFailures = [];
+    // The consent notice exists only while a file waits, so the pass opens one: the frozen agent plus a custom section (valid, never confirmed).
+    const foreignImage = await buildForeignImage('consent-visual.chrono', (wasm, { withCustomSection }) => withCustomSection(wasm));
     for (const width of VISUAL_WIDTHS) {
       await step(`visual ${VISUAL} (${theme} theme, ${width} px)`, async () => {
-        const { saved, contrast } = await visualPass({ browser, cdpPort: CDP_PORT, url, theme, width, outDir: out });
+        const { saved, contrast } = await visualPass({ browser, cdpPort: CDP_PORT, url, theme, width, outDir: out, foreignImage });
         const checked = contrast.reduce((n, c) => n + c.checked, 0);
         const failing = contrast.flatMap(c => c.failures.map(f => `${c.state}-${width} ${f.label} ${f.ratio}:1 (needs ${f.need}:1)`));
         const onPattern = contrast.flatMap(c => c.patterned.map(l => `${c.state}-${width} ${l}`));
@@ -943,31 +975,7 @@ try {
   // ---- A module that never returns (README, Limits): what really happens, observed ----
   // The image is built in Node from the real agent with its `step` function replaced by `loop { br 0 }` (it passes the static
   // inspection, compiles and restores). The TypeScript modules are loaded with the same vite the build uses.
-  const hostileImageFile = async () => {
-    const vite = await createServer({ root: new URL('..', import.meta.url).pathname, server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
-    try {
-      const { Runtime } = await vite.ssrLoadModule('/src/runtime/runtime.ts');
-      const { EffectRouter, RecordedExecutor } = await vite.ssrLoadModule('/src/runtime/effects.ts');
-      const { exportImage } = await vite.ssrLoadModule('/src/runtime/image.ts');
-      const { replaceFunctionBody, loopsForever } = await vite.ssrLoadModule('/src/runtime/wasmBuilder.ts');
-      const fixtures = JSON.parse(readFileSync(new URL('../public/fixtures/recorded.json', import.meta.url), 'utf8'));
-      const run = await Runtime.create({
-        module: await WebAssembly.compile(frozenWasm), router: new EffectRouter(await RecordedExecutor.fromFixtureSet(fixtures), null), workFactor: 500,
-      });
-      for (let i = 0; i < 3; i++) await run.advance();
-      const hostile = replaceFunctionBody(new Uint8Array(frozenWasm), 'step', loopsForever);
-      if (!WebAssembly.validate(hostile)) throw new Error('the hostile module does not validate');
-      const { bytes } = await exportImage({
-        store: run.chunkStore, snapshot: run.snapshot(3), log: run.effectLog, moduleSha256: createHash('sha256').update(hostile).digest('hex'),
-        strategy: 0, workFactor: 500, module: hostile,
-      });
-      const path = join(downloads, 'never-returns.chrono');
-      writeFileSync(path, bytes);
-      return path;
-    } finally {
-      await vite.close();
-    }
-  };
+  const hostileImageFile = () => buildForeignImage('never-returns.chrono', (wasm, { replaceFunctionBody, loopsForever }) => replaceFunctionBody(wasm, 'step', loopsForever));
   await step('a module from an image that never returns: the page stays responsive, nothing in the page can stop it, and a reload recovers', async () => {
     const path = await hostileImageFile();
     const s = await openFresh('hostile');
