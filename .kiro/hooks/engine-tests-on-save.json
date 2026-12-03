@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "A: engine tests on save of guest/** or web/src/engine/**",
+      "trigger": "PostFileSave",
+      "description": "Runs the engine tests, the frozen-module test and the image and runtime tests after saving a guest or engine file; writes PASS/FAIL to .kiro/hooks/last-hook-a.log (stdout of a PostFileSave hook does not reach the agent).",
+      "matcher": "/(guest|web/src/engine)/",
+      "action": {
+        "type": "command",
+        "command": "sh \"$(git rev-parse --show-toplevel)/web/scripts/hooks/engine-tests.sh\"",
+        "timeout": 120
+      }
+    }
+  ]
+}

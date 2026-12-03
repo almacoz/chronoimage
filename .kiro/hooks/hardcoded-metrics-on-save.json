@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "B: hardcoded-metric candidates on save of web/src/ui/**",
+      "trigger": "PostFileSave",
+      "description": "After saving a UI source file, lists added lines that look like a hardcoded metric (number with a unit, metric-named constants); heuristic, writes to .kiro/hooks/last-hook-b.log.",
+      "matcher": "web/src/ui/",
+      "action": {
+        "type": "command",
+        "command": "node \"$(git rev-parse --show-toplevel)/web/scripts/hooks/metrics-check.mjs\"",
+        "timeout": 30
+      }
+    }
+  ]
+}
