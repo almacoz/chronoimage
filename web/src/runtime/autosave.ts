@@ -11,6 +11,16 @@
 
 export const AUTOSAVE_RECORD_VERSION = 1;
 
+/**
+ * A save starts once no step has finished for this long ("the app is idle").
+ * Chosen by Gate A1 (design.md): saving right after every step, overlapping the
+ * next one, made a 13-step Run 67.6 ms (12.3 %) slower in Chrome (median 619 ms
+ * against 551 ms, n = 12), because building the image runs on the Worker's own
+ * thread. 250 ms is the starting value the design named; it is kept only if the
+ * second measurement supports it.
+ */
+export const AUTOSAVE_QUIET_MS = 250;
+
 export interface AutosaveMeta {
   recordVersion: typeof AUTOSAVE_RECORD_VERSION;
   /** ISO time of the save. */
@@ -185,6 +195,8 @@ export interface AutosaveView {
   /** Why saving is paused right now: an unresolved notice, or an operation in progress. */
   pausedBy: 'notice' | AutosaveHold | null;
   saving: boolean;
+  /** A save is waiting for the app to be quiet (see AUTOSAVE_QUIET_MS). */
+  scheduled: boolean;
   /** True when the slot holds a record (what "Clear saved state" would delete). */
   hasSlot: boolean;
   last: AutosaveLast | null;
@@ -209,13 +221,17 @@ export class AutosaveController {
   private status: AutosaveStatus;
   private readonly holds: AutosaveHold[] = [];
   private savePromise: Promise<void> | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly quietMs: number;
+  /** Something newer than the last save exists. */
   private dirty = false;
   private hasSlot = false;
   private last: AutosaveLast | null = null;
   private lastError: AutosaveView['lastError'] = null;
   private resumed: AutosaveView['resumed'] = null;
 
-  constructor(store: AutosaveStore | null, source: AutosaveSource, onChange: () => void = () => undefined) {
+  constructor(store: AutosaveStore | null, source: AutosaveSource, onChange: () => void = () => undefined, quietMs: number = AUTOSAVE_QUIET_MS) {
+    this.quietMs = quietMs;
     this.store = store;
     this.source = source;
     this.onChange = onChange;
@@ -242,19 +258,38 @@ export class AutosaveController {
     this.onChange();
   }
 
-  /** A main-branch step finished, or a live edit re-captured the current snapshot. */
+  /**
+   * A main-branch step finished, or a live edit re-captured the current snapshot.
+   * The save waits until nothing has finished for `quietMs`; every trigger restarts
+   * that wait, and a save already in flight is never joined by a second one: when
+   * it ends, a newer trigger waits its own quiet period (Requirement 13.4).
+   */
   trigger(): void {
     if (!this.canSave()) return;
-    if (this.savePromise) {
-      this.dirty = true;
-      return;
-    }
-    this.savePromise = this.runSaves();
+    this.dirty = true;
+    if (!this.savePromise) this.arm();
+  }
+
+  private cancelScheduled(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.dirty = false;
+  }
+
+  private arm(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (this.canSave() && !this.savePromise && this.dirty) this.savePromise = this.runSave();
+      this.onChange();
+    }, this.quietMs);
+    this.onChange();
   }
 
   /** Pause saving while an import, a restore or a consent notice is in progress. Call the result to release. */
   hold(kind: AutosaveHold): () => void {
     this.holds.push(kind);
+    this.cancelScheduled(); // a save that was waiting for quiet must not run during the operation
     this.onChange();
     let released = false;
     return () => {
@@ -307,6 +342,7 @@ export class AutosaveController {
   /** Discard and "Clear saved state": delete the slot; autosaving resumes. */
   async clear(): Promise<void> {
     if (!this.store) return;
+    this.cancelScheduled();
     try {
       await this.store.clear();
       this.hasSlot = false;
@@ -319,9 +355,12 @@ export class AutosaveController {
     this.onChange();
   }
 
-  /** Resolves when no save is in flight (for tests and for orderly shutdown). */
+  /** Resolves when no save is waiting or in flight (for tests). */
   async whenIdle(): Promise<void> {
-    while (this.savePromise) await this.savePromise;
+    while (this.timer || this.savePromise) {
+      if (this.savePromise) await this.savePromise;
+      else await new Promise<void>(resolve => setTimeout(resolve, Math.max(1, this.quietMs / 4)));
+    }
   }
 
   view(): AutosaveView {
@@ -330,6 +369,7 @@ export class AutosaveController {
       status: this.status,
       pausedBy: noticeOpen ? 'notice' : (this.holds[0] ?? null),
       saving: this.savePromise !== null,
+      scheduled: this.timer !== null,
       hasSlot: this.hasSlot,
       last: this.last,
       lastError: this.lastError,
@@ -341,16 +381,16 @@ export class AutosaveController {
     return this.store !== null && this.status.kind === 'idle' && this.holds.length === 0;
   }
 
-  private async runSaves(): Promise<void> {
+  private async runSave(): Promise<void> {
+    this.dirty = false;
     this.onChange();
     try {
-      do {
-        this.dirty = false;
-        await this.saveOnce();
-      } while (this.dirty && this.canSave());
+      await this.saveOnce();
     } finally {
       this.savePromise = null;
-      this.onChange();
+      // Something finished while this save ran: it waits its own quiet period.
+      if (this.dirty && this.canSave()) this.arm();
+      else this.onChange();
     }
   }
 

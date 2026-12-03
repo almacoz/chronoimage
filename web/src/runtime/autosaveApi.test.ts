@@ -22,12 +22,18 @@ function loaders(store: MemoryStore | undefined, overrides: Partial<Loaders> = {
   return { loadModule: async () => wasm, loadFixtures: async () => fixtures, liveFetch: null, autosave: store, ...overrides };
 }
 
-/** The API has no handle on the controller, so wait for it through the events it publishes. */
+/**
+ * The API has no handle on the controller, so wait for it through its published
+ * view: a save is either waiting for the quiet period (scheduled) or running (saving).
+ * Two consecutive idle readings, so a save armed between them is not missed.
+ */
 async function settled(api: ReturnType<typeof createRuntimeApi>): Promise<void> {
-  for (let i = 0; i < 200; i++) {
+  let idle = 0;
+  for (let i = 0; i < 400; i++) {
     const { autosave } = await api.getState();
-    if (!autosave.saving) return;
-    await new Promise(resolve => setTimeout(resolve, 5));
+    idle = autosave.saving || autosave.scheduled ? 0 : idle + 1;
+    if (idle >= 2) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
   }
   throw new Error('autosave did not settle');
 }

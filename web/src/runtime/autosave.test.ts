@@ -17,6 +17,10 @@ import {
 } from './autosave.js';
 
 const HASH = 'a'.repeat(64);
+/** A short quiet period, so the tests do not wait the real 250 ms each time. */
+const QUIET = 20;
+const make = (store: MemoryStore | null, src: AutosaveSource) => new AutosaveController(store, src, undefined, QUIET);
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 function record(step: number, bytes = 16): AutosaveRecord {
   const image = new Uint8Array(bytes).fill(step);
@@ -44,7 +48,7 @@ describe('AutosaveController', () => {
   it('saves after a trigger and reports the measured times', async () => {
     const store = new MemoryStore();
     const { state, src } = source();
-    const c = new AutosaveController(store, src);
+    const c = make(store, src);
     await c.start();
     state.step = 3;
     c.trigger();
@@ -59,24 +63,43 @@ describe('AutosaveController', () => {
     expect(structuredClone(view)).toEqual(view);
   });
 
-  it('coalesces: one save in flight, and the next one is of the latest step only', async () => {
+  it('waits for quiet: steps finishing close together make one save, of the latest step', async () => {
+    const store = new MemoryStore();
+    const { state, src } = source();
+    const c = make(store, src);
+    await c.start();
+    for (const step of [1, 2, 3, 4]) {
+      state.step = step;
+      c.trigger();
+      await sleep(QUIET / 4); // each step restarts the wait
+    }
+    expect(store.written).toHaveLength(0);
+    expect(c.view().scheduled).toBe(true);
+    await c.whenIdle();
+    expect(store.written.map(r => r.meta.step)).toEqual([4]);
+    expect(state.calls).toBe(1);
+  });
+
+  it('a step that finishes while a save is in flight waits its own quiet period and is saved after it, not alongside it', async () => {
     const store = new MemoryStore();
     const release = store.holdWrites();
     const { state, src } = source();
-    const c = new AutosaveController(store, src);
+    const c = make(store, src);
     await c.start();
     state.step = 1;
-    c.trigger(); // save of step 1 starts and waits at the Store
+    c.trigger();
+    await sleep(QUIET * 3); // the quiet period passed: the save of step 1 started and waits at the Store
+    expect(c.view().saving).toBe(true);
     state.step = 2;
     c.trigger();
     state.step = 3;
     c.trigger();
-    state.step = 4;
-    c.trigger();
+    await sleep(QUIET * 3);
     expect(c.view().saving).toBe(true);
+    expect(state.calls).toBe(1); // no second save started while the first was in flight
     release();
     await c.whenIdle();
-    expect(store.written.map(r => r.meta.step)).toEqual([1, 4]);
+    expect(store.written.map(r => r.meta.step)).toEqual([1, 3]);
     expect(state.calls).toBe(2);
   });
 
@@ -84,7 +107,7 @@ describe('AutosaveController', () => {
     const store = new MemoryStore();
     store.setRaw(record(9));
     const { state, src } = source();
-    const c = new AutosaveController(store, src);
+    const c = make(store, src);
     await c.start();
     expect(c.view().status).toMatchObject({ kind: 'pending', meta: { step: 9 } });
     expect(c.view().pausedBy).toBe('notice');
@@ -106,7 +129,7 @@ describe('AutosaveController', () => {
   it('does not save while an import, restore or consent is in progress, and saves again after', async () => {
     const store = new MemoryStore();
     const { state, src } = source();
-    const c = new AutosaveController(store, src);
+    const c = make(store, src);
     await c.start();
     state.step = 2;
     for (const kind of ['import', 'restore', 'consent'] as const) {
@@ -125,7 +148,7 @@ describe('AutosaveController', () => {
   it('quota exceeded: keeps the previous record, reports the reason, never throws, and retries at the next trigger', async () => {
     const store = new MemoryStore();
     const { state, src } = source();
-    const c = new AutosaveController(store, src);
+    const c = make(store, src);
     await c.start();
     state.step = 1;
     c.trigger();
@@ -148,7 +171,7 @@ describe('AutosaveController', () => {
   it('an error while capturing the image is status, not an exception', async () => {
     const store = new MemoryStore();
     const { state, src } = source();
-    const c = new AutosaveController(store, src);
+    const c = make(store, src);
     await c.start();
     state.step = 1;
     state.fail = new Error('Chunk is missing from the store');
@@ -160,7 +183,7 @@ describe('AutosaveController', () => {
 
   it('a Store that is unavailable disables autosave with the reason and changes nothing else', async () => {
     const { state, src } = source();
-    const c = new AutosaveController(new UnavailableStore('IndexedDB is not available in this browser'), src);
+    const c = new AutosaveController(new UnavailableStore('IndexedDB is not available in this browser'), src, undefined, QUIET);
     await c.start();
     expect(c.view().status).toEqual({ kind: 'unavailable', reason: 'IndexedDB is not available in this browser' });
     state.step = 1;
@@ -172,7 +195,7 @@ describe('AutosaveController', () => {
 
   it('with no Store at all the controller is inert', async () => {
     const { state, src } = source();
-    const c = new AutosaveController(null, src);
+    const c = make(null, src);
     await c.start();
     state.step = 1;
     c.trigger();
@@ -185,7 +208,7 @@ describe('AutosaveController', () => {
       const store = new MemoryStore();
       store.setRaw(record(9));
       const { state, src } = source();
-      const c = new AutosaveController(store, src);
+      const c = make(store, src);
       await c.start();
       let seen: AutosaveRecord | null = null;
       const outcome = await c.resume(async r => {
@@ -206,7 +229,7 @@ describe('AutosaveController', () => {
       const store = new MemoryStore();
       store.setRaw(record(9));
       const { state, src } = source();
-      const c = new AutosaveController(store, src);
+      const c = make(store, src);
       await c.start();
       const before = JSON.stringify(Array.from((store.peek() as AutosaveRecord).image));
       const outcome = await c.resume(async () => {
@@ -230,7 +253,7 @@ describe('AutosaveController', () => {
       const store = new MemoryStore();
       store.setRaw(record(5));
       const { src } = source();
-      const c = new AutosaveController(store, src);
+      const c = make(store, src);
       await c.start();
       store.setRaw(record(7)); // another tab saved a newer step
       const outcome = await c.resume(async r => ({ step: r.meta.step, verifyMs: 1, restoreMs: 1 }));
@@ -238,7 +261,7 @@ describe('AutosaveController', () => {
 
       const gone = new MemoryStore();
       gone.setRaw(record(5));
-      const c2 = new AutosaveController(gone, src);
+      const c2 = make(gone, src);
       await c2.start();
       await gone.clear();
       const missing = await c2.resume(async () => ({ step: 0, verifyMs: 0, restoreMs: 0 }));
@@ -250,7 +273,7 @@ describe('AutosaveController', () => {
       const store = new MemoryStore();
       store.setRaw({ meta: { recordVersion: 99 }, image: new Uint8Array(3) });
       const { src } = source();
-      const c = new AutosaveController(store, src);
+      const c = make(store, src);
       await c.start();
       expect(c.view().status).toMatchObject({ kind: 'corrupt', name: 'AutosaveCorrupt', meta: null });
       const outcome = await c.resume(async () => ({ step: 0, verifyMs: 0, restoreMs: 0 }));
