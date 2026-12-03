@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import type { Remote } from 'comlink';
 import type { AppState, BranchId, ForkCoverage, ForkEdit, ForkSummary, HeatmapView, InspectView, RuntimeApi } from './runtime/api.js';
 import { DEFAULT_FORK_STEP } from './runtime/defaults.js';
+import { TOP_TERMS } from './runtime/state.js';
 import { ImageFormatError, MAX_IMAGE_FILE_BYTES } from './runtime/image.js';
 import type { RaceResult } from './runtime/race.js';
 import { viewRevision } from './ui/viewRevision.js';
@@ -36,11 +37,11 @@ const en = {
     run: { title: 'The agent works', detail: (n: number) => `Run it to step ${n}: after every step a copy of its memory (snapshot) is kept. What was it holding at each step?` },
     crash: { title: (n: number) => `Something goes wrong (it falls at step ${n})`, detail: (n: number) => `The live agent is discarded at step ${n}, as in a crash: its copies survive, so what is lost and what is kept?` },
     race: { title: 'Recover it without repeating anything', detail: 'Three ways back to the crash step, each timed five times: start from zero, replay with the saved answers, or paste the copy. How much does recovering cost?' },
-    proceed: { title: 'Continue from the copy', detail: 'Paste the copy into a new agent and run to the end: what did it know at the crash step, and does it end the same?' },
-    review: { title: 'Review its memory and correct it', detail: 'Open the Inspector at the crash step: read what it held, search a word through time, fix a value. Since when does it believe this?' },
+    proceed: { title: 'Continue from the copy', detail: 'Paste the copy into a new agent and run to the end. Does it end exactly as if it had never crashed?' },
+    review: { title: 'Review its memory and correct it', detail: 'Open the Inspector at the crash step: read what it held and fix a value. Since when does it believe this?' },
     fork: {
       title: 'Try what would have happened',
-      detail: (step: number, edited: boolean, s: number, wf: number) => `Like a saved game, play step ${step} twice: A as before, B with ${edited ? 'your edit' : "A's config"} (strategy ${s}, work_factor ${wf}). What would it have done without this fact? Run both and see the effect.`,
+      detail: (step: number, edited: boolean, s: number, wf: number) => `Like a saved game, play step ${step} twice: A as before, B with ${edited ? 'your edit' : "A's config"} (strategy ${s}, work_factor ${wf}). What would it have done with another strategy? Run both and see the effect.`,
       needsLive: (step: number) => `This edit asks an unrecorded question at step ${step}. Turn Live on or pick another edit in the Fork panel.`,
       ready: (step: number | null) => `Forked at step ${step}: both branches are ready and have not run yet. Run them to see the effect.`,
       forkAction: 'Fork',
@@ -53,8 +54,8 @@ const en = {
   guided: { title: 'Guided demo', subtitle: 'The story in order. Every button performs the real operation; nothing is replayed from a video.' },
   run: {
     title: 'Run',
-    subtitle: (help: (term: 'text' | 'snapshot') => ReactNode, mib: number): ReactNode => (
-      <>The agent reads <em>Frankenstein</em>{help('text')} in 12 segments into one cumulative term graph and, after each segment, asks an LLM for a one-sentence theme from its current top 10 terms (ranked over everything read so far). A snapshot{help('snapshot')} of its whole {mib} MiB memory is taken after every step.</>
+    subtitle: (help: (term: 'text' | 'snapshot') => ReactNode, mib: number, parts: number, words: number): ReactNode => (
+      <>The agent reads <em>Frankenstein</em>{help('text')} in {parts} parts. After each one it asks an AI what it is about, using its {words} most important words from everything read so far. After every step a copy of all its memory ({mib} MiB){help('snapshot')} is saved.</>
     ),
     run: 'Run', pause: 'Pause', pauseTitle: 'Stop after the current step', step: 'Step', newRun: 'New run',
     strategy: (s: number) => ` · strategy ${s}`,
@@ -62,7 +63,7 @@ const en = {
     line: (label: string, status: string, done: boolean, step: number, total: number) => `${label}: ${status}, ${done ? 'final answer stored' : `step ${step} of ${total}`}`,
   },
   recover: { title: 'Crash and recover', subtitle: 'Discard the live instance at step N, then compare three ways to get the state at N back.' },
-  fork: { title: 'Fork', subtitle: 'Two branches from the same snapshot: A unchanged, B with your edit to its config block.' },
+  fork: { title: 'Fork' },
   inspector: { title: 'Inspector', audit: 'What the agent held in memory at a given step, and what you can correct.', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot after ${final ? 'the final answer' : `step ${step ?? '—'}`}` },
   memory: {
     title: 'Memory',
@@ -91,11 +92,11 @@ const es: typeof en = {
     run: { title: 'El agente trabaja', detail: (n: number) => `Ejecútalo hasta el paso ${n}: después de cada paso se guarda una copia de su memoria (snapshot). ¿Qué guardaba en cada paso?` },
     crash: { title: (n: number) => `Algo sale mal (se cae en el paso ${n})`, detail: (n: number) => `El agente vivo se descarta en el paso ${n}, como en un fallo: sus copias sobreviven, ¿qué se pierde y qué se conserva?` },
     race: { title: 'Recuperarlo sin repetir nada', detail: 'Tres caminos de vuelta al paso del fallo, cada uno medido cinco veces: empezar de cero, repetir con las respuestas guardadas o pegar la copia. ¿Cuánto cuesta recuperarlo?' },
-    proceed: { title: 'Seguir desde la copia', detail: 'Pega la copia en un agente nuevo y ejecuta hasta el final: ¿qué sabía en el paso del fallo y termina igual?' },
-    review: { title: 'Revisar su memoria y corregirla', detail: 'Abre el Inspector en el paso del fallo: lee lo que guardaba, busca una palabra a lo largo del tiempo, corrige un valor. ¿Desde cuándo cree esto?' },
+    proceed: { title: 'Seguir desde la copia', detail: 'Pega la copia en un agente nuevo y ejecuta hasta el final. ¿Termina igual que si nunca se hubiera caído?' },
+    review: { title: 'Revisar su memoria y corregirla', detail: 'Abre el Inspector en el paso del fallo: lee lo que guardaba y corrige un valor. ¿Desde cuándo cree esto?' },
     fork: {
       title: 'Probar qué habría pasado',
-      detail: (step: number, edited: boolean, s: number, wf: number) => `Como en una partida guardada, juega el paso ${step} dos veces: A como antes, B con ${edited ? 'tu edición' : 'la config de A'} (strategy ${s}, work_factor ${wf}). ¿Qué habría hecho sin este dato? Ejecuta ambas y mira el efecto.`,
+      detail: (step: number, edited: boolean, s: number, wf: number) => `Como en una partida guardada, juega el paso ${step} dos veces: A como antes, B con ${edited ? 'tu edición' : 'la config de A'} (strategy ${s}, work_factor ${wf}). ¿Qué habría hecho con otra estrategia? Ejecuta ambas y mira el efecto.`,
       needsLive: (step: number) => `Esta edición hace una pregunta no grabada en el paso ${step}. Activa el modo en vivo o elige otra edición en el panel Fork.`,
       ready: (step: number | null) => `Bifurcado en el paso ${step}: ambas ramas están listas y aún no se ejecutan. Ejecútalas para ver el efecto.`,
       forkAction: 'Bifurcar',
@@ -108,8 +109,8 @@ const es: typeof en = {
   guided: { title: 'Demo guiada', subtitle: 'La historia en orden. Cada botón hace la operación real; nada se reproduce desde un video.' },
   run: {
     title: 'Ejecución',
-    subtitle: (help: (term: 'text' | 'snapshot') => ReactNode, mib: number): ReactNode => (
-      <>El agente lee <em>Frankenstein</em>{help('text')} en 12 segmentos y arma un único grafo de términos acumulado; después de cada segmento pide a un LLM un tema de una frase a partir de sus 10 términos principales (sobre todo lo leído hasta ahora). Después de cada paso se toma un snapshot{help('snapshot')} de toda su memoria de {mib} MiB.</>
+    subtitle: (help: (term: 'text' | 'snapshot') => ReactNode, mib: number, parts: number, words: number): ReactNode => (
+      <>El agente lee <em>Frankenstein</em>{help('text')} en {parts} partes. Después de cada una le pregunta a una IA de qué trata, usando sus {words} palabras más importantes de todo lo leído. Tras cada paso se guarda una copia de toda su memoria ({mib} MiB){help('snapshot')}.</>
     ),
     run: 'Ejecutar', pause: 'Pausa', pauseTitle: 'Detener después del paso actual', step: 'Paso', newRun: 'Nueva ejecución',
     strategy: (s: number) => ` · strategy ${s}`,
@@ -117,7 +118,7 @@ const es: typeof en = {
     line: (label: string, status: string, done: boolean, step: number, total: number) => `${label}: ${status}, ${done ? 'respuesta final guardada' : `paso ${step} de ${total}`}`,
   },
   recover: { title: 'Fallo y recuperación', subtitle: 'Descarta la instancia viva en el paso N y compara tres formas de recuperar el estado de N.' },
-  fork: { title: 'Fork', subtitle: 'Dos ramas desde el mismo snapshot: A sin cambios, B con tu edición en su config block.' },
+  fork: { title: 'Fork' },
   inspector: { title: 'Inspector', audit: 'Lo que el agente tenía en memoria en un paso dado, y lo que puedes corregir.', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot después de ${final ? 'la respuesta final' : `el paso ${step ?? '—'}`}` },
   memory: {
     title: 'Memoria',
@@ -446,7 +447,7 @@ export default function App() {
                 <Panel
                   id="run-panel"
                   title={c.run.title}
-                  subtitle={c.run.subtitle(term => <Help term={term} />, state.chunkCount * state.chunkSize / 1048576)}
+                  subtitle={c.run.subtitle(term => <Help term={term} />, state.chunkCount * state.chunkSize / 1048576, TOTAL_STEPS - 1, TOP_TERMS)}
                   actions={
                     <>
                       <Button id="run" variant="primary" disabled={busyAction || main.status === 'done' || main.status === 'crashed'} onClick={() => void runLoop('Running', api => api.advance(), mainStopped)}>{c.run.run}</Button>
@@ -507,7 +508,7 @@ export default function App() {
                 </Panel>
             </div>
 
-            <Panel id="fork-panel" title={c.fork.title} subtitle={c.fork.subtitle}>
+            <Panel id="fork-panel" title={c.fork.title}>
               <ForkView
                 state={state}
                 summary={shownFork}

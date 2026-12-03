@@ -6,7 +6,8 @@
 export const STATE_LAYOUT_VERSION = 2;
 export const STATE_BLOCK_BYTES = 1056;
 const TERM_ENTRY_BYTES = 40;
-const TOP_TERMS = 10;
+/** How many terms the agent keeps ranked (its "top 10"), read by the page instead of writing the number again. */
+export const TOP_TERMS = 10;
 
 export interface TopTerm {
   term: string;

@@ -1,5 +1,7 @@
 import type { RaceResult } from '../runtime/race.js';
 import { ms, usd } from './format.js';
+/** Whole milliseconds from 10 ms up (311 ms), one decimal below (2.3 ms); seconds as everywhere else. */
+export const sentenceMs = (value: number): string => ms(value, value >= 10 ? 0 : 1);
 /** The sentences of the one-line conclusion, in the page's language. */
 export interface HeadlineCopy {
   same: (replay: string, restore: string) => string;
@@ -15,7 +17,7 @@ export function raceHeadline(race: RaceResult, copy: HeadlineCopy): string | nul
   const restore = race.summaries.find(s => s.strategy === 'restore');
   if (!replay || !restore || !Number.isFinite(replay.medianMs) || !Number.isFinite(restore.medianMs)) return null;
   const same = race.summaries.every(s => s.hashFailed === 0 && s.stopped === 0);
-  const head = (same ? copy.same : copy.notSame)(ms(replay.medianMs, 2), ms(restore.medianMs, 2));
+  const head = (same ? copy.same : copy.notSame)(sentenceMs(replay.medianMs), sentenceMs(restore.medianMs));
   const d = race.derivedCold;
   if (d.effects === 0 || !Number.isFinite(d.llmWaitMs)) return head;
   const cost = d.cost !== null && Number.isFinite(d.cost) ? usd(d.cost) : null;

@@ -1,8 +1,9 @@
 // The pause at step 7 (spec 2 side finding, Dec 3), measured in Chrome against how long the page sat idle before the click.
 //
 // After step 6 the page starts, by itself, an offline check of the fork configurations (the "fork coverage" check). Before
-// Dec 3 12:48 a click on Step waited for that whole check (a median 1,716 ms at step 7, clicks back to back). The fix (the
-// check gives way to the user and starts only after 250 ms without an action) is by Claude and is not touched here.
+// Dec 3 12:48 a click on Step waited for that whole check (a median 1,716 ms at step 7, clicks back to back). The change (the
+// check gives way to the user and starts only after 250 ms without an action) was already present
+// when this measurement was run; this script does not modify it.
 //
 // Method: production build, headless Chrome, a fresh browser context per run. Steps 1 to 6 are clicked back to back; then the
 // page waits GAP ms and Step is clicked for step 7, then step 8 right after. Latency is timed inside the page with

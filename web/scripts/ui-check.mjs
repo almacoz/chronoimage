@@ -296,11 +296,13 @@ try {
     const conclusion = await h.text('#race-conclusion');
     const m = /^All three reach the same state \(equal fingerprints\)\. Replaying takes ([\d.]+ (?:ms|s)); pasting the copy takes ([\d.]+ (?:ms|s))\. Starting from zero would also wait ([\d.]+ (?:ms|s)) for the AI(?: and cost (\$[\d.]+))? \(derived from the recorded answers\)\.$/.exec(conclusion ?? '');
     if (!m) throw new Error(`race conclusion: ${conclusion}`);
-    // Every figure in the sentence is one the table or the derived box shows: nothing typed in.
-    const table = await h.text('#race-results');
-    for (const [label, value] of [['replay median', m[1]], ['restore median', m[2]], ['LLM wait', m[3]]]) {
-      if (!table.includes(value) || table.indexOf(value) === table.indexOf(conclusion)) throw new Error(`the ${label} in the sentence (${value}) is not in the table`);
-    }
+    // Every figure in the sentence is one the table or the derived box shows, with the sentence's rounding (whole ms from 10 ms, one decimal below).
+    const medians = await h.evaluate("['replay', 'restore'].map(k => document.querySelector('#race-results tr[data-strategy=\"' + k + '\"] td:nth-child(2)').textContent.trim())");
+    const rounded = text => { const [value, unit] = text.split(' '); const v = Number(value); return unit === 'ms' ? `${v >= 10 ? Math.round(v) : v.toFixed(1)} ms` : text; };
+    if (rounded(medians[0]) !== m[1] || rounded(medians[1]) !== m[2]) throw new Error(`the sentence (${m[1]}, ${m[2]}) does not match the table (${medians.join(', ')}) under the rounding rule`);
+    if (!/^\d+ ms$/.test(m[1]) || !/^\d\.\d ms$/.test(m[2])) throw new Error(`rounding rule: ${m[1]} / ${m[2]}`);
+    const table = await h.text('#derived-cold');
+    if (!table.includes(m[3])) throw new Error(`the LLM wait in the sentence (${m[3]}) is not in the derived box`);
     const size = await h.evaluate("getComputedStyle(document.querySelector('#derived-cold p')).fontSize");
     if (parseFloat(size) < 14) throw new Error(`the cost box text is small: ${size}`);
     return `\n    ${rows.join('\n    ')}\n    "${conclusion}"`;
@@ -540,6 +542,9 @@ try {
     if (JSON.stringify(titles) !== JSON.stringify(wanted)) throw new Error(`demo titles: ${JSON.stringify(titles)}`);
     const questions = await h.evaluate("[...document.querySelectorAll('#guided-demo [data-demo-step] p:first-of-type')].map(p => p.textContent.includes('?'))");
     if (questions.some(q => !q)) throw new Error(`a demo step has no audit question: ${JSON.stringify(questions)}`);
+    const details = await h.evaluate("Object.fromEntries([...document.querySelectorAll('#guided-demo [data-demo-step]')].map(li => [li.dataset.demoStep, li.querySelector('p').textContent]))");
+    if (!details.proceed.includes('Does it end exactly as if it had never crashed?')) throw new Error(`step 4 question: ${details.proceed}`);
+    if (!/What would it have done with another strategy\?/.test(details.fork)) throw new Error(`step 6 question: ${details.fork}`);
     for (const id of ['run', 'crash', 'race', 'proceed', 'review', 'fork', 'save']) {
       await h.waitFor(`demo ${id} button`, `!!document.getElementById('demo-${id}') && !document.getElementById('demo-${id}').disabled`, 60_000);
       if (id === 'fork') {
@@ -564,6 +569,16 @@ try {
     // B1: after steps 1-6 the Image panel says main · step 9 everywhere.
     const image = { button: await h.text('#export'), saved: await h.text('#image-saved'), inspector: await h.text('#inspector-panel summary') };
     if (image.button !== 'Save image of main · step 9' || image.saved !== 'Saved: main · step 9' || !image.inspector.includes('Main run, snapshot after step 9')) throw new Error(`B1: ${JSON.stringify(image)}`);
+    // The review step may promise a search through time only if the search field exists (spec 3, N8). Both directions.
+    const reviewText = await h.evaluate("document.querySelector('[data-demo-step=\"review\"] p').textContent");
+    const promisesSearch = /search a word/i.test(reviewText);
+    const hasSearchField = await h.evaluate("!!document.getElementById('term-search')");
+    if (promisesSearch && !hasSearchField) throw new Error('the demo promises a search through time but the Inspector has no search field');
+    // The Run panel in plain words, with its numbers from the agent and the engine, not typed.
+    // The subtitle without the "?" buttons (each one carries its tooltip text inside the page).
+    const runText = await h.evaluate("(() => { const p = document.querySelector('#run-panel h2').parentElement.querySelector('p').cloneNode(true); p.querySelectorAll('button, [role=\"tooltip\"], [id^=\"help-\"]').forEach(n => n.remove()); return p.textContent.replace(/\\s+/g, ' ').trim(); })()");
+    if (!/^The agent reads Frankenstein in \d+ parts\. After each one it asks an AI what it is about, using its \d+ most important words from everything read so far\. After every step a copy of all its memory \(\d+(\.\d+)? MiB\) is saved\.$/.test(runText)) throw new Error(`run panel text: ${runText.slice(0, 400)}`);
+    if (await h.evaluate("document.getElementById('fork-panel').textContent.includes('Two branches from the same snapshot')")) throw new Error('the old fork line is still there');
     if (!(await h.text('#demo-save-manual'))?.startsWith('Manual step')) throw new Error('B5: handing over the image has no explanation');
     const subtitles = await h.evaluate("['inspector-panel', 'image-section', 'transcript-panel'].map(id => document.getElementById(id).querySelector('summary').textContent)");
     if (!/held in memory/.test(subtitles[0]) || !/verifiable copy \(not signed\)/.test(subtitles[1]) || !/record of this session/.test(subtitles[2])) throw new Error(`panel subtitles: ${JSON.stringify(subtitles)}`);
