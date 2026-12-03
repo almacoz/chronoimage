@@ -251,7 +251,16 @@ export interface HeatmapView {
   /** Chunks whose hash changed in `step` of `branch` (vs the previous snapshot). */
   branch: BranchId;
   step: number;
+  /** Chunks whose hash changed against the previous step. Empty when there is no previous step (see `previous`). */
   changed: number[];
+  /**
+   * Whether this session holds the step before `step` to compare with. False for the first snapshot of a session, and
+   * for the only snapshot after resuming from an image or the autosave: nothing changed "in" that step as far as
+   * this session knows, so `changed` is empty and the page says there is no earlier step.
+   */
+  previous: boolean;
+  /** Chunks that hold data (not all zeros) in this snapshot. Zero chunks are never stored, so this is read from the store. */
+  filled: number[];
   /** With two branches: chunks that differ between their latest snapshots. */
   comparison: { leftStep: number; rightStep: number; diverged: number[]; shared: number } | null;
 }
@@ -1187,7 +1196,11 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
           comparison = { leftStep, rightStep, diverged, shared: a.chunkHashes.length - diverged.length };
         }
       }
-      return { chunkCount: snapshot.chunkHashes.length, branch, step, changed: rt.changedChunks(step), comparison };
+      const previous = rt.snapshot(step - 1) !== undefined;
+      const filled: number[] = [];
+      for (let i = 0; i < snapshot.chunkHashes.length; i++) if (rt.chunkStore.get(snapshot.chunkHashes[i])) filled.push(i);
+      // Without an earlier step there is nothing to compare: rt.changedChunks would answer "every chunk" for the first one.
+      return { chunkCount: snapshot.chunkHashes.length, branch, step, changed: previous ? rt.changedChunks(step) : [], previous, filled, comparison };
     },
     async memoryHash(branch) {
       return runtimeFor(branch).memoryHash();

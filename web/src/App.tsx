@@ -9,7 +9,7 @@ import { TOTAL_STEPS } from './ui/constants.js';
 import { ForkView } from './ui/ForkView.js';
 import { DemoBar, GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
 import { Help } from './ui/Help.js';
-import { bytes } from './ui/format.js';
+import { bytes, int } from './ui/format.js';
 import { applyLang, initialLang, LangContext, runtimeText, type Lang } from './ui/i18n.js';
 import { Header } from './ui/Header.js';
 import { AutosaveBar } from './ui/AutosavePanel.js';
@@ -65,9 +65,9 @@ const en = {
   inspector: { title: 'Inspector', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot after ${final ? 'the final answer' : `step ${step ?? '—'}`}` },
   memory: {
     title: 'Memory',
-    subtitle: (cells: number, kib: number) => `${cells} cells, one per ${kib} KiB chunk, from snapshot manifests`,
+    subtitle: (cells: number, kib: number) => `The agent's memory in ${int(cells)} pieces (chunks) of ${kib} KiB. Each cell is one piece.`,
     heatmap: 'Memory heatmap',
-    perChunk: ' · one cell per chunk',
+    perChunk: ' · one cell per piece (chunk)',
   },
   image: { title: 'Image', subtitle: 'Save a snapshot as a portable file, or resume from one in any window.' },
   transcript: { title: 'Transcript', subtitle: 'What happened in this session, in order, as measured.' },
@@ -120,9 +120,9 @@ const es: typeof en = {
   inspector: { title: 'Inspector', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot después de ${final ? 'la respuesta final' : `el paso ${step ?? '—'}`}` },
   memory: {
     title: 'Memoria',
-    subtitle: (cells: number, kib: number) => `${cells} celdas, una por chunk de ${kib} KiB, de los manifiestos de los snapshots`,
+    subtitle: (cells: number, kib: number) => `La memoria del agente en ${int(cells)} trozos (chunks) de ${kib} KiB. Cada celda es un trozo.`,
     heatmap: 'Mapa de memoria',
-    perChunk: ' · una celda por chunk',
+    perChunk: ' · una celda por trozo (chunk)',
   },
   image: { title: 'Imagen', subtitle: 'Guarda un snapshot como archivo portable, o reanuda desde uno en cualquier ventana.' },
   transcript: { title: 'Transcript', subtitle: 'Lo que pasó en esta sesión, en orden, tal como se midió.' },

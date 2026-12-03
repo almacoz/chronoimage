@@ -7,6 +7,7 @@ const en = {
   stripLabel: 'Autosave',
   scope: "The main branch's latest step is autosaved in this browser. Earlier snapshots, forks, the Transcript and race results are not.",
   nothingYet: 'nothing saved yet',
+  afterResume: 'The next step will be saved automatically.',
   saving: 'saving…',
   saved: (step: number, time: string, size: string) => `saved step ${step} at ${time} · ${size}`,
   times: (exportMs: string, writeMs: string) => ` · export ${exportMs} + write ${writeMs} (measured)`,
@@ -33,6 +34,7 @@ const es: typeof en = {
   stripLabel: 'Autoguardado',
   scope: 'El último paso de la rama principal se autoguarda en este navegador. Los snapshots anteriores, las bifurcaciones, el Transcript y los resultados de la carrera no.',
   nothingYet: 'aún no hay nada guardado',
+  afterResume: 'El próximo paso se guardará solo.',
   saving: 'guardando…',
   saved: (step: number, time: string, size: string) => `guardado el paso ${step} a las ${time} · ${size}`,
   times: (exportMs: string, writeMs: string) => ` · exportar ${exportMs} + escribir ${writeMs} (medido)`,
@@ -121,7 +123,7 @@ export function AutosaveBar({ autosave, waitingForModule, busy, onResume, onClea
     <div id="autosave-strip" className="ci-panel flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-panel px-3 py-2 text-xs text-muted">
       <span className="font-semibold text-strong">{c.stripLabel}</span>
       <span id="autosave-status" className="font-mono">
-        {saving ? c.saving : last ? `${c.saved(last.step, clock(last.savedAt), bytes(last.imageBytes))}${c.times(ms(last.exportMs), ms(last.writeMs))}` : c.nothingYet}
+        {saving ? c.saving : last ? `${c.saved(last.step, clock(last.savedAt), bytes(last.imageBytes))}${c.times(ms(last.exportMs), ms(last.writeMs))}` : resumed ? c.afterResume : c.nothingYet}
         {pausedBy && ` · ${c.paused[pausedBy]}`}
       </span>
       {resumed && <span id="autosave-resumed" className="font-mono">{c.resumed(resumed.step, ms(resumed.verifyMs), ms(resumed.restoreMs))}</span>}

@@ -683,6 +683,18 @@ try {
     const resumed = await s.h.text('#autosave-resumed');
     if (!/^Resumed step 9: verified in [\d.]+ ms, restored in [\d.]+ ms \(measured\)\.$/.test(resumed)) throw new Error(`resume times: ${resumed}`);
     if ((await s.h.text('#run-label')) !== 'RECORDED') throw new Error('label');
+    // Spec 3, N5: right after a Resume the strip says something true. The slot holds the resumed run, so it must not say that nothing is saved.
+    const strip = await s.h.text('#autosave-status');
+    if (/nothing saved yet/.test(strip)) throw new Error(`the strip says nothing is saved right after a Resume: "${strip}"`);
+    if (!strip.includes('The next step will be saved automatically')) throw new Error(`the strip does not say what happens next: "${strip}"`);
+    // Spec 3, N4: the only snapshot of the session has no earlier step; the map must not call every chunk changed.
+    await s.h.evaluate("document.querySelector('#memory-panel > details').open = true");
+    await s.h.waitFor('the map says there is no earlier step', "!!document.getElementById('heatmap-no-previous')");
+    const kinds = JSON.parse(await s.h.evaluate("JSON.stringify(Object.fromEntries(['changed','unchanged','data','empty'].map(k => [k, document.querySelectorAll('#heatmap [data-kind=\"' + k + '\"]').length])))"));
+    if (kinds.changed !== 0 || kinds.unchanged !== 0 || kinds.data < 1 || kinds.empty < 1 || kinds.data + kinds.empty !== 2048) throw new Error(`the map after a Resume: ${JSON.stringify(kinds)}`);
+    const legend = await s.h.text('#heatmap');
+    if (!legend.includes('with data') || !legend.includes('empty (zeros)') || /changed in step/.test(legend)) throw new Error(`legend after a Resume: ${legend}`);
+    const afterResume = `${kinds.data} cells with data, ${kinds.empty} empty, 0 changed (no earlier step)`;
     await s.h.click('#run');
     await s.h.waitFor('done after resume', "document.getElementById('status')?.textContent.includes('done, final answer stored')", 120_000);
     const actual = await finalMemory(s.h);
@@ -690,7 +702,7 @@ try {
     // After the resume, autosave carries on from the next step: the slot now holds the final step.
     await waitSaved(s.h, 13);
     await s.close();
-    return `${resumed} Final memory ${actual.hash.slice(0, 16)}… (${actual.chunks} chunks, cursor ${actual.cursor}) equals the uninterrupted run's`;
+    return `${resumed} Map right after the Resume: ${afterResume}. Final memory ${actual.hash.slice(0, 16)}… (${actual.chunks} chunks, cursor ${actual.cursor}) equals the uninterrupted run's`;
   });
 
   await step('autosave: Discard and "Clear saved state" empty the slot; a new run saves again', async () => {
