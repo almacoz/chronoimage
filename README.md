@@ -150,7 +150,11 @@ Add `?theme=smalltalk` to the URL, or use the theme button in the header, for a 
 
 - Snapshots only at step boundaries; nothing is captured mid-step.
 - Snapshots and images restore only into the same agent module (its SHA-256 must match).
-- The store and the effect log live in the tab's memory and are lost on reload; save a `.chrono` image to keep a snapshot.
+- **What survives a reload.** The main branch's latest step is autosaved in this browser (IndexedDB) as a `.chrono` image, about 250 ms after the last finished step, so reloading within that time loses the last step. After a reload the page offers **Resume** or **Discard**; nothing is resumed unless you press Resume, and autosave stays paused until you choose. Earlier snapshots, forks, the Transcript and the race results are not saved: the chunk store and the effect log live in the tab's memory and are lost on reload. Save a `.chrono` image to keep more or to move a run.
+- **One slot.** There is a single autosave slot per browser profile, shared by all its tabs (the last writer wins). A private window, another browser or another device has its own, separate slot. "Clear saved state" deletes it.
+- **When autosave cannot work** (no IndexedDB, blocked, quota exceeded, an image that no longer verifies) the page says so ("Autosave unavailable: …", or the typed error) and everything else keeps working; a refused image changes nothing and can be discarded.
+- **Cost, measured.** In headless Chrome, a 13-step Run took a median 542 ms with autosave on and 540 ms with it off (n = 12 each, interleaved; the median with autosave is inside the range without it). Saving right after every step, before the 250 ms wait was added, measured 619 ms against 551 ms, and that is why it waits. One save, measured at step 13: export 34.9 ms (median), IndexedDB write 0.9 ms. Another machine will give other numbers.
+- **A resumed run has no history before its step.** An image carries one snapshot and the effect log, not the steps before it, so after Resume (or after dropping a file) "Race all three" is disabled with that reason and forks must start at the resumed step or later.
 - Fixed 8 MiB memory, no growth; one effect kind (`llm`).
 - Recorded answers exist for the frozen module, the work factors listed above and the fork at step 6; anything else needs Live. The fork panel says which edits those are.
 - An image carries the effect log up to its step; after resuming, later answers come from the recording or from Live.

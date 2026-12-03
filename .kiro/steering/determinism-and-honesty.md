@@ -20,7 +20,8 @@ inclusion: always
 - Every displayed number comes from telemetry (`performance.now()`), from provider-reported `usage`, or is derived from recorded real values and labeled "derived from recorded values".
 - Label every run **Live** or **Recorded**. Recorded fixtures are real responses with capture date and model id; never synthetic.
 - Show delta bytes and portable image bytes as separate numbers.
-- State the limits in the UI: snapshots at step boundaries only, restore only into the same module, in-memory store lost on page reload (use the `.chrono` download).
+- State the limits in the UI: snapshots at step boundaries only, restore only into the same module, and on a page reload only the main branch's latest step survives (autosaved in this browser, resumed only when the user asks); earlier snapshots, forks, the Transcript and race results are lost (use the `.chrono` download for more).
+- Autosave never changes a run by itself: it is saved after a quiet period, never resumed without the user pressing Resume, paused while a saved run is waiting for a decision, and a failure to save is shown, never thrown into a step.
 - Do not assert performance targets before measuring. Report results as measured, including unfavorable ones.
 
 ## Security
