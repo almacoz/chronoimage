@@ -5,14 +5,76 @@ import { DEFAULT_CRASH_STEP, TOTAL_STEPS } from './constants.js';
 import { int, ms, NA, range, usd } from './format.js';
 import { Help } from './Help.js';
 import type { HelpTerm } from './helpText.js';
+import { useCopy } from './i18n.js';
 import { Button, Stat } from './Panel.js';
 
 const HELP_TERM: Record<RecoveryStrategy, HelpTerm> = { cold: 'cold', replay: 'replay', restore: 'restore' };
-const NAMES: Record<RecoveryStrategy, { title: string; what: string }> = {
-  cold: { title: 'Cold restart', what: 'steps 1..N from scratch; answers served from the recording' },
-  replay: { title: 'Journal replay', what: 'steps 1..N, every answer from the effect log after its hash check' },
-  restore: { title: 'ChronoImage restore', what: 'new instance + write all chunks of snapshot N' },
+
+const en = {
+  names: {
+    cold: { title: 'Cold restart', what: 'steps 1..N from scratch; the answers this run already got, served instantly' },
+    replay: { title: 'Journal replay', what: 'steps 1..N, every answer from the effect log after its hash check' },
+    restore: { title: 'ChronoImage restore', what: 'new instance + write all chunks of snapshot N' },
+  } as Record<RecoveryStrategy, { title: string; what: string }>,
+  crashAt: 'Crash at step',
+  crashTitleRun: 'Run to this step, then discard the live guest instance',
+  crashTitle: 'Discard the live guest instance; the recoveries target the state at this step',
+  crashRun: (n: number) => `Run to ${n} and crash`,
+  crash: (n: number) => `Crash, recover step ${n}`,
+  repetitions: 'Repetitions',
+  race: 'Race all three',
+  racing: (done: number, total: number) => `Racing… ${done}/${total} runs`,
+  previewAria: 'The three recoveries',
+  intro: (step: number, cursor: number, n: number) =>
+    `Recovering the state at step ${step} (${cursor} answers before it). n = ${n} per strategy, one warm-up pass discarded, order rotated each pass. Times measured with performance.now() in this browser's Worker.`,
+  head: { strategy: 'strategy', median: 'median', range: 'range', compute: 'guest compute (median)', hash: 'state hash' },
+  stopped: (k: number, n: number) => `stopped ${k}/${n}`,
+  match: (k: number, n: number) => `${k}/${n} match`,
+  edited: (steps: string) =>
+    `This run was edited live at step ${steps}. Only its snapshots hold the edit: cold restart and journal replay rebuild the run from the beginning and its log, without it. Where the edit changed a question they stop; otherwise their memory ends up different. Restore brings the edited state back.`,
+  derivedTitle: 'A real cold restart would also re-spend (derived from recorded values)',
+  wait: 'LLM wait (sum of recorded latency)',
+  input: 'input tokens (recorded usage)',
+  output: 'output tokens (recorded usage)',
+  cost: 'cost (sum of reported cost)',
+  answersBefore: (n: number, step: number) => `${n} answers before step ${step}`,
+  withoutUsage: (n: number) => `; ${n} without reported usage, so tokens show ${NA}`,
+  withoutCost: (n: number) => `; ${n} without reported cost, so cost shows ${NA}`,
+  derivedEnd: ' Journal replay and restore re-spend none of it. The measured cold-restart time above excludes these waits.',
 };
+const es: typeof en = {
+  names: {
+    cold: { title: 'Reinicio en frío', what: 'pasos 1..N desde cero; las respuestas que esta ejecución ya obtuvo, servidas al instante' },
+    replay: { title: 'Repetición del registro', what: 'pasos 1..N, cada respuesta del registro de efectos tras verificar su hash' },
+    restore: { title: 'Restauración ChronoImage', what: 'instancia nueva + escribir todos los chunks del snapshot N' },
+  },
+  crashAt: 'Fallo en el paso',
+  crashTitleRun: 'Ejecutar hasta este paso y luego descartar la instancia viva del agente',
+  crashTitle: 'Descartar la instancia viva del agente; las recuperaciones apuntan al estado de este paso',
+  crashRun: (n: number) => `Ejecutar hasta ${n} y fallar`,
+  crash: (n: number) => `Fallar y recuperar el paso ${n}`,
+  repetitions: 'Repeticiones',
+  race: 'Competir las tres',
+  racing: (done: number, total: number) => `Compitiendo… ${done}/${total} ejecuciones`,
+  previewAria: 'Las tres recuperaciones',
+  intro: (step: number, cursor: number, n: number) =>
+    `Recuperando el estado del paso ${step} (${cursor} respuestas antes). n = ${n} por estrategia, una pasada de calentamiento descartada, orden rotado en cada pasada. Tiempos medidos con performance.now() en el Worker de este navegador.`,
+  head: { strategy: 'estrategia', median: 'mediana', range: 'rango', compute: 'cómputo del agente (mediana)', hash: 'hash del estado' },
+  stopped: (k: number, n: number) => `detenida ${k}/${n}`,
+  match: (k: number, n: number) => `${k}/${n} coinciden`,
+  edited: (steps: string) =>
+    `Esta ejecución se editó en vivo en el paso ${steps}. Solo sus snapshots guardan la edición: el reinicio en frío y la repetición del registro reconstruyen la ejecución desde el principio y su registro, sin ella. Donde la edición cambió una pregunta se detienen; si no, su memoria termina distinta. La restauración devuelve el estado editado.`,
+  derivedTitle: 'Un reinicio en frío real además volvería a gastar (derivado de valores grabados)',
+  wait: 'espera del LLM (suma de latencias grabadas)',
+  input: 'tokens de entrada (uso grabado)',
+  output: 'tokens de salida (uso grabado)',
+  cost: 'costo (suma del costo informado)',
+  answersBefore: (n: number, step: number) => `${n} respuestas antes del paso ${step}`,
+  withoutUsage: (n: number) => `; ${n} sin uso informado, así que los tokens muestran ${NA}`,
+  withoutCost: (n: number) => `; ${n} sin costo informado, así que el costo muestra ${NA}`,
+  derivedEnd: ' La repetición del registro y la restauración no vuelven a gastar nada de eso. El tiempo medido del reinicio en frío no incluye estas esperas.',
+};
+const COPY = { en, es };
 
 export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
   state: AppState;
@@ -22,6 +84,8 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
   onCrash: (step: number) => void;
   onRace: (repetitions: number) => void;
 }) {
+  const c = useCopy(COPY);
+  const NAMES = c.names;
   const [crashStep, setCrashStep] = useState(DEFAULT_CRASH_STEP);
   const [repetitions, setRepetitions] = useState(5);
   const main = state.branches[0];
@@ -33,7 +97,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
     <div className="space-y-4" id="recovery">
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm text-label">
-          Crash at step
+          {c.crashAt}
           <select
             id="crash-step"
             className="ml-2 rounded-md border border-line-strong bg-panel px-2 py-1 font-mono text-sm"
@@ -45,11 +109,11 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
           </select>
         </label>
         <Button id="crash" variant="danger" disabled={busy || crashed} onClick={() => onCrash(crashStep)}
-          title={main.step < crashStep ? 'Run to this step, then discard the live guest instance' : 'Discard the live guest instance; the recoveries target the state at this step'}>
-          {main.step < crashStep ? `Run to ${crashStep} and crash` : `Crash, recover step ${crashStep}`}
+          title={main.step < crashStep ? c.crashTitleRun : c.crashTitle}>
+          {main.step < crashStep ? c.crashRun(crashStep) : c.crash(crashStep)}
         </Button>
         <label className="text-sm text-label">
-          Repetitions
+          {c.repetitions}
           <input
             id="race-reps"
             type="number"
@@ -61,14 +125,14 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
             onChange={e => setRepetitions(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
           />
         </label>
-        <Button id="race" variant="primary" disabled={busy || !crashed} onClick={() => onRace(repetitions)}>Race all three</Button>
+        <Button id="race" variant="primary" disabled={busy || !crashed} onClick={() => onRace(repetitions)}>{c.race}</Button>
       </div>
-      {busy && progress && <p className="text-sm text-muted">Racing… {progress.done}/{progress.total} runs</p>}
+      {busy && progress && <p className="text-sm text-muted">{c.racing(progress.done, progress.total)}</p>}
       {!race && (
-        <ul className="space-y-2 rounded-md border border-line bg-inset/30 p-3 text-sm" id="race-preview" aria-label="The three recoveries">
+        <ul className="space-y-2 rounded-md border border-line bg-inset/30 p-3 text-sm" id="race-preview" aria-label={c.previewAria}>
           {(['cold', 'replay', 'restore'] as const).map(k => (
             <li key={k}>
-              <span className="text-strong">{NAMES[k].title}</span><Help term={HELP_TERM[k]} label={NAMES[k].title.toLowerCase()} />
+              <span className="text-strong">{NAMES[k].title}</span><Help term={HELP_TERM[k]} />
               <span className="ml-2 text-xs text-faint">{NAMES[k].what}</span>
             </li>
           ))}
@@ -77,18 +141,15 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
 
       {race && (
         <div className="space-y-3" id="race-results">
-          <p className="text-xs text-faint">
-            Recovering the state at step {race.step} ({race.cursor} answers before it). n = {race.repetitions} per strategy, one warm-up pass discarded,
-            order rotated each pass. Times measured with performance.now() in this browser's Worker.
-          </p>
+          <p className="text-xs text-faint">{c.intro(race.step, race.cursor, race.repetitions)}</p>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs text-faint">
-                <th className="py-1 font-normal">strategy</th>
-                <th className="py-1 font-normal">median</th>
-                <th className="py-1 font-normal">range</th>
-                <th className="py-1 font-normal">guest compute (median)</th>
-                <th className="py-1 font-normal">state hash</th>
+                <th className="py-1 font-normal">{c.head.strategy}</th>
+                <th className="py-1 font-normal">{c.head.median}</th>
+                <th className="py-1 font-normal">{c.head.range}</th>
+                <th className="py-1 font-normal">{c.head.compute}</th>
+                <th className="py-1 font-normal">{c.head.hash}</th>
                 <th className="w-1/3 py-1 font-normal" />
               </tr>
             </thead>
@@ -96,14 +157,14 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
               {race.summaries.map((s: RaceSummary) => (
                 <tr key={s.strategy} className="border-t border-line" data-strategy={s.strategy}>
                   <td className="py-2">
-                    <div className="text-strong">{NAMES[s.strategy].title}<Help term={HELP_TERM[s.strategy]} label={NAMES[s.strategy].title.toLowerCase()} /></div>
+                    <div className="text-strong">{NAMES[s.strategy].title}<Help term={HELP_TERM[s.strategy]} /></div>
                     <div className="text-xs text-faint">{NAMES[s.strategy].what}</div>
                   </td>
                   <td className="py-2 font-mono text-strong">{ms(s.medianMs, 2)}</td>
                   <td className="py-2 font-mono text-muted">{range(s.minMs, s.maxMs, v => ms(v, 2))}</td>
                   <td className="py-2 font-mono text-muted">{s.computeMedianMs === null ? '—' : ms(s.computeMedianMs, 1)}</td>
                   <td className={`py-2 font-mono ${s.hashFailed ? 'ci-mark-danger text-danger-300' : 'text-ok-300'}`}>
-                    {s.stopped ? <>stopped {s.stopped}/{s.n}<div className="text-[11px]">{s.stoppedBy}</div></> : `${s.hashOk}/${s.n} match`}
+                    {s.stopped ? <>{c.stopped(s.stopped, s.n)}<div className="text-[11px]">{s.stoppedBy}</div></> : c.match(s.hashOk, s.n)}
                   </td>
                   <td className="py-2">
                     <div className="h-2 rounded-bar bg-raised">
@@ -116,23 +177,22 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
           </table>
           {editedBefore.length > 0 && race.summaries.some(s => s.stopped > 0 || s.hashFailed > 0) && (
             <p className="ci-tone ci-tone-warn rounded-md border border-warn-600/50 bg-warn-950/40 px-3 py-2 text-sm text-warn-200" id="race-edited">
-              This run was edited live at step {[...new Set(editedBefore.map(e => e.step))].join(', ')}. Only its snapshots hold the edit: cold restart and journal replay rebuild the run from
-              the beginning and its log, without it. Where the edit changed a question they stop; otherwise their memory ends up different. Restore brings the edited state back.
+              {c.edited([...new Set(editedBefore.map(e => e.step))].join(', '))}
             </p>
           )}
           <div className="rounded-md border border-line bg-inset/50 p-3" id="derived-cold">
-            <div className="mb-2 text-xs font-semibold text-muted uppercase">A real cold restart would also re-spend (derived from recorded values)<Help term="derived" label="derived from recorded values" /></div>
+            <div className="mb-2 text-xs font-semibold text-muted uppercase">{c.derivedTitle}<Help term="derived" /></div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Stat label="LLM wait (sum of recorded latency)" value={ms(race.derivedCold.llmWaitMs, 0)} />
-              <Stat label="input tokens (recorded usage)" value={int(race.derivedCold.inputTokens)} />
-              <Stat label="output tokens (recorded usage)" value={int(race.derivedCold.outputTokens)} />
-              <Stat label="cost (sum of reported cost)" value={usd(race.derivedCold.cost)} />
+              <Stat label={c.wait} value={ms(race.derivedCold.llmWaitMs, 0)} />
+              <Stat label={c.input} value={int(race.derivedCold.inputTokens)} />
+              <Stat label={c.output} value={int(race.derivedCold.outputTokens)} />
+              <Stat label={c.cost} value={usd(race.derivedCold.cost)} />
             </div>
             <p className="mt-2 text-xs text-faint">
-              {race.derivedCold.effects} answers before step {race.step}
-              {race.derivedCold.effectsWithoutUsage > 0 && `; ${race.derivedCold.effectsWithoutUsage} without reported usage, so tokens show ${NA}`}
-              {race.derivedCold.effectsWithoutCost > 0 && `; ${race.derivedCold.effectsWithoutCost} without reported cost, so cost shows ${NA}`}.
-              {' '}Journal replay and restore re-spend none of it. The measured cold-restart time above excludes these waits.
+              {c.answersBefore(race.derivedCold.effects, race.step)}
+              {race.derivedCold.effectsWithoutUsage > 0 && c.withoutUsage(race.derivedCold.effectsWithoutUsage)}
+              {race.derivedCold.effectsWithoutCost > 0 && c.withoutCost(race.derivedCold.effectsWithoutCost)}.
+              {c.derivedEnd}
             </p>
           </div>
         </div>

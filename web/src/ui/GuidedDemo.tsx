@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useLang } from './i18n.js';
 import { Button } from './Panel.js';
 
 export interface DemoStep {
@@ -12,6 +13,7 @@ export interface DemoStep {
 
 /** Task 19: the story in order, each button doing the real operation. */
 export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }) {
+  const doIt = useLang() === 'es' ? 'Hazlo' : 'Do it';
   const current = steps.findIndex(s => !s.done);
   return (
     <ol id="guided-demo" className="grid gap-2 md:grid-cols-4 xl:grid-cols-7">
@@ -25,7 +27,7 @@ export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }
             </div>
             <p className="mb-2 text-xs text-muted">{step.detail}</p>
             {step.run && active && (
-              <Button id={`demo-${step.id}`} variant="primary" disabled={busy} onClick={() => void step.run!()}>Do it</Button>
+              <Button id={`demo-${step.id}`} variant="primary" disabled={busy} onClick={() => void step.run!()}>{doIt}</Button>
             )}
           </li>
         );

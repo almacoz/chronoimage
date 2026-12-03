@@ -21,6 +21,7 @@ Developers building stateful agents (analysis, indexing, simulation) who lose co
 - A polished, intuitive interface matters as much as the engine.
 - Anything not serving the story above is out of scope.
 - All submission-facing text (UI, README, video narration or subtitles, descriptions) is in English.
+- The UI has an opt-in Spanish translation (header control ENG/ESP, English by default). It translates the interface only: the agent's terms, questions, LLM answers, hashes, numbers and typed error names are never translated. Submission material stays in English.
 
 ## Tone and visuals
 Dark, calm, slightly spooky (Kiroween). Clear typography, generous spacing, motion only where it explains something (heatmap updates, branch split).

@@ -1,16 +1,53 @@
+import type { ReactNode } from 'react';
 import type { AppState } from '../runtime/api.js';
 import { WORK_FACTOR_CHOICES } from './constants.js';
 import { shortHash } from './format.js';
 import { Help } from './Help.js';
+import { runtimeText, useLang, type Lang } from './i18n.js';
+import { LangToggle } from './LangToggle.js';
 import { Notice } from './Panel.js';
 import { ThemeToggle } from './ThemeToggle.js';
 
-export function Header({ state, disabled, onLive, onWorkFactor }: {
+const en = {
+  tagline: 'A WebAssembly agent whose whole memory is snapshotted after every step.',
+  labelTitle: 'Live only if every LLM answer in this run came from the provider; otherwise Recorded.',
+  live: 'LIVE',
+  recorded: 'RECORDED',
+  liveTitle: 'Use the live LLM through /api/llm (spends credit)',
+  liveLlm: 'Live LLM',
+  workFactor: 'Work factor',
+  moduleTitle: (hash: string) => `Guest module SHA-256 ${hash}`,
+  module: (short: string) => `module ${short}`,
+  needsLive: 'Needs Live.',
+  switched: (reason: string): ReactNode => `Switched to Recorded: ${reason}`,
+  liveOff: (reason: string): ReactNode => `Live is off: ${reason}. Recorded mode needs no network.`,
+};
+const es: typeof en = {
+  tagline: 'Un agente WebAssembly cuya memoria completa se guarda en un snapshot después de cada paso.',
+  labelTitle: 'En vivo solo si todas las respuestas del LLM de esta ejecución vinieron del proveedor; si no, Grabado.',
+  live: 'EN VIVO',
+  recorded: 'GRABADO',
+  liveTitle: 'Usar el LLM en vivo a través de /api/llm (gasta crédito)',
+  liveLlm: 'LLM en vivo',
+  workFactor: 'Work factor',
+  moduleTitle: (hash: string) => `SHA-256 del módulo del agente ${hash}`,
+  module: (short: string) => `módulo ${short}`,
+  needsLive: 'Necesita el modo en vivo.',
+  switched: (reason: string): ReactNode => `Cambiado a Grabado: ${reason}`,
+  liveOff: (reason: string): ReactNode => `El modo en vivo está apagado: ${reason}. El modo Grabado no necesita red.`,
+};
+const COPY: Record<Lang, typeof en> = { en, es };
+
+export function Header({ state, disabled, onLive, onWorkFactor, onLang }: {
   state: AppState | null;
   disabled: boolean;
   onLive: (on: boolean) => void;
   onWorkFactor: (value: number) => void;
+  onLang: (lang: Lang) => void;
 }) {
+  const lang = useLang();
+  const c = COPY[lang];
+  const rt = (message: string) => runtimeText(lang, message);
   const main = state?.branches[0];
   const label = main?.run.label ?? state?.mode ?? 'recorded';
   return (
@@ -18,18 +55,18 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-title">ChronoImage</h1>
-          <p className="text-sm text-muted">A WebAssembly agent whose whole memory is snapshotted after every step.</p>
+          <p className="text-sm text-muted">{c.tagline}</p>
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <span
             id="run-label"
             className={`ci-badge rounded-pill border px-3 py-1 font-mono text-xs font-semibold tracking-widest ${label === 'live' ? 'border-ok-500/60 bg-ok-950/60 text-ok-300' : 'border-warn-500/60 bg-warn-950/50 text-warn-300'}`}
-            title="Live only if every LLM answer in this run came from the provider; otherwise Recorded."
+            title={c.labelTitle}
           >
-            {label === 'live' ? 'LIVE' : 'RECORDED'}
+            {label === 'live' ? c.live : c.recorded}
           </span>
-          <Help term="mode" label="Recorded versus Live" />
-          <label className="flex items-center gap-2 text-sm text-label" title={state?.liveUnavailableReason ?? 'Use the live LLM through /api/llm (spends credit)'}>
+          <Help term="mode" />
+          <label className="flex items-center gap-2 text-sm text-label" title={state?.liveUnavailableReason ? rt(state.liveUnavailableReason) : c.liveTitle}>
             <input
               id="live-toggle"
               type="checkbox"
@@ -38,10 +75,10 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
               disabled={disabled || !state?.liveAvailable}
               onChange={e => onLive(e.target.checked)}
             />
-            Live LLM
+            {c.liveLlm}
           </label>
           <label className="flex items-center gap-2 text-sm text-label">
-            <span>Work factor<Help term="workFactor" label="the work factor" /></span>
+            <span>{c.workFactor}<Help term="workFactor" /></span>
             <select
               id="work-factor"
               className="rounded-md border border-line-strong bg-panel px-2 py-1 font-mono text-sm text-strong"
@@ -52,20 +89,21 @@ export function Header({ state, disabled, onLive, onWorkFactor }: {
               {WORK_FACTOR_CHOICES.map(v => <option key={v} value={v}>{v}</option>)}
             </select>
           </label>
-          {state && <span className="font-mono text-xs text-faint" title={`Guest module SHA-256 ${state.moduleHash}`}>module {shortHash(state.moduleHash)}<Help term="module" label="the module hash" /></span>}
+          {state && <span className="font-mono text-xs text-faint" title={c.moduleTitle(state.moduleHash)}>{c.module(shortHash(state.moduleHash))}<Help term="module" /></span>}
+          <LangToggle lang={lang} onChange={onLang} />
           <ThemeToggle />
         </div>
       </div>
       {state && (state.mode === 'recorded' && state.recordedLimitation || state.fallbackReason || state.liveUnavailableReason) && (
         <div className="mx-auto max-w-7xl space-y-2 px-6 pb-4">
           {state.mode === 'recorded' && state.recordedLimitation && (
-            <Notice tone="warn" id="needs-live"><strong>Needs Live.</strong> {state.recordedLimitation}</Notice>
+            <Notice tone="warn" id="needs-live"><strong>{c.needsLive}</strong> {rt(state.recordedLimitation)}</Notice>
           )}
           {state.fallbackReason && (
-            <Notice tone="warn" id="fallback">Switched to Recorded: {state.fallbackReason}</Notice>
+            <Notice tone="warn" id="fallback">{c.switched(rt(state.fallbackReason))}</Notice>
           )}
           {!state.fallbackReason && state.liveUnavailableReason && (
-            <p className="text-xs text-faint" id="live-unavailable">Live is off: {state.liveUnavailableReason}. Recorded mode needs no network.</p>
+            <p className="text-xs text-faint" id="live-unavailable">{c.liveOff(rt(state.liveUnavailableReason))}</p>
           )}
         </div>
       )}

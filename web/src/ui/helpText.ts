@@ -1,14 +1,10 @@
 import { CHUNK_SIZE } from '../engine/chunk.js';
 import { DEFAULT_WORK_FACTOR } from '../runtime/defaults.js';
+import type { Lang } from './i18n.js';
 
 const KIB = `${CHUNK_SIZE / 1024} KiB`;
 
-/**
- * Tooltip texts, at most 140 characters each (helpText.test.ts). Each one states
- * only what the code does or what was measured; no numbers beyond fixed
- * constants of the module.
- */
-export const HELP = {
+const en = {
   text: 'Frankenstein by Mary Shelley (1831 edition, public domain), split into 12 segments and compiled into the agent. One segment per step.',
   snapshot: `The agent's whole memory after a step, kept as one SHA-256 per ${KIB} chunk. Only chunks not already stored add bytes.`,
   chunk: `A ${KIB} slice of the agent's memory, named by its SHA-256. Identical chunks are stored once and shared by snapshots and branches.`,
@@ -24,6 +20,45 @@ export const HELP = {
   module: 'SHA-256 of agent.wasm. A snapshot or a .chrono image restores only into a module with exactly this hash.',
   liveEdit: "As in Smalltalk-80's Inspector: write a new value into the running agent's memory between steps. It continues from there, no restart.",
   derived: 'Computed from values stored with each recorded answer (latency, tokens, cost), not measured in this browser now.',
-} as const;
+};
 
-export type HelpTerm = keyof typeof HELP;
+export type HelpTerm = keyof typeof en;
+
+const es: Record<HelpTerm, string> = {
+  text: 'Frankenstein de Mary Shelley (edición de 1831, dominio público), en 12 segmentos compilados en el agente. Un segmento por paso.',
+  snapshot: `Toda la memoria del agente tras un paso, guardada como un SHA-256 por chunk de ${KIB}. Solo suman bytes los chunks nuevos.`,
+  chunk: `Un trozo de ${KIB} de la memoria, nombrado por su SHA-256. Los chunks idénticos se guardan una vez; snapshots y ramas los comparten.`,
+  heatmap: `Una celda por chunk de ${KIB}, leída de los manifiestos. La leyenda indica qué celdas cambiaron en el paso o difieren entre ramas.`,
+  cold: 'Rehace los pasos 1..N en una instancia nueva. La carrera usa las respuestas ya obtenidas; un reinicio real volvería a preguntar al LLM.',
+  replay: 'Rehace los pasos 1..N en una instancia nueva y devuelve cada respuesta del registro tras verificar el hash de la petición. Sin LLM.',
+  restore: 'Escribe todos los chunks del snapshot N en una instancia nueva y sigue desde ahí. No repite ningún paso ni llama al LLM.',
+  fork: 'Dos instancias nuevas restauradas desde un snapshot. Comparten chunks hasta que escriben bytes distintos; B puede recibir otra config.',
+  config: 'Dos números en la memoria del agente: strategy y work_factor. El agente los lee en cada paso, así que editarlos cambia lo que sigue.',
+  workFactor: `Rondas de propagación por paso: más rondas, más cómputo. Se grabó con ${DEFAULT_WORK_FACTOR}; otros valores pueden hacer preguntas no grabadas.`,
+  mode: 'Grabado sirve respuestas reales del LLM capturadas una vez, sin red. En vivo pregunta al proveedor vía /api/llm y gasta crédito.',
+  image: 'Un archivo gzip con un snapshot, sus chunks, el registro de efectos y el hash del módulo, sellado con SHA-256. Un byte cambiado se rechaza.',
+  module: 'SHA-256 de agent.wasm. Un snapshot o una imagen .chrono solo se restaura en un módulo con exactamente este hash.',
+  liveEdit: 'Como en el Inspector de Smalltalk-80: escribe un valor nuevo en la memoria del agente entre pasos. Sigue desde ahí, sin reiniciar.',
+  derived: 'Calculado con los valores guardados con cada respuesta grabada (latencia, tokens, costo), no medido ahora en este navegador.',
+};
+
+/**
+ * Tooltip texts, at most 140 characters each in both languages
+ * (helpText.test.ts). Each one states only what the code does or what was
+ * measured; no numbers beyond fixed constants of the module.
+ */
+export const HELP: Record<Lang, Record<HelpTerm, string>> = { en, es };
+
+/** What the "?" button explains, for its accessible name ("What is …?"). */
+export const HELP_LABEL: Record<Lang, Record<HelpTerm, string>> = {
+  en: {
+    text: 'the text the agent reads', snapshot: 'a snapshot', chunk: 'a chunk', heatmap: 'the memory heatmap', cold: 'cold restart',
+    replay: 'journal replay', restore: 'chronoimage restore', fork: 'a fork', config: 'the config block', workFactor: 'the work factor',
+    mode: 'Recorded versus Live', image: 'a .chrono image', module: 'the module hash', liveEdit: 'a live edit', derived: 'derived from recorded values',
+  },
+  es: {
+    text: 'el texto que lee el agente', snapshot: 'un snapshot', chunk: 'un chunk', heatmap: 'el mapa de memoria', cold: 'el reinicio en frío',
+    replay: 'la repetición del registro', restore: 'la restauración ChronoImage', fork: 'una bifurcación', config: 'el config block', workFactor: 'el work factor',
+    mode: 'Grabado frente a En vivo', image: 'una imagen .chrono', module: 'el hash del módulo', liveEdit: 'una edición en vivo', derived: 'derivado de valores grabados',
+  },
+};

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Remote } from 'comlink';
 import type { AppState, BranchId, ExportedImage, ForkCoverage, ForkEdit, ForkSummary, HeatmapView, InspectView, RuntimeApi } from './runtime/api.js';
 import { DEFAULT_FORK_STEP } from './runtime/defaults.js';
@@ -7,6 +7,7 @@ import { TOTAL_STEPS } from './ui/constants.js';
 import { ForkView } from './ui/ForkView.js';
 import { GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
 import { Help } from './ui/Help.js';
+import { applyLang, initialLang, LangContext, type Lang } from './ui/i18n.js';
 import { Header } from './ui/Header.js';
 import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel } from './ui/ImagePanel.js';
@@ -20,7 +21,105 @@ import { Timeline } from './ui/Timeline.js';
 import { Transcript } from './ui/Transcript.js';
 import { toUiError, useRuntime } from './ui/useRuntime.js';
 
-const BRANCH_LABEL: Record<BranchId, string> = { main: 'Main run', 'fork-a': 'Branch A', 'fork-b': 'Branch B' };
+const en = {
+  branch: { main: 'Main run', 'fork-a': 'Branch A', 'fork-b': 'Branch B' } as Record<BranchId, string>,
+  status: (s: string) => s,
+  busy: (label: string) => label,
+  starting: 'Starting',
+  demo: {
+    run: { title: 'Run', detail: (n: number) => `Run to step ${n}; a snapshot is taken after every step.` },
+    crash: { title: 'Crash', detail: (n: number) => `Run to step ${n}, then discard the live instance.` },
+    race: { title: 'Race', detail: 'Cold restart, journal replay and restore, 5 times each.' },
+    proceed: { title: 'Proceed', detail: 'Restore the snapshot and run to the final answer.' },
+    fork: {
+      title: 'Edit and fork',
+      detail: (step: number, edited: boolean, s: number, wf: number) => `Fork at step ${step}; B gets ${edited ? 'your edit' : "A's config"} (strategy ${s}, work_factor ${wf}). Run both, see the effect.`,
+      needsLive: (step: number) => `This edit asks an unrecorded question at step ${step}. Turn Live on or pick another edit in the Fork panel.`,
+    },
+    save: { title: 'Save image', detail: (n: number) => `Save the main run at step ${n} as a .chrono file.` },
+    move: { title: 'Move it', detail: 'Download it, open a private window here, drop the file: the agent resumes at that step.' },
+  },
+  drop: 'Drop a .chrono image to resume it',
+  dismiss: 'dismiss',
+  guided: { title: 'Guided demo', subtitle: 'The story in order. Every button performs the real operation; nothing is replayed from a video.' },
+  run: {
+    title: 'Run',
+    subtitle: (help: (term: 'text' | 'snapshot') => ReactNode, mib: number): ReactNode => (
+      <>The agent reads <em>Frankenstein</em>{help('text')} in 12 segments into one cumulative term graph and, after each segment, asks an LLM for a one-sentence theme from its current top 10 terms (ranked over everything read so far). A snapshot{help('snapshot')} of its whole {mib} MiB memory is taken after every step.</>
+    ),
+    run: 'Run', pause: 'Pause', pauseTitle: 'Stop after the current step', step: 'Step', newRun: 'New run',
+    strategy: (s: number) => ` · strategy ${s}`,
+    modified: ' · modified',
+    line: (label: string, status: string, done: boolean, step: number, total: number) => `${label}: ${status}, ${done ? 'final answer stored' : `step ${step} of ${total}`}`,
+  },
+  recover: { title: 'Crash and recover', subtitle: 'Discard the live instance at step N, then compare three ways to get the state at N back.' },
+  fork: { title: 'Fork', subtitle: 'Two branches from the same snapshot: A unchanged, B with your edit to its config block.' },
+  inspector: { title: 'Inspector', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot after ${final ? 'the final answer' : `step ${step ?? '—'}`}` },
+  memory: {
+    title: 'Memory',
+    subtitle: (cells: number, kib: number) => `${cells} cells, one per ${kib} KiB chunk, from snapshot manifests`,
+    heatmap: 'Memory heatmap',
+    perChunk: ' · one cell per chunk',
+  },
+  image: { title: 'Image', subtitle: 'Save a snapshot as a portable file, or resume from one in any window.' },
+  transcript: { title: 'Transcript', subtitle: 'What happened in this session, in order, as measured.' },
+  limits: (module: string) => `Limits: snapshots are taken only at step boundaries; a snapshot or image restores only into the same agent module (${module}…); the snapshot store and the effect log live in this tab's memory and are lost on reload unless saved as an image.`,
+  recorded: (n: number, date: string | null) => `Recorded mode serves real answers captured once from the live provider (${n} answers${date ? `, recorded ${date}` : ''}). Every number on this page is measured in this browser, reported by the provider, or labeled as derived from recorded values.`,
+  credit: 'After Smalltalk-80 (Xerox PARC, 1980), whose image kept a whole running system in one file that could be saved and resumed; its Inspector, Transcript and notifier name the panels here. ChronoImage revives the image for one WebAssembly agent; it does not revive the language, the live object system or the windowed environment.',
+};
+const STATUS_ES: Record<string, string> = { ready: 'lista', running: 'corriendo', blocked: 'bloqueada', done: 'terminada', failed: 'fallida', crashed: 'caída' };
+const BUSY_ES: Record<string, string> = {
+  'Loading the agent': 'Cargando el agente', Running: 'Ejecutando', Crashing: 'Provocando el fallo', Racing: 'Compitiendo', Restoring: 'Restaurando',
+  Forking: 'Bifurcando', 'Running both branches': 'Ejecutando ambas ramas', 'Saving the image': 'Guardando la imagen', 'Starting a new run': 'Iniciando una nueva ejecución',
+  'Verifying the image': 'Verificando la imagen', 'Switching mode': 'Cambiando de modo', Stepping: 'Avanzando un paso',
+};
+const es: typeof en = {
+  branch: { main: 'Ejecución principal', 'fork-a': 'Rama A', 'fork-b': 'Rama B' },
+  status: (s: string) => STATUS_ES[s] ?? s,
+  busy: (label: string) => BUSY_ES[label] ?? label,
+  starting: 'Iniciando',
+  demo: {
+    run: { title: 'Ejecutar', detail: (n: number) => `Ejecuta hasta el paso ${n}; se toma un snapshot después de cada paso.` },
+    crash: { title: 'Fallo', detail: (n: number) => `Ejecuta hasta el paso ${n} y descarta la instancia viva.` },
+    race: { title: 'Carrera', detail: 'Reinicio en frío, repetición del registro y restauración, 5 veces cada una.' },
+    proceed: { title: 'Proceed', detail: 'Restaura el snapshot y ejecuta hasta la respuesta final.' },
+    fork: {
+      title: 'Editar y bifurcar',
+      detail: (step: number, edited: boolean, s: number, wf: number) => `Bifurca en el paso ${step}; B recibe ${edited ? 'tu edición' : 'la config de A'} (strategy ${s}, work_factor ${wf}). Ejecuta ambas y mira el efecto.`,
+      needsLive: (step: number) => `Esta edición hace una pregunta no grabada en el paso ${step}. Activa el modo en vivo o elige otra edición en el panel Fork.`,
+    },
+    save: { title: 'Guardar imagen', detail: (n: number) => `Guarda la ejecución principal en el paso ${n} como archivo .chrono.` },
+    move: { title: 'Muévela', detail: 'Descárgala, abre aquí una ventana privada y suelta el archivo: el agente sigue en ese paso.' },
+  },
+  drop: 'Suelta una imagen .chrono para reanudarla',
+  dismiss: 'cerrar',
+  guided: { title: 'Demo guiada', subtitle: 'La historia en orden. Cada botón hace la operación real; nada se reproduce desde un video.' },
+  run: {
+    title: 'Ejecución',
+    subtitle: (help: (term: 'text' | 'snapshot') => ReactNode, mib: number): ReactNode => (
+      <>El agente lee <em>Frankenstein</em>{help('text')} en 12 segmentos y arma un único grafo de términos acumulado; después de cada segmento pide a un LLM un tema de una frase a partir de sus 10 términos principales (sobre todo lo leído hasta ahora). Después de cada paso se toma un snapshot{help('snapshot')} de toda su memoria de {mib} MiB.</>
+    ),
+    run: 'Ejecutar', pause: 'Pausa', pauseTitle: 'Detener después del paso actual', step: 'Paso', newRun: 'Nueva ejecución',
+    strategy: (s: number) => ` · strategy ${s}`,
+    modified: ' · modificada',
+    line: (label: string, status: string, done: boolean, step: number, total: number) => `${label}: ${status}, ${done ? 'respuesta final guardada' : `paso ${step} de ${total}`}`,
+  },
+  recover: { title: 'Fallo y recuperación', subtitle: 'Descarta la instancia viva en el paso N y compara tres formas de recuperar el estado de N.' },
+  fork: { title: 'Fork', subtitle: 'Dos ramas desde el mismo snapshot: A sin cambios, B con tu edición en su config block.' },
+  inspector: { title: 'Inspector', subtitle: (branch: string, final: boolean, step: number | null) => `${branch}, snapshot después de ${final ? 'la respuesta final' : `el paso ${step ?? '—'}`}` },
+  memory: {
+    title: 'Memoria',
+    subtitle: (cells: number, kib: number) => `${cells} celdas, una por chunk de ${kib} KiB, de los manifiestos de los snapshots`,
+    heatmap: 'Mapa de memoria',
+    perChunk: ' · una celda por chunk',
+  },
+  image: { title: 'Imagen', subtitle: 'Guarda un snapshot como archivo portable, o reanuda desde uno en cualquier ventana.' },
+  transcript: { title: 'Transcript', subtitle: 'Lo que pasó en esta sesión, en orden, tal como se midió.' },
+  limits: (module: string) => `Límites: los snapshots se toman solo entre pasos; un snapshot o una imagen solo se restaura en el mismo módulo del agente (${module}…); el almacén de snapshots y el registro de efectos viven en la memoria de esta pestaña y se pierden al recargar, salvo que se guarden como imagen.`,
+  recorded: (n: number, date: string | null) => `El modo Grabado sirve respuestas reales capturadas una vez del proveedor en vivo (${n} respuestas${date ? `, grabadas el ${date}` : ''}). Cada número de esta página se midió en este navegador, lo informó el proveedor o está marcado como derivado de valores grabados.`,
+  credit: 'Inspirado en Smalltalk-80 (Xerox PARC, 1980), cuya imagen guardaba un sistema completo en ejecución en un archivo que se podía guardar y reanudar; su Inspector, su Transcript y su notifier dan nombre a los paneles. ChronoImage revive la imagen para un agente WebAssembly; no revive el lenguaje, el sistema de objetos vivos ni el entorno de ventanas.',
+};
+const COPY: Record<Lang, typeof en> = { en, es };
 const STOPPED = new Set(['done', 'crashed', 'blocked', 'failed']);
 const mainStopped = (s: AppState) => STOPPED.has(s.branches[0].status);
 const branchesStopped = (s: AppState) => s.branches.slice(1).every(b => STOPPED.has(b.status));
@@ -28,6 +127,9 @@ const CRASH_STEP_DEMO = 9;
 
 export default function App() {
   const { state, error, busy, progress, call, query, clearError } = useRuntime();
+  const [lang, setLang] = useState<Lang>(initialLang);
+  useEffect(() => applyLang(lang), [lang]);
+  const c = COPY[lang];
   const [selectedBranch, setSelectedBranch] = useState<BranchId>('main');
   const [selectedStep, setSelectedStep] = useState<number | null>(null);
   const [inspect, setInspect] = useState<InspectView | null>(null);
@@ -155,14 +257,14 @@ export default function App() {
 
   const demo: DemoStep[] = state && main ? [
     {
-      id: 'run', title: 'Run', detail: `Run to step ${DEFAULT_FORK_STEP}; a snapshot is taken after every step.`, done: main.step >= DEFAULT_FORK_STEP || has('crash'),
+      id: 'run', title: c.demo.run.title, detail: c.demo.run.detail(DEFAULT_FORK_STEP), done: main.step >= DEFAULT_FORK_STEP || has('crash'),
       run: async () => {
         await runLoop('Running', api => api.advance(), mainStopped, s => s.branches[0].step >= DEFAULT_FORK_STEP);
         void reveal('run-panel');
       },
     },
     {
-      id: 'crash', title: 'Crash', detail: `Run to step ${CRASH_STEP_DEMO}, then discard the live instance.`, done: has('crash'),
+      id: 'crash', title: c.demo.crash.title, detail: c.demo.crash.detail(CRASH_STEP_DEMO), done: has('crash'),
       run: async () => {
         setRace(null);
         await call('Crashing', api => api.runToAndCrash(Math.max(CRASH_STEP_DEMO, main.step)));
@@ -170,14 +272,14 @@ export default function App() {
       },
     },
     {
-      id: 'race', title: 'Race', detail: 'Cold restart, journal replay and restore, 5 times each.', done: has('race'),
+      id: 'race', title: c.demo.race.title, detail: c.demo.race.detail, done: has('race'),
       run: async () => {
         await call('Racing', async api => { setRace(await api.race(5)); });
         void reveal('race-results');
       },
     },
     {
-      id: 'proceed', title: 'Proceed', detail: 'Restore the snapshot and run to the final answer.', done: has('restore') && state.crash === null && main.status === 'done',
+      id: 'proceed', title: c.demo.proceed.title, detail: c.demo.proceed.detail, done: has('restore') && state.crash === null && main.status === 'done',
       run: async () => {
         if (state.crash) await call('Restoring', api => api.resumeFromSnapshot());
         await runLoop('Running', api => api.advance(), mainStopped);
@@ -185,15 +287,15 @@ export default function App() {
       },
     },
     {
-      id: 'fork', title: 'Edit and fork',
-      detail: `Fork at step ${forkStepChoice}; B gets ${edit.strategy !== main.strategy || edit.workFactor !== main.workFactor ? 'your edit' : "A's config"} (strategy ${edit.strategy}, work_factor ${edit.workFactor}). Run both, see the effect.`,
+      id: 'fork', title: c.demo.fork.title,
+      detail: c.demo.fork.detail(forkStepChoice, edit.strategy !== main.strategy || edit.workFactor !== main.workFactor, edit.strategy, edit.workFactor),
       done: forked && branchesStopped(state),
       run: async () => {
         const ok = await call('Forking', async api => {
           if (state.mode === 'recorded') {
             const check = await api.forkCoverage(forkStepChoice);
             const at = check.options.find(o => o.strategy === edit.strategy && o.workFactor === edit.workFactor)?.needsLiveAtStep ?? null;
-            if (at !== null) throw Object.assign(new Error(`This edit asks an unrecorded question at step ${at}. Turn Live on or pick another edit in the Fork panel.`), { name: 'NeedsLive' });
+            if (at !== null) throw Object.assign(new Error(c.demo.fork.needsLive(at)), { name: 'NeedsLive' });
           }
           return forkWithEdit(api);
         });
@@ -204,14 +306,14 @@ export default function App() {
       },
     },
     {
-      id: 'save', title: 'Save image', detail: `Save the main run at step ${CRASH_STEP_DEMO} as a .chrono file.`, done: has('export'),
+      id: 'save', title: c.demo.save.title, detail: c.demo.save.detail(CRASH_STEP_DEMO), done: has('export'),
       run: async () => {
         await call('Saving the image', async api => { setExported(await api.exportImage('main', CRASH_STEP_DEMO)); });
         void reveal('image-section');
       },
     },
     {
-      id: 'move', title: 'Move it', detail: 'Download it, open a private window here, drop the file: the agent resumes at that step.', done: has('import'),
+      id: 'move', title: c.demo.move.title, detail: c.demo.move.detail, done: has('import'),
     },
   ] : [];
 
@@ -223,6 +325,7 @@ export default function App() {
   };
 
   return (
+    <LangContext.Provider value={lang}>
     <div
       className="ci-canvas min-h-screen bg-canvas text-body"
       onDragOver={e => { e.preventDefault(); setDragging(true); }}
@@ -234,9 +337,10 @@ export default function App() {
         disabled={busyAction}
         onLive={on => void call('Switching mode', api => api.setLive(on))}
         onWorkFactor={value => { setEditWorkFactor(null); void newRun(value); }}
+        onLang={setLang}
       />
       {dragging && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent-950/70 text-lg text-accent-100">Drop a .chrono image to resume it</div>
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent-950/70 text-lg text-accent-100">{c.drop}</div>
       )}
 
       <main className="mx-auto max-w-[1500px] space-y-6 px-6 py-6">
@@ -244,29 +348,29 @@ export default function App() {
           <Notice tone="error" id="error">
             <div className="flex items-start justify-between gap-3">
               <span><strong>{error.name}</strong>: {error.message}</span>
-              <button type="button" className="text-xs underline" onClick={clearError}>dismiss</button>
+              <button type="button" className="text-xs underline" onClick={clearError}>{c.dismiss}</button>
             </div>
           </Notice>
         )}
-        {!state && !error && <p className="text-muted">{busy ?? 'Starting'}…</p>}
+        {!state && !error && <p className="text-muted">{busy ? c.busy(busy) : c.starting}…</p>}
 
         {state && main && branch && (
           <>
-            <Panel title="Guided demo" subtitle="The story in order. Every button performs the real operation; nothing is replayed from a video.">
+            <Panel title={c.guided.title} subtitle={c.guided.subtitle}>
               <GuidedDemo steps={demo} busy={busyAction} />
             </Panel>
 
             <div className="grid gap-6 xl:grid-cols-2">
                 <Panel
                   id="run-panel"
-                  title="Run"
-                  subtitle={<>The agent reads <em>Frankenstein</em><Help term="text" label="the text the agent reads" /> in 12 segments into one cumulative term graph and, after each segment, asks an LLM for a one-sentence theme from its current top 10 terms (ranked over everything read so far). A snapshot<Help term="snapshot" label="a snapshot" /> of its whole {state.chunkCount * state.chunkSize / 1048576} MiB memory is taken after every step.</>}
+                  title={c.run.title}
+                  subtitle={c.run.subtitle(term => <Help term={term} />, state.chunkCount * state.chunkSize / 1048576)}
                   actions={
                     <>
-                      <Button id="run" variant="primary" disabled={busyAction || main.status === 'done' || main.status === 'crashed'} onClick={() => void runLoop('Running', api => api.advance(), mainStopped)}>Run</Button>
-                      <Button id="pause" disabled={!running} onClick={() => { pauseRequested.current = true; }} title="Stop after the current step">Pause</Button>
-                      <Button id="step" disabled={busyAction || main.status === 'done' || main.status === 'crashed'} onClick={() => void call('Stepping', api => api.advance())}>Step</Button>
-                      <Button id="new-run" disabled={busyAction} onClick={() => void newRun(state.workFactor)}>New run</Button>
+                      <Button id="run" variant="primary" disabled={busyAction || main.status === 'done' || main.status === 'crashed'} onClick={() => void runLoop('Running', api => api.advance(), mainStopped)}>{c.run.run}</Button>
+                      <Button id="pause" disabled={!running} onClick={() => { pauseRequested.current = true; }} title={c.run.pauseTitle}>{c.run.pause}</Button>
+                      <Button id="step" disabled={busyAction || main.status === 'done' || main.status === 'crashed'} onClick={() => void call('Stepping', api => api.advance())}>{c.run.step}</Button>
+                      <Button id="new-run" disabled={busyAction} onClick={() => void newRun(state.workFactor)}>{c.run.newRun}</Button>
                     </>
                   }
                 >
@@ -279,11 +383,11 @@ export default function App() {
                         onClick={() => { setSelectedBranch(b.id); setSelectedStep(null); }}
                         className={`rounded-md px-3 py-1 text-sm ${b.id === branch.id ? 'ci-selected bg-raised-strong text-title' : 'text-muted hover:text-body'}`}
                       >
-                        {BRANCH_LABEL[b.id]}{b.id !== 'main' && ` · strategy ${b.strategy}`}{b.id === 'fork-b' && (b.strategy !== state.branches[1]?.strategy || b.workFactor !== state.branches[1]?.workFactor) && ' · modified'} <span className="font-mono text-xs">· {b.status}</span>
+                        {c.branch[b.id]}{b.id !== 'main' && c.run.strategy(b.strategy)}{b.id === 'fork-b' && (b.strategy !== state.branches[1]?.strategy || b.workFactor !== state.branches[1]?.workFactor || b.edits.some(e => e.branch === b.id)) && c.run.modified} <span className="font-mono text-xs">· {c.status(b.status)}</span>
                       </button>
                     ))}
                     <span className="ml-auto font-mono text-xs text-faint" id="status">
-                      {busy ? `${busy}…` : `${BRANCH_LABEL[branch.id]}: ${branch.status}, ${branch.status === 'done' ? 'final answer stored' : `step ${branch.step} of ${TOTAL_STEPS}`}`}
+                      {busy ? `${c.busy(busy)}…` : c.run.line(c.branch[branch.id], c.status(branch.status), branch.status === 'done', branch.step, TOTAL_STEPS)}
                     </span>
                   </div>
                   {branch.error && branch.status !== 'crashed' && (
@@ -299,7 +403,7 @@ export default function App() {
                   />
                 </Panel>
 
-                <Panel id="recover-panel" title="Crash and recover" subtitle="Discard the live instance at step N, then compare three ways to get the state at N back.">
+                <Panel id="recover-panel" title={c.recover.title} subtitle={c.recover.subtitle}>
                   <div className="space-y-4">
                     <Notifier
                       state={state}
@@ -320,7 +424,7 @@ export default function App() {
                 </Panel>
             </div>
 
-            <Panel id="fork-panel" title="Fork" subtitle="Two branches from the same snapshot: A unchanged, B with your edit to its config block.">
+            <Panel id="fork-panel" title={c.fork.title} subtitle={c.fork.subtitle}>
               <ForkView
                 state={state}
                 summary={shownFork}
@@ -336,7 +440,7 @@ export default function App() {
             </Panel>
 
             <div className="grid items-start gap-6 xl:grid-cols-2">
-                <Panel collapsible id="inspector-panel" title="Inspector" subtitle={`${BRANCH_LABEL[branch.id]}, snapshot after ${step === TOTAL_STEPS ? 'the final answer' : `step ${step ?? '—'}`}`}>
+                <Panel collapsible id="inspector-panel" title={c.inspector.title} subtitle={c.inspector.subtitle(c.branch[branch.id], step === TOTAL_STEPS, step)}>
                   <Inspector
                     view={shownInspect}
                     chunkSize={state.chunkSize}
@@ -360,11 +464,11 @@ export default function App() {
                     }}
                   />
                 </Panel>
-                <Panel collapsible id="memory-panel" title="Memory" subtitle={`${state.chunkCount} cells, one per ${state.chunkSize / 1024} KiB chunk, from snapshot manifests`}>
-                  <p className="mb-2 text-xs text-faint">Memory heatmap<Help term="heatmap" label="the memory heatmap" /> · one cell per chunk<Help term="chunk" label="a chunk" /></p>
+                <Panel collapsible id="memory-panel" title={c.memory.title} subtitle={c.memory.subtitle(state.chunkCount, state.chunkSize / 1024)}>
+                  <p className="mb-2 text-xs text-faint">{c.memory.heatmap}<Help term="heatmap" />{c.memory.perChunk}<Help term="chunk" /></p>
                   <Heatmap view={shownHeatmap} chunkSize={state.chunkSize} />
                 </Panel>
-                <Panel collapsible id="image-section" title="Image" subtitle="Save a snapshot as a portable file, or resume from one in any window.">
+                <Panel collapsible id="image-section" title={c.image.title} subtitle={c.image.subtitle}>
                   <ImagePanel
                     state={state}
                     branch={branch.id}
@@ -375,25 +479,20 @@ export default function App() {
                     onImport={importFile}
                   />
                 </Panel>
-                <Panel collapsible id="transcript-panel" title="Transcript" subtitle="What happened in this session, in order, as measured.">
+                <Panel collapsible id="transcript-panel" title={c.transcript.title} subtitle={c.transcript.subtitle}>
                   <Transcript entries={state.transcript} />
                 </Panel>
             </div>
 
             <footer className="ci-footer space-y-1 border-t border-line pt-4 pb-8 text-xs text-faint" id="limits">
-              <p>Limits: snapshots are taken only at step boundaries; a snapshot or image restores only into the same agent module ({state.moduleHash.slice(0, 8)}…); the snapshot store and the effect log live in this tab's memory and are lost on reload unless saved as an image.</p>
-              <p>
-                Recorded mode serves real answers captured once from the live provider ({state.fixtures.entries} answers{state.fixtures.recordedAt ? `, recorded ${state.fixtures.recordedAt.slice(0, 10)}` : ''}). Every number on this page is measured in this browser,
-                reported by the provider, or labeled as derived from recorded values.
-              </p>
-              <p id="credit">
-                After Smalltalk-80 (Xerox PARC, 1980), whose image kept a whole running system in one file that could be saved and resumed; its Inspector, Transcript and notifier name the panels here.
-                ChronoImage revives the image for one WebAssembly agent; it does not revive the language, the live object system or the windowed environment.
-              </p>
+              <p>{c.limits(state.moduleHash.slice(0, 8))}</p>
+              <p>{c.recorded(state.fixtures.entries, state.fixtures.recordedAt ? state.fixtures.recordedAt.slice(0, 10) : null)}</p>
+              <p id="credit">{c.credit}</p>
             </footer>
           </>
         )}
       </main>
     </div>
+    </LangContext.Provider>
   );
 }

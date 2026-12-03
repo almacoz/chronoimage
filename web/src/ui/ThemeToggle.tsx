@@ -1,4 +1,9 @@
 import { useState } from 'react';
+import { useCopy } from './i18n.js';
+
+const en = { title: 'Visual homage to the Smalltalk-80 environment; changes only colors, borders and type', smalltalk: 'Theme: Smalltalk-80', modern: 'Theme: modern' };
+const es: typeof en = { title: 'Homenaje visual al entorno Smalltalk-80; solo cambia colores, bordes y tipografía', smalltalk: 'Tema: Smalltalk-80', modern: 'Tema: moderno' };
+const COPY = { en, es };
 
 export type Theme = 'default' | 'smalltalk';
 
@@ -13,6 +18,7 @@ function currentTheme(): Theme {
  * or a shared link shows the same theme.
  */
 export function ThemeToggle() {
+  const c = useCopy(COPY);
   const [theme, setTheme] = useState<Theme>(currentTheme);
   const toggle = () => {
     const next: Theme = theme === 'smalltalk' ? 'default' : 'smalltalk';
@@ -33,10 +39,10 @@ export function ThemeToggle() {
       type="button"
       onClick={toggle}
       aria-pressed={theme === 'smalltalk'}
-      title="Visual homage to the Smalltalk-80 environment; changes only colors, borders and type"
+      title={c.title}
       className="ci-button rounded-md border border-line-strong bg-raised px-2 py-1 font-mono text-xs text-label hover:bg-raised-strong"
     >
-      {theme === 'smalltalk' ? 'Theme: Smalltalk-80' : 'Theme: modern'}
+      {theme === 'smalltalk' ? c.smalltalk : c.modern}
     </button>
   );
 }

@@ -212,6 +212,26 @@ try {
     return `${info.length} on the first screen, longest ${Math.max(...info.map(i => i.len))} characters`;
   });
 
+  await step('language control: ENG by default, ESP translates the interface, ENG restores it exactly', async () => {
+    const before = await h.evaluate('document.getElementById("root").innerText');
+    if (!(await h.evaluate("document.getElementById('lang-en').getAttribute('aria-pressed') === 'true'"))) throw new Error('English is not the default');
+    await h.click('#lang-es');
+    await h.waitFor('spanish', "document.documentElement.lang === 'es' && document.getElementById('run').textContent === 'Ejecutar'");
+    const es = {
+      label: await h.text('#run-label'),
+      locked: (await h.text('#fork-locked'))?.trim(),
+      tip: await h.evaluate("(() => { const b = document.querySelector('button[data-help=\"snapshot\"]'); return b.getAttribute('aria-label') + ' ' + document.getElementById(b.getAttribute('aria-describedby')).textContent; })()"),
+      url: await h.evaluate('location.search'),
+    };
+    if (es.label !== 'GRABADO' || es.locked !== 'Ejecuta hasta el paso 6 o más para habilitar la edición.' || !es.tip.startsWith('¿Qué es un snapshot?') || !es.url.includes('lang=es')) throw new Error(JSON.stringify(es));
+    await h.click('#lang-en');
+    await h.waitFor('english', "document.documentElement.lang === 'en' && document.getElementById('run').textContent === 'Run'");
+    const after = await h.evaluate('document.getElementById("root").innerText');
+    if (after !== before) throw new Error('English text differs after switching back');
+    if (await h.evaluate("location.search.includes('lang=')")) throw new Error('lang left in the URL');
+    return `${es.label}; "${es.locked}"`;
+  });
+
   await step('before any run the Fork editor is visible but disabled, with the reason', async () => {
     const visible = await h.evaluate("document.getElementById('fork-editor').checkVisibility()");
     const disabled = await h.evaluate("['fork-step', 'edit-strategy', 'edit-work-factor', 'fork-button'].map(id => document.getElementById(id).disabled)");
@@ -455,6 +475,21 @@ try {
     const limits = await h.text('#limits');
     for (const needle of ['step boundaries', 'same agent module', 'lost on reload', 'Smalltalk-80']) if (!limits.includes(needle)) throw new Error(`missing: ${needle}`);
     if (/kilobyte/i.test(await h.evaluate('document.body.innerText'))) throw new Error('page says "kilobyte"');
+  });
+
+  await step('Spanish interface after the demo: the agent\'s data stay as they are', async () => {
+    const data = () => h.evaluate("[...document.querySelectorAll('#fork [data-branch] ol li p')].map(p => p.textContent).join('|')");
+    const en = await data();
+    await h.click('#lang-es');
+    await h.waitFor('spanish', "document.documentElement.lang === 'es'");
+    const es = await data();
+    if (!en || es !== en) throw new Error('prompts or answers changed with the language');
+    if (!(await h.text('#fork-effect')).includes('Efecto de tu edición')) throw new Error('effect panel not translated');
+    await screenshot(page, `ui-${CHECK_THEME}-es-guided-demo`);
+    await screenshotOf(page, '#fork-panel', `ui-${CHECK_THEME}-es-effect`);
+    await h.click('#lang-en');
+    await h.waitFor('english', "document.documentElement.lang === 'en'");
+    return `${en.split('|').length} prompts and answers identical in both languages`;
   });
 
   page.ws.close();

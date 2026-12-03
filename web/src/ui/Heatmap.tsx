@@ -1,6 +1,33 @@
 import type { HeatmapView } from '../runtime/api.js';
 import { int } from './format.js';
 import { classifyCells, countKinds, gridShape, type CellKind } from './heatmapCells.js';
+import { useCopy } from './i18n.js';
+
+const en = {
+  none: 'No snapshot selected.',
+  shared: 'same in both branches',
+  diverged: 'differs between branches',
+  changed: (step: number) => `changed in step ${step}`,
+  unchanged: 'unchanged',
+  aria: (count: number, changed: number, step: number, diverged: number | null) =>
+    `${count} chunks; ${changed} changed in step ${step}${diverged !== null ? `; ${diverged} differ between branches` : ''}`,
+  cell: (i: number, offset: number, kind: string) => `chunk ${i} (offset ${offset}): ${kind}`,
+  comparison: (left: number, right: number, branch: string, step: number) =>
+    `Branch comparison uses each branch's latest snapshot (A at step ${left}, B at step ${right}); the change marker shows ${branch} step ${step}.`,
+};
+const es: typeof en = {
+  none: 'Ningún snapshot seleccionado.',
+  shared: 'igual en ambas ramas',
+  diverged: 'difiere entre ramas',
+  changed: (step: number) => `cambió en el paso ${step}`,
+  unchanged: 'sin cambios',
+  aria: (count: number, changed: number, step: number, diverged: number | null) =>
+    `${count} chunks; ${changed} cambiaron en el paso ${step}${diverged !== null ? `; ${diverged} difieren entre ramas` : ''}`,
+  cell: (i: number, offset: number, kind: string) => `chunk ${i} (offset ${offset}): ${kind}`,
+  comparison: (left: number, right: number, branch: string, step: number) =>
+    `La comparación entre ramas usa el último snapshot de cada una (paso ${left} en A, paso ${right} en B); la marca de cambio muestra ${branch} en el paso ${step}.`,
+};
+const COPY = { en, es };
 
 const CELL_STYLE: Record<CellKind, string> = {
   unchanged: 'ci-cell ci-cell-unchanged bg-cell-unchanged',
@@ -12,20 +39,21 @@ const CELL_STYLE: Record<CellKind, string> = {
 
 /** One cell per 4 KiB chunk (Requirement 6.1), from snapshot manifests (6.3). */
 export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSize: number }) {
-  if (!view) return <p className="text-sm text-faint">No snapshot selected.</p>;
+  const c = useCopy(COPY);
+  if (!view) return <p className="text-sm text-faint">{c.none}</p>;
   const diverged = view.comparison?.diverged ?? null;
   const cells = classifyCells({ chunkCount: view.chunkCount, changed: view.changed, diverged });
   const counts = countKinds(cells);
   const { columns } = gridShape(view.chunkCount);
   const legend: Array<[CellKind, string, number]> = diverged
     ? [
-        ['shared', 'same in both branches', counts.shared],
-        ['diverged', 'differs between branches', counts.diverged + counts['diverged-changed']],
-        ['changed', `changed in step ${view.step}`, counts.changed + counts['diverged-changed']],
+        ['shared', c.shared, counts.shared],
+        ['diverged', c.diverged, counts.diverged + counts['diverged-changed']],
+        ['changed', c.changed(view.step), counts.changed + counts['diverged-changed']],
       ]
     : [
-        ['changed', `changed in step ${view.step}`, counts.changed],
-        ['unchanged', 'unchanged', counts.unchanged],
+        ['changed', c.changed(view.step), counts.changed],
+        ['unchanged', c.unchanged, counts.unchanged],
       ];
   return (
     <div id="heatmap">
@@ -33,7 +61,7 @@ export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSi
         className="ci-cell-grid grid gap-px rounded-md bg-cell-grid p-1"
         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
         role="img"
-        aria-label={`${view.chunkCount} chunks; ${view.changed.length} changed in step ${view.step}${diverged ? `; ${diverged.length} differ between branches` : ''}`}
+        aria-label={c.aria(view.chunkCount, view.changed.length, view.step, diverged ? diverged.length : null)}
       >
         {cells.map((kind, i) => (
           <div
@@ -41,7 +69,7 @@ export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSi
             key={kind === 'changed' || kind === 'diverged-changed' ? `${view.branch}:${view.step}:${i}` : i}
             data-kind={kind}
             className={`aspect-square ${CELL_STYLE[kind]} ${kind === 'diverged-changed' ? 'ring-1 ring-cell-mark' : ''} ${kind === 'changed' || kind === 'diverged-changed' ? 'cell-flash' : ''}`}
-            title={`chunk ${i} (offset ${i * chunkSize}): ${kind}`}
+            title={c.cell(i, i * chunkSize, kind)}
           />
         ))}
       </div>
@@ -55,7 +83,7 @@ export function Heatmap({ view, chunkSize }: { view: HeatmapView | null; chunkSi
       </ul>
       {view.comparison && (
         <p className="mt-2 text-xs text-faint">
-          Branch comparison uses each branch's latest snapshot (strategy 0 at step {view.comparison.leftStep}, strategy 1 at step {view.comparison.rightStep}); the change marker shows {view.branch} step {view.step}.
+          {c.comparison(view.comparison.leftStep, view.comparison.rightStep, view.branch, view.step)}
         </p>
       )}
     </div>
