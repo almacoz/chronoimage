@@ -1087,6 +1087,50 @@ try {
     await s.close();
     return `felix: 9 snapshots, ${placed.length} in the top 10, row ${felix.slot} in chunk ${felix.chunk}; father followed by its row to "${last.text}" (renamed at step 9); nothing written`;
   });
+  // ---- Spec 3, U2: an error in plain words, once, with the button that resolves it ----
+  await step('after opening an image of step 6, a crash at step 3 is an error in plain words: shown once, a button to start over, and no "InvalidAction:" on the page', async () => {
+    const source = await openFresh('u2-source');
+    await stepTo(source.h, 6);
+    await source.h.evaluate("document.querySelector('#image-section > details').open = true");
+    await source.h.click('button[data-step="6"]');
+    await source.h.waitFor('export enabled', "!document.getElementById('export').disabled && document.getElementById('export').textContent.endsWith('step 6')", 15_000);
+    await source.h.click('#export');
+    await source.h.waitFor('image saved', "document.getElementById('image-saved')?.textContent === 'Saved: main · step 6'");
+    const b64 = await source.h.evaluate("(async () => { const r = await fetch(document.getElementById('download').href); const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()");
+    await source.close();
+    const path = join(downloads, 'u2-step6.chrono');
+    writeFileSync(path, Buffer.from(b64, 'base64'));
+    const s = await openFresh('u2-fresh');
+    await s.h.setFile('#image-file', path);
+    await s.h.waitFor('the image is open', "document.getElementById('status')?.textContent.includes('ready, step 6')", 60_000);
+    // The crash selector offers step 3 although this run begins at step 6: the way to meet the real error from the page.
+    await s.h.setSelect('#crash-step', 3);
+    await s.h.click('#crash');
+    await s.h.waitFor('the error', "!!document.getElementById('error')", 15_000);
+    const seen = JSON.parse(await s.h.evaluate(`JSON.stringify({
+      visible: document.body.innerText,
+      alerts: document.querySelectorAll('[role="alert"]').length,
+      errors: document.querySelectorAll('#error').length,
+      text: document.querySelector('#error .error-text')?.textContent ?? null,
+      action: document.getElementById('error-action')?.textContent ?? null,
+      detailOpen: document.querySelector('#error details')?.open,
+      detail: document.querySelector('#error details')?.textContent ?? null,
+    })`));
+    if (/InvalidAction:|InvalidAction\b/.test(seen.visible)) throw new Error('the technical name is visible on the page');
+    if (seen.text !== 'There is no saved copy of step 3 to go back to. If this run came from an image, it begins at a later step; otherwise run the agent that far first.') throw new Error(`plain text: ${seen.text}`);
+    if (seen.action !== 'Start from zero' || seen.detailOpen !== false || seen.detail !== 'Technical detailInvalidAction: No snapshot for step 3') throw new Error(`action / detail: ${JSON.stringify({ action: seen.action, open: seen.detailOpen, detail: seen.detail })}`);
+    if (seen.alerts !== 1 || seen.errors !== 1) throw new Error(`the error is shown ${seen.alerts} times (alerts) / ${seen.errors} (#error)`);
+    // Spanish: the same, in Spanish, with the same button meaning.
+    await s.h.click('#lang-es');
+    await s.h.waitFor('Spanish error', "document.querySelector('#error .error-text')?.textContent.startsWith('No hay una copia guardada del paso 3')", 10_000);
+    if ((await s.h.text('#error-action')) !== 'Empezar desde cero') throw new Error('the Spanish button');
+    await s.h.click('#lang-en');
+    // The button resolves it: a new run, no error left.
+    await s.h.click('#error-action');
+    await s.h.waitFor('a new run', "document.getElementById('status')?.textContent.includes('ready, step 0') && !document.getElementById('error')", 30_000);
+    await s.close();
+    return `opened an image of step 6, asked to crash at step 3: "${seen.text.slice(0, 60)}…", button "${seen.action}", technical name folded, one alert; the button started a new run`;
+  });
   // ---- A module that comes inside an image (spec 2, Phase B, Requirements 21, 22 and 23.2) ----
   // The page under test bundles the frozen agent plus a custom section: the same code under another SHA-256, so an image of
   // the frozen agent is "foreign" to it. Three pieces of scaffolding are injected; none is shown as a result:
@@ -1265,12 +1309,16 @@ try {
     const big = join(downloads, 'too-big.chrono');
     writeFileSync(big, Buffer.alloc(17 * 1024 * 1024));
     await s.h.setFile('#image-file', big);
-    await s.h.waitFor('size refusal', "/ImageFormat/.test(document.getElementById('error')?.textContent ?? '')");
+    await s.h.waitFor('size refusal', "document.querySelector('#error .error-text')?.textContent.startsWith('That file is too big to be an image.')");
     const refusal = await s.h.text('#error');
-    if (!refusal.includes('The file is 17.00 MiB; an image is at most 16.00 MiB. Nothing was read.')) throw new Error(`refusal: ${refusal}`);
+    // The sentence is plain (spec 3, U2); the real figures stay in the folded technical detail.
+    const refusalText = await s.h.text('#error .error-text');
+    const refusalDetail = await s.h.text('#error details div');
+    if (refusalText !== 'That file is too big to be an image. Nothing was read and nothing was changed.' || refusalDetail !== 'ImageFormat: The file is 17.00 MiB; an image is at most 16.00 MiB. Nothing was read.') throw new Error(`refusal: ${refusalText} | ${refusalDetail}`);
+    if (/ImageFormat/.test(await s.h.evaluate("document.getElementById('error').innerText"))) throw new Error('the technical name is visible in the oversize refusal');
     if (await s.h.evaluate("!!document.getElementById('module-consent')")) throw new Error('a notice appeared for a file that is too big');
     await s.h.click('#lang-es');
-    await s.h.waitFor('spanish refusal', "document.getElementById('error')?.textContent.includes('una imagen pesa como máximo 16.00 MiB')");
+    await s.h.waitFor('spanish refusal', "document.querySelector('#error .error-text')?.textContent === 'Ese archivo es demasiado grande para ser una imagen. No se leyó nada y no se cambió nada.'");
     await s.h.click('#lang-en');
     await s.h.waitFor('english', "document.documentElement.lang === 'en'");
     await s.close();

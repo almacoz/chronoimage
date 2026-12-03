@@ -11,21 +11,22 @@ import { ForkView } from './ui/ForkView.js';
 import { DemoBar, GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
 import { Help } from './ui/Help.js';
 import { bytes, int } from './ui/format.js';
-import { applyLang, initialLang, LangContext, runtimeText, type Lang } from './ui/i18n.js';
+import { applyLang, initialLang, LangContext, type Lang } from './ui/i18n.js';
 import { Header } from './ui/Header.js';
 import { HowItWorks } from './ui/HowItWorks.js';
 import { AutosaveBar } from './ui/AutosavePanel.js';
 import { Heatmap } from './ui/Heatmap.js';
 import { ImagePanel, type SavedImage } from './ui/ImagePanel.js';
 import { Inspector } from './ui/Inspector.js';
-import { PlainError } from './ui/PlainError.js';
+import { ErrorNotice } from './ui/ErrorNotice.js';
+import { errorKey } from './ui/errorIdentity.js';
 import { Narrator } from './ui/Narrator.js';
 import { narrate } from './ui/narration.js';
 import { EditDialog } from './ui/EditDialog.js';
 import { editDialogFor } from './ui/editDialogData.js';
 import { ModuleConsent } from './ui/ModuleConsent.js';
 import { Notifier } from './ui/Notifier.js';
-import { Notice, Panel } from './ui/Panel.js';
+import { Panel } from './ui/Panel.js';
 import { Button } from './ui/Panel.js';
 import { RecoveryRace } from './ui/RecoveryRace.js';
 import { reveal } from './ui/reveal.js';
@@ -267,6 +268,8 @@ export default function App() {
   const blockedBranch = state?.branches.find(b => b.status === 'blocked' && b.pending) ?? null;
   // One dialog for a stop caused by the user's own edit. Closing it leaves the branch stopped; it does not open again for the same stop.
   const [closedStop, setClosedStop] = useState<string | null>(null);
+  // An error is shown once: the one above, or the branch's own in the Run panel, never both; closing it above also acknowledges the branch's copy.
+  const [ackedError, setAckedError] = useState<string | null>(null);
   const stopDialog = state ? editDialogFor(state.branches, state.mode) : null;
   const openDialog = stopDialog && stopDialog.key !== closedStop ? stopDialog : null;
   const busyAction = busy !== null;
@@ -278,6 +281,10 @@ export default function App() {
     setForkSummary(null);
     setSelectedBranch('main');
     setSelectedStep(null);
+  };
+  const runErrorAction = (action: 'new-run' | 'dismiss') => {
+    if (action === 'new-run') void newRun(state?.workFactor);
+    setAckedError(null);
   };
   const newRun = (workFactor?: number) => {
     resetView();
@@ -456,12 +463,14 @@ export default function App() {
           />
         )}
         {error && !(error.name === 'LiveRequired' && stopDialog) && (
-          <Notice tone="error" id="error">
-            <div className="flex items-start justify-between gap-3">
-              {error.name === 'LiveRequired' && blockedBranch ? <span><PlainError error={error} pending={blockedBranch.pending} edits={blockedBranch.edits} /></span> : <span><strong>{error.name}</strong>: {runtimeText(lang, error.message)}</span>}
-              <button type="button" className="text-xs underline" onClick={clearError}>{c.dismiss}</button>
-            </div>
-          </Notice>
+          <ErrorNotice
+            id="error"
+            error={error}
+            pending={blockedBranch?.pending ?? null}
+            edits={blockedBranch?.edits ?? []}
+            onAction={runErrorAction}
+            onDismiss={() => { setAckedError(errorKey(error)); clearError(); }}
+          />
         )}
         {!state && !error && <p className="text-muted">{busy ? c.busy(busy) : c.starting}…</p>}
 
@@ -517,8 +526,8 @@ export default function App() {
                       <button type="button" id="edit-stop-why" className="text-accent-300 underline" onClick={() => setClosedStop(null)}>{c.editStop.why}</button>
                     </p>
                   )}
-                  {branch.error && branch.status !== 'crashed' && stopDialog?.branchId !== branch.id && (
-                    <div className="mb-3"><Notice tone="error"><PlainError error={branch.error} pending={branch.pending} edits={branch.edits} /></Notice></div>
+                  {branch.error && branch.status !== 'crashed' && stopDialog?.branchId !== branch.id && errorKey(branch.error) !== errorKey(error) && errorKey(branch.error) !== ackedError && (
+                    <div className="mb-3"><ErrorNotice error={branch.error} pending={branch.pending} edits={branch.edits} onAction={runErrorAction} /></div>
                   )}
                   <Timeline
                     branch={branch}
