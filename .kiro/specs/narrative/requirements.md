@@ -81,3 +81,22 @@ Spec 3 changes how ChronoImage presents itself and adds the audit tools the new 
 
 ### Requirement 37 (P3): A watchdog for a module from a file
 1. WHEN a step or the layout check of a module from a file runs longer than a limit proposed from measured steps, THE runtime SHALL end the Worker, raise a typed error and offer to resume the last autosave.
+### Requirement 48 (U1, added Dec 3 after the priority change): The narrator
+1. A strip inside the sticky demo bar SHALL say, in a polite live region, two plain sentences about the last action and the measured figure of that action, and SHALL offer "Look at it here →", which scrolls to the panel concerned and frames it with the demo's red frame.
+2. THE sentences SHALL be a pure function of the Transcript's last action and the engine's state, in English and Spanish; WHEN a figure is not available THE narrator SHALL say nothing in its place; errors SHALL NOT be narrated (see 49).
+3. THE race sentence SHALL be the table's headline word for word (one source, `raceHeadline.ts`).
+### Requirement 49 (U2): Errors in plain words, shown once
+1. A typed error SHALL be shown as a sentence of what happened and why, with the button that resolves it when there is one, and its technical name and message in a folded "Technical detail".
+2. AN error that is not on the list SHALL still say "Something did not work as expected. Nothing was changed."
+3. THE same error SHALL NOT be shown twice (the page's top error and the branch's own error in the Run panel). `check:ui` SHALL require that the visible text does not contain `InvalidAction` after the case the runtime really raises.
+### Requirement 50 (U3): A short demo for an opened image
+1. WHEN the main run begins from an image THE demo SHALL be four steps (continue, review, fork, save) in which no step offers an action that would fail, and SHALL say that the race is not offered because an image does not carry the steps before it.
+2. "Start the demo from zero" SHALL give the seven-step demo back.
+### Requirement 51 (U4): A simple view, and the whole page on a button
+1. A first visit SHALL start in the simple view: the header, "How it works", the demo, the narrator and only the panel(s) of the demo's current step. The current step SHALL be shown large (its number out of the total, title, sentence and button); the other steps are the pills of the bar at the top.
+2. A visible button ("View the whole page" / "Simple view", ENG and ESP) SHALL switch views. THE choice SHALL be kept in localStorage (a failure to read or write it SHALL NOT stop the page); `?view=full` or `?view=simple` in the address SHALL override it for that load and is removed from the address when the user chooses. In the full view the page is as it was before U4.
+3. THE panels of each step SHALL be: run and proceed, the Run panel; crash and race, the recovery panel; review, the Inspector and the Memory panel (the red edited cells live there); fork, the Fork panel; save, the Image panel; the four-step demo uses the same. A step the page does not know SHALL show every panel. When every step is done the last one stays, with its manual note.
+4. THE panels that are not shown SHALL stay in the page, hidden, with their ids and contents.
+5. "Look at it here →", and what each demo button reveals, SHALL show the panel they point to even when it is not the current step's (Memory included), and SHALL scroll to it only once it is shown. That extra panel stays until the user chooses a view or another button shows another panel.
+6. `check:ui` SHALL load the page with `view=full` (the baseline is the full page) and SHALL walk the seven steps and the four steps in the simple view, checking at each one that exactly the expected panels are shown (the step's own plus the one the last button showed).
+

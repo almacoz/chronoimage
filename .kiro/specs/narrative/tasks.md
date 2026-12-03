@@ -21,6 +21,11 @@ One commit per task, no push, no merge. After each task: `tsc`, `eslint`, `npm t
 ## P3 (only if time is left, Dec 4, 02:00)
 - [ ] N12. Watchdog for a module from a file (Req 37)
 
+## Added Dec 3 after the priority change (before P2)
+- [x] U1. The narrator "What just happened" (Req 48), commit `49275e6`
+- [x] U2. Errors in plain words, shown once (Req 49), commit `611c807`
+- [x] U3. A short demo for an opened image (Req 50), commit `a9a228e`
+- [x] U4. The simple view and the button for the whole page (Req 51)
 ## Close
 - [ ] N13. Words check (Req 33.3): look only for CLAIMS about the project against others ("the first", "the only", "nobody", "proof"/"evidence" in a legal sense), in the page and the README; technical uses are left alone and the 82 occurrences are not reviewed one by one; list what was found and changed
 - [ ] N14. **Checkpoint C** by Dec 4, 06:00: `npm test`, `check:ui` in both themes, `check:visual`, contrast, `tsc`, `eslint`. Visual baseline re-based once, reason written in `web/tests/visual/README.md`. Whatever is not green is reverted or left on another branch. Report per task: what changed, what was measured, what was not covered.

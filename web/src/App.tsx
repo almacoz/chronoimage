@@ -8,7 +8,7 @@ import type { RaceResult } from './runtime/race.js';
 import { viewRevision } from './ui/viewRevision.js';
 import { TOTAL_STEPS } from './ui/constants.js';
 import { ForkView } from './ui/ForkView.js';
-import { DemoBar, GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
+import { CurrentStep, DemoBar, GuidedDemo, type DemoStep } from './ui/GuidedDemo.js';
 import { Help } from './ui/Help.js';
 import { bytes, int } from './ui/format.js';
 import { applyLang, initialLang, LangContext, type Lang } from './ui/i18n.js';
@@ -30,6 +30,9 @@ import { Panel } from './ui/Panel.js';
 import { Button } from './ui/Panel.js';
 import { RecoveryRace } from './ui/RecoveryRace.js';
 import { reveal } from './ui/reveal.js';
+import { PanelGrid, PanelVisibility } from './ui/PanelVisibility.js';
+import { panelOf, type PanelId } from './ui/simpleView.js';
+import { applyView, initialView, type ViewMode } from './ui/viewMode.js';
 import { Timeline } from './ui/Timeline.js';
 import { Transcript } from './ui/Transcript.js';
 import { toUiError, useRuntime } from './ui/useRuntime.js';
@@ -68,6 +71,7 @@ const en = {
   drop: 'Drop a .chrono image to resume it',
   dismiss: 'dismiss',
   guided: { title: 'Guided demo', subtitle: 'The story in order. Every button performs the real operation; nothing is replayed from a video.' },
+  view: { full: 'View the whole page', simple: 'Simple view' },
   run: {
     title: 'Run',
     subtitle: (help: (term: 'text' | 'snapshot') => ReactNode, mib: number, parts: number, words: number): ReactNode => (
@@ -133,6 +137,7 @@ const es: typeof en = {
   drop: 'Suelta una imagen .chrono para reanudarla',
   dismiss: 'cerrar',
   guided: { title: 'Demo guiada', subtitle: 'La historia en orden. Cada botón hace la operación real; nada se reproduce desde un video.' },
+  view: { full: 'Ver toda la página', simple: 'Vista simple' },
   run: {
     title: 'Ejecución',
     subtitle: (help: (term: 'text' | 'snapshot') => ReactNode, mib: number, parts: number, words: number): ReactNode => (
@@ -169,6 +174,21 @@ export default function App() {
   const [lang, setLang] = useState<Lang>(initialLang);
   useEffect(() => applyLang(lang), [lang]);
   const c = COPY[lang];
+  const [view, setView] = useState<ViewMode>(initialView);
+  // The panel the user was last taken to ("Look at it here", or what a demo button revealed): shown in the simple view next to the step's own.
+  const [looked, setLooked] = useState<PanelId | null>(null);
+  const simple = view === 'simple';
+  const chooseView = (next: ViewMode) => {
+    applyView(next);
+    setLooked(null);
+    setView(next);
+  };
+  // Scroll to a place and frame it; in the simple view first make sure the panel that holds it is shown.
+  const look = (id: string, timeoutMs?: number, emphasize?: boolean) => {
+    const panel = panelOf(id);
+    if (panel) setLooked(panel);
+    return reveal(id, timeoutMs, emphasize);
+  };
   const [selectedBranch, setSelectedBranch] = useState<BranchId>('main');
   const [selectedStep, setSelectedStep] = useState<number | null>(null);
   const [inspect, setInspect] = useState<InspectView | null>(null);
@@ -294,6 +314,7 @@ export default function App() {
   const main = state?.branches[0];
 
   const resetView = () => {
+    setLooked(null);
     setReviewed(false);
     setRace(null);
     setForkSummary(null);
@@ -358,7 +379,7 @@ export default function App() {
       id: 'run', title: c.demo.run.title, detail: c.demo.run.detail(DEFAULT_FORK_STEP), done: main.step >= DEFAULT_FORK_STEP || has('crash'),
       run: async () => {
         await runLoop('Running', api => api.advance(), mainStopped, s => s.branches[0].step >= DEFAULT_FORK_STEP);
-        void reveal('run-panel');
+        void look('run-panel');
       },
     },
     {
@@ -366,14 +387,14 @@ export default function App() {
       run: async () => {
         setRace(null);
         await call('Crashing', api => api.runToAndCrash(Math.max(CRASH_STEP_DEMO, main.step)));
-        void reveal('recover-panel');
+        void look('recover-panel');
       },
     },
     {
       id: 'race', title: c.demo.race.title, detail: c.demo.race.detail, done: has('race'),
       run: async () => {
         await call('Racing', async api => { setRace(await api.race(5)); });
-        void reveal('race-results');
+        void look('race-results');
       },
     },
     {
@@ -381,7 +402,7 @@ export default function App() {
       run: async () => {
         if (state.crash) await call('Restoring', api => api.resumeFromSnapshot());
         await runLoop('Running', api => api.advance(), mainStopped);
-        void reveal('run-panel');
+        void look('run-panel');
       },
     },
     {
@@ -390,7 +411,7 @@ export default function App() {
         setReviewed(true);
         setSelectedBranch('main');
         setSelectedStep(CRASH_STEP_DEMO);
-        void reveal('inspector-panel');
+        void look('inspector-panel');
       },
     },
     {
@@ -404,7 +425,7 @@ export default function App() {
         // Two visible actions: fork (branches ready at the fork step), then run both.
         if (forked) {
           await runLoop('Running both branches', api => api.advanceBranches(), branchesStopped);
-          void reveal('fork-effect');
+          void look('fork-effect');
           return;
         }
         const ok = await call('Forking', async api => {
@@ -417,7 +438,7 @@ export default function App() {
         });
         if (!ok) return;
         afterFork();
-        void reveal('fork-panel');
+        void look('fork-panel');
       },
     },
     {
@@ -426,7 +447,7 @@ export default function App() {
         setSelectedBranch('main');
         setSelectedStep(CRASH_STEP_DEMO);
         await call('Saving the image', async api => { setExported({ ...(await api.exportImage('main', CRASH_STEP_DEMO)), branch: 'main' }); });
-        void reveal('image-section');
+        void look('image-section');
       },
     },
   ] : [];
@@ -442,7 +463,7 @@ export default function App() {
       id: 'continue', title: c.shortDemo.cont.title, detail: c.shortDemo.cont.detail(startStep), done: main.status === 'done',
       run: async () => {
         await runLoop('Running', api => api.advance(), mainStopped);
-        void reveal('run-panel');
+        void look('run-panel');
       },
     },
     {
@@ -451,7 +472,7 @@ export default function App() {
         setReviewed(true);
         setSelectedBranch('main');
         setSelectedStep(startStep);
-        void reveal('inspector-panel');
+        void look('inspector-panel');
       },
     },
     {
@@ -463,13 +484,13 @@ export default function App() {
       run: async () => {
         if (forked) {
           await runLoop('Running both branches', api => api.advanceBranches(), branchesStopped);
-          void reveal('fork-effect');
+          void look('fork-effect');
           return;
         }
         const ok = await call('Forking', async api => forkWithEdit(api));
         if (!ok) return;
         afterFork();
-        void reveal('fork-panel');
+        void look('fork-panel');
       },
     },
     {
@@ -478,7 +499,7 @@ export default function App() {
         setSelectedBranch('main');
         setSelectedStep(main.step);
         await call('Saving the image', async api => { setExported({ ...(await api.exportImage('main', main.step)), branch: 'main' }); });
-        void reveal('image-section');
+        void look('image-section');
       },
     },
   ] : [];
@@ -494,8 +515,10 @@ export default function App() {
 
   return (
     <LangContext.Provider value={lang}>
+    <PanelVisibility simple={simple} steps={demoSteps} looked={looked}>
     <div
       className="ci-canvas min-h-screen bg-canvas text-body"
+      data-view={view}
       onDragOver={e => { e.preventDefault(); setDragging(true); }}
       onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false); }}
       onDrop={onDrop}
@@ -510,7 +533,7 @@ export default function App() {
       <HowItWorks chunkCount={state?.chunkCount ?? null} changed={latestChange && latestChange.step === mainStep && latestChange.previous ? latestChange.changed : null} changedStep={latestChange && latestChange.step === mainStep && latestChange.previous ? latestChange.step : null} />
       {state && main && (
         <DemoBar steps={demoSteps} busy={busyAction}>
-          <Narrator narration={narration} onLook={panel => void reveal(panel)} />
+          <Narrator narration={narration} onLook={panel => void look(panel)} />
         </DemoBar>
       )}
       {dragging && (
@@ -561,7 +584,11 @@ export default function App() {
               onResume={() => void resumeSaved()}
               onClear={() => void call('Clearing the saved state', api => api.clearAutosave())}
             />
-            <Panel title={c.guided.title} subtitle={c.guided.subtitle}>
+            <Panel
+              title={c.guided.title}
+              subtitle={c.guided.subtitle}
+              actions={<Button id="view-toggle" onClick={() => chooseView(simple ? 'full' : 'simple')}>{simple ? c.view.full : c.view.simple}</Button>}
+            >
               {startStep !== null && (
                 <div id="demo-from-image" className="mb-3 space-y-1 rounded-md border border-line bg-inset/30 p-3 text-sm">
                   <div className="flex flex-wrap items-center gap-3">
@@ -571,12 +598,13 @@ export default function App() {
                   <p id="demo-no-race" className="text-xs text-muted">{c.shortDemo.noRace(startStep)}</p>
                 </div>
               )}
-              <GuidedDemo steps={demoSteps} busy={busyAction} />
+              {simple ? <CurrentStep steps={demoSteps} busy={busyAction} /> : <GuidedDemo steps={demoSteps} busy={busyAction} />}
             </Panel>
 
-            <div className="grid gap-6 xl:grid-cols-2">
+            <PanelGrid ids={['run-panel', 'recover-panel']} className="">
                 <Panel
                   id="run-panel"
+                 
                   title={c.run.title}
                   subtitle={c.run.subtitle(term => <Help term={term} />, state.chunkCount * state.chunkSize / 1048576, TOTAL_STEPS - 1, TOP_TERMS)}
                   actions={
@@ -630,7 +658,7 @@ export default function App() {
                       state={state}
                       busy={busyAction}
                       onProceed={() => void call('Restoring', api => api.resumeFromSnapshot())}
-                      onInspect={() => { setSelectedBranch('main'); setSelectedStep(state.crash!.step); void reveal('inspector-panel', 5000, false); }}
+                      onInspect={() => { setSelectedBranch('main'); setSelectedStep(state.crash!.step); void look('inspector-panel', 5000, false); }}
                       onAbandon={() => void newRun(state.workFactor)}
                     />
                     <RecoveryRace
@@ -643,7 +671,7 @@ export default function App() {
                     />
                   </div>
                 </Panel>
-            </div>
+            </PanelGrid>
 
             <Panel id="fork-panel" title={c.fork.title}>
               <ForkView
@@ -656,11 +684,11 @@ export default function App() {
                 onEdit={next => { setEditStrategy(next.strategy); setEditWorkFactor(next.workFactor); }}
                 coverage={shownCoverage}
                 onFork={() => void call('Forking', forkWithEdit).then(ok => { if (ok) afterFork(); })}
-                onRun={() => void runLoop('Running both branches', api => api.advanceBranches(), branchesStopped).then(() => reveal('fork-effect', 5000, false))}
+                onRun={() => void runLoop('Running both branches', api => api.advanceBranches(), branchesStopped).then(() => look('fork-effect', 5000, false))}
               />
             </Panel>
 
-            <div className="grid items-start gap-6 xl:grid-cols-2">
+            <PanelGrid ids={['inspector-panel', 'memory-panel', 'image-section', 'transcript-panel']} className="items-start">
                 <Panel collapsible id="inspector-panel" title={c.inspector.title} subtitle={`${c.inspector.audit} ${c.inspector.subtitle(c.branch[branch.id], step === TOTAL_STEPS, step)}`}>
                   <Inspector
                     view={shownInspect}
@@ -721,7 +749,7 @@ export default function App() {
                 <Panel collapsible id="transcript-panel" title={c.transcript.title} subtitle={c.transcript.subtitle}>
                   <Transcript entries={state.transcript} />
                 </Panel>
-            </div>
+            </PanelGrid>
 
             <footer className="ci-footer space-y-1 border-t border-line pt-4 pb-8 text-xs text-faint" id="limits">
               <p>{c.limits(state.moduleHash.slice(0, 8))}</p>
@@ -732,6 +760,7 @@ export default function App() {
         )}
       </main>
     </div>
+    </PanelVisibility>
     </LangContext.Provider>
   );
 }

@@ -38,9 +38,9 @@ let server;
 let chrome;
 let failed = false;
 
-// CHECK_ONLY=<text> runs only the steps whose name contains it (to repeat one scenario in seconds).
+// CHECK_ONLY=<text> runs only the steps whose name contains it (to repeat one scenario in seconds); text1|text2 runs the steps with either.
 const step = async (name, fn) => {
-  if (process.env.CHECK_ONLY && !name.includes(process.env.CHECK_ONLY)) return;
+  if (process.env.CHECK_ONLY && !process.env.CHECK_ONLY.split('|').some(part => name.includes(part))) return; // "a|b" runs both
   if (process.env.CHECK_SKIP && name.includes(process.env.CHECK_SKIP)) return; // e.g. CHECK_SKIP="IndexedDB missing"
   const t0 = Date.now();
   const detail = await fn();
@@ -198,7 +198,10 @@ try {
   const h = pageHelpers(page);
   await page.send('Runtime.enable');
   await page.send('Log.enable');
-  const appUrl = CHECK_THEME === 'smalltalk' ? `${url}?theme=smalltalk` : url;
+  // The page starts in the simple view on a first visit (U4); the scenarios below were written for the full page, so they ask for it.
+  const appUrl = CHECK_THEME === 'smalltalk' ? `${url}?theme=smalltalk&view=full` : `${url}?view=full`;
+  const firstVisitUrl = CHECK_THEME === 'smalltalk' ? `${url}?theme=smalltalk` : url; // no `view` parameter: what a person who just arrived gets
+  const simpleUrl = `${firstVisitUrl}${firstVisitUrl.includes('?') ? '&' : '?'}view=simple`;
   await page.send('Page.navigate', { url: appUrl });
 
   await step(`boots in Recorded mode with Live off and disabled (${CHECK_THEME} theme)`, async () => {
@@ -669,7 +672,7 @@ try {
   });
 
   // ---- Autosave (spec 2): real reloads, real IndexedDB, one fresh browser context per scenario ----
-  const openFresh = async (label, beforeLoad, onNewDocument) => {
+  const openFresh = async (label, beforeLoad, onNewDocument, address = appUrl) => {
     const { result: { browserContextId } } = await browser.send('Target.createBrowserContext', {});
     const { result: { targetId } } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
     const target = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()).find(t => t.id === targetId);
@@ -699,7 +702,7 @@ try {
       await pg.send('Page.enable');
       await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: onNewDocument });
     }
-    await pg.send('Page.navigate', { url: appUrl });
+    await pg.send('Page.navigate', { url: address });
     await hh.waitFor(`${label}: ready`, "document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
     return { pg, h: hh, close: async () => { pg.ws.close(); await browser.send('Target.disposeBrowserContext', { browserContextId }); } };
   };
@@ -1239,6 +1242,141 @@ try {
     await s.h.waitFor('the long demo is back', "!document.getElementById('demo-from-image') && document.querySelectorAll('#guided-demo [data-demo-step]').length === 7 && document.getElementById('status').textContent.includes('ready, step 0')", 30_000);
     await s.close();
     return `image of step 6: the demo became 4 steps (continue, review, fork from step ${6}+, save), each ran with no alert and no technical name; the control line is true; "Start the demo from zero" brought the 7-step demo back`;
+  });
+  // ---- Spec 3, U4: the simple view (the default on a first visit) and the button that shows the whole page ----
+  const PANELS = ['run-panel', 'recover-panel', 'fork-panel', 'inspector-panel', 'memory-panel', 'image-section', 'transcript-panel'];
+  /** The panels the simple view must show for each demo step. Written here on purpose, not read from the page: it is the oracle. */
+  const OWN_PANELS = { run: ['run-panel'], crash: ['recover-panel'], race: ['recover-panel'], proceed: ['run-panel'], review: ['inspector-panel', 'memory-panel'], fork: ['fork-panel'], save: ['image-section'], continue: ['run-panel'] };
+  /** The place each step's button scrolls to, and the panel that holds it (the race results are in the recovery panel, the fork effect in the fork panel). */
+  const LOOK_AT = { run: ['run-panel', 'run-panel'], crash: ['recover-panel', 'recover-panel'], race: ['race-results', 'recover-panel'], proceed: ['run-panel', 'run-panel'], review: ['inspector-panel', 'inspector-panel'], fork: ['fork-effect', 'fork-panel'], save: ['image-section', 'image-section'], continue: ['run-panel', 'run-panel'] };
+  const shownPanels = h => h.evaluate(`${JSON.stringify(PANELS)}.filter(id => { const el = document.getElementById(id); return !!el && !el.closest('[hidden]'); })`);
+  /** Walk a demo in the simple view: at each step the big card is the step, and the panels shown are its own plus the one the last button took the user to. */
+  const walkSimple = async (s, ids) => {
+    let previous = null;
+    for (const [i, id] of ids.entries()) {
+      await s.h.waitFor(`the big card is step ${id}`, `document.getElementById('demo-current')?.dataset.currentStep === '${id}'`, 60_000);
+      const count = await s.h.text('#demo-current-count');
+      if (count !== `Step ${i + 1} of ${ids.length}`) throw new Error(`step counter at ${id}: ${count}`);
+      await s.h.waitFor(`demo ${id} button`, `!!document.getElementById('demo-${id}') && !document.getElementById('demo-${id}').disabled`, 60_000);
+      const expected = [...new Set([...OWN_PANELS[id], ...(previous ? [LOOK_AT[previous][1]] : [])])].sort();
+      const shown = (await shownPanels(s.h)).sort();
+      if (shown.join() !== expected.join()) throw new Error(`at ${id} the page shows ${shown.join()}; expected ${expected.join()}`);
+      if (await s.h.evaluate("!!document.getElementById('guided-demo')")) throw new Error('the simple view still draws the grid of seven steps');
+      if (id === 'run' || id === 'review' || id === 'save') await screenshot(s.pg, `ui-${CHECK_THEME}-simple-${id}`);
+      if (id === 'fork') {
+        await s.h.click('#demo-fork');
+        await s.h.waitFor('forked, ready', "document.getElementById('demo-fork')?.textContent === 'Run both' && !document.getElementById('demo-fork').disabled", 60_000);
+      }
+      await s.h.click(`#demo-${id}`);
+      await s.h.waitFor(`demo ${id} done`, `document.querySelector('[data-bar-step="${id}"]')?.textContent.includes('✓')`, 180_000);
+      const [target, holder] = LOOK_AT[id];
+      await s.h.waitFor(`demo ${id} frames #${target}, which is shown`, `(() => { const el = document.getElementById('${target}'); return !!el && !el.closest('[hidden]') && el.classList.contains('ci-emphasis'); })()`, 15_000);
+      await s.h.waitFor(`demo ${id} scrolled to #${target}`, `(() => { const r = document.getElementById('${target}').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()`, 8_000);
+      if (!(await shownPanels(s.h)).includes(holder)) throw new Error(`after ${id}, #${holder} is not shown`);
+      previous = id;
+    }
+  };
+  await step('simple view: a first visit starts simple, the button shows the whole page and the choice is remembered, in both languages', async () => {
+    const s = await openFresh('view-toggle', undefined, undefined, firstVisitUrl);
+    try {
+      const view = () => s.h.evaluate("document.querySelector('[data-view]').dataset.view");
+      if ((await view()) !== 'simple') throw new Error(`a first visit starts in the ${await view()} view`);
+      for (const id of ['how-it-works', 'demo-bar', 'demo-current', 'view-toggle']) if (!(await s.h.evaluate(`!!document.getElementById('${id}') && !document.getElementById('${id}').closest('[hidden]')`))) throw new Error(`#${id} is not shown in the simple view`);
+      if ((await s.h.evaluate("!!document.querySelector('header')")) !== true) throw new Error('no header');
+      const first = await shownPanels(s.h);
+      if (first.join() !== 'run-panel') throw new Error(`the simple view starts with ${first.join()}`);
+      if ((await s.h.text('#view-toggle')) !== 'View the whole page') throw new Error(`toggle text: ${await s.h.text('#view-toggle')}`);
+      // The panels that are not shown stay in the page with their ids (hidden, not removed).
+      if ((await s.h.evaluate(`${JSON.stringify(PANELS)}.every(id => !!document.getElementById(id))`)) !== true) throw new Error('a hidden panel left the page');
+      await s.h.click('#view-toggle');
+      await s.h.waitFor('the whole page', "document.querySelector('[data-view]').dataset.view === 'full' && document.querySelectorAll('#guided-demo [data-demo-step]').length === 7");
+      if ((await shownPanels(s.h)).length !== PANELS.length) throw new Error('the whole page does not show every panel');
+      if ((await s.h.text('#view-toggle')) !== 'Simple view') throw new Error(`toggle text in the full view: ${await s.h.text('#view-toggle')}`);
+      if ((await s.h.evaluate("localStorage.getItem('chronoimage-view')")) !== 'full') throw new Error('the choice was not kept');
+      await reloadFresh(s);
+      if ((await view()) !== 'full') throw new Error('a reload forgot the choice (full)');
+      await s.h.click('#lang-es');
+      await s.h.waitFor('Spanish toggle', "document.getElementById('view-toggle')?.textContent === 'Vista simple'");
+      await s.h.click('#view-toggle');
+      await s.h.waitFor('Spanish simple view', "document.querySelector('[data-view]').dataset.view === 'simple' && document.getElementById('view-toggle')?.textContent === 'Ver toda la página'");
+      const card = await s.h.text('#demo-current');
+      if (!/^1Paso 1 de 7/.test(card) || !card.includes('El agente trabaja') || !card.includes('Los otros pasos son las píldoras de arriba.')) throw new Error(`Spanish big card: ${card}`);
+      await s.h.click('#lang-en');
+      await s.h.waitFor('English again', "document.getElementById('view-toggle')?.textContent === 'View the whole page'");
+      await reloadFresh(s);
+      if ((await view()) !== 'simple') throw new Error('a reload forgot the choice (simple)');
+      // The address parameter overrides the stored choice.
+      await s.pg.send('Page.navigate', { url: appUrl });
+      await s.h.waitFor('full by address', "document.querySelector('[data-view]')?.dataset.view === 'full' && document.getElementById('status')?.textContent.includes('Main run: ready, step 0')");
+      return 'a first visit: simple, only the Run panel; the button shows 7 panels and 7 steps, survives a reload, flips back; Spanish button and card; ?view=full overrides the stored simple';
+    } finally {
+      await s.close();
+    }
+  });
+  await step('simple view: the 7 steps one at a time, each with its panel shown and the rest hidden', async () => {
+    const s = await openFresh('simple-walk', undefined, undefined, simpleUrl);
+    try {
+      const wanted = ['The agent works', 'Something goes wrong (it falls at step 9)', 'Recover it without repeating anything', 'Continue from the copy', 'Review its memory and correct it', 'Try what would have happened', 'Hand the image to someone else'];
+      const ids = ['run', 'crash', 'race', 'proceed', 'review', 'fork', 'save'];
+      // Before anything is done: the big card has the first step's title, a sentence with its audit question, and the button; no other step's button.
+      const title = await s.h.text('#demo-current-title');
+      if (title !== wanted[0]) throw new Error(`first title: ${title}`);
+      if (!(await s.h.text('#demo-current-detail')).includes('What was it holding at each step?')) throw new Error('the first step has no question');
+      const pills = await s.h.evaluate("[...document.querySelectorAll('#demo-bar [data-bar-step]')].map(li => li.dataset.barStep)");
+      if (pills.join() !== ids.join()) throw new Error(`pills: ${pills.join()}`);
+      await walkSimple(s, ids);
+      const last = await s.h.evaluate("({ id: document.getElementById('demo-current').dataset.currentStep, done: document.getElementById('demo-current').textContent.startsWith('✓'), note: document.getElementById('demo-save-manual')?.textContent.startsWith('Manual step') })");
+      if (last.id !== 'save' || !last.done || !last.note) throw new Error(`after the last step: ${JSON.stringify(last)}`);
+      const trouble = await s.h.evaluate("({ alerts: document.querySelectorAll('[role=\"alert\"]').length })");
+      if (trouble.alerts !== 0) throw new Error(`alerts after the demo: ${trouble.alerts}`);
+      return 'run → crash → race → proceed → review → fork → save: at every step the page showed exactly its panels (plus the one the last button took you to); the last card keeps the manual note';
+    } finally {
+      await s.close();
+    }
+  });
+  await step('simple view: the short demo of an opened image, four steps, each with its panel', async () => {
+    const image = join(downloads, 'u2-step6.chrono'); // written by the U2 scenario above
+    if (!existsSync(image)) throw new Error('the step 6 image from the U2 scenario is missing');
+    const s = await openFresh('simple-short', undefined, undefined, simpleUrl);
+    try {
+      await s.h.setFile('#image-file', image);
+      await s.h.waitFor('the image is open', "document.getElementById('status')?.textContent.includes('ready, step 6') && !!document.getElementById('demo-from-image')", 60_000);
+      const ids = ['continue', 'review', 'fork', 'save'];
+      const pills = await s.h.evaluate("[...document.querySelectorAll('#demo-bar [data-bar-step]')].map(li => li.dataset.barStep)");
+      if (pills.join() !== ids.join()) throw new Error(`pills of the short demo: ${pills.join()}`);
+      await walkSimple(s, ids);
+      return 'continue → review → fork → save from an image of step 6, each with its panel';
+    } finally {
+      await s.close();
+    }
+  });
+  await step('simple view: "Look at it here" shows the panel it points to even when the step does not use it, Memory included', async () => {
+    const s = await openFresh('simple-look');
+    try {
+      // The whole page (the scenario's address): run to step 6 and rename a word in the Inspector. The narrator then points to Memory.
+      await stepTo(s.h, 6);
+      await s.h.evaluate("document.querySelector('#inspector-panel > details').open = true");
+      await s.h.waitFor('live editor', "!!document.getElementById('live-editor') && !!document.getElementById('next-question')");
+    await s.h.evaluate(`(() => { const s = document.getElementById('live-term'); const o = [...s.options].find(x => x.textContent === 'father'); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    await s.h.evaluate(`(() => { const el = document.getElementById('live-name'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'zebrafish'); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await s.h.click('#live-apply');
+      await s.h.waitFor('the narrator on the edit', "/^You changed «father» to «zebrafish»\\./.test(document.getElementById('narrator-text')?.textContent ?? '')", 15_000);
+      if ((await narrated(s.h)).panel !== 'memory-panel') throw new Error(`the narrator points to ${(await narrated(s.h)).panel}`);
+      // Switch to the simple view: the demo is at its crash step, so Memory is not shown.
+      await s.h.click('#view-toggle');
+      await s.h.waitFor('simple view', "document.querySelector('[data-view]').dataset.view === 'simple'");
+      const before = await shownPanels(s.h);
+      if (before.includes('memory-panel') || before.join() !== 'recover-panel') throw new Error(`before looking: ${before.join()}`);
+      const target = await lookAtIt(s.h);
+      if (target !== 'memory-panel') throw new Error(`looked at ${target}`);
+      const after = (await shownPanels(s.h)).sort();
+      if (after.join() !== 'memory-panel,recover-panel') throw new Error(`after looking: ${after.join()}`);
+      const painted = await s.h.evaluate("document.querySelectorAll('#heatmap [data-kind=\"edited\"]').length");
+      if (!(painted >= 1)) throw new Error('Memory is shown but the edited cells are not');
+      return `the narrator pointed to Memory while the demo was at its crash step: the button showed it with ${painted} red cell(s), scrolled and framed it`;
+    } finally {
+      await s.close();
+    }
   });
   // ---- A module that comes inside an image (spec 2, Phase B, Requirements 21, 22 and 23.2) ----
   // The page under test bundles the frozen agent plus a custom section: the same code under another SHA-256, so an image of

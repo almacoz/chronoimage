@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { useCopy } from './i18n.js';
+import { useCopy, useLang } from './i18n.js';
 import { Button } from './Panel.js';
+import { currentStepIndex } from './simpleView.js';
+import { intIn } from './format.js';
 
 export interface DemoStep {
   id: string;
@@ -26,6 +28,8 @@ const en = {
   bar: 'Guided demo',
   next: 'Next:',
   allDone: 'All steps done',
+  stepOf: (n: string, total: string) => `Step ${n} of ${total}`,
+  hint: 'The panel for this step is below. The other steps are the pills at the top.',
 };
 const es: typeof en = {
   doIt: 'Hazlo',
@@ -36,6 +40,8 @@ const es: typeof en = {
   bar: 'Demo guiada',
   next: 'Siguiente:',
   allDone: 'Todos los pasos hechos',
+  stepOf: (n: string, total: string) => `Paso ${n} de ${total}`,
+  hint: 'Abajo está el panel de este paso. Los otros pasos son las píldoras de arriba.',
 };
 const COPY = { en, es };
 
@@ -53,9 +59,56 @@ function CopyUrl() {
   );
 }
 
+/** What a step offers: its button (or the reason it has none), and the manual note. The same in the grid and in the big card. */
+function StepActions({ step, active, busy }: { step: DemoStep; active: boolean; busy: boolean }) {
+  const c = useCopy(COPY);
+  return (
+    <>
+      {step.run && active && step.blocked && <p id={`demo-${step.id}-blocked`} className="text-xs text-warn-300">{step.blocked}</p>}
+      {step.run && active && !step.blocked && (
+        <Button id={`demo-${step.id}`} variant="primary" disabled={busy} onClick={() => void step.run!()}>{step.action ?? c.doIt}</Button>
+      )}
+      {step.manual && step.done && (
+        <div className="space-y-2" id={`demo-${step.id}-manual`}>
+          <p className="text-xs text-body">{c.manual}</p>
+          <CopyUrl />
+        </div>
+      )}
+      {!step.run && !step.manual && active && (
+        <div className="space-y-2" id={`demo-${step.id}-manual`}>
+          <p className="text-xs text-body">{c.manual}</p>
+          <CopyUrl />
+        </div>
+      )}
+    </>
+  );
+}
+/**
+ * The simple view of the demo: only the step the demo is at, in large type (its number, title, one idea and the button). The other steps
+ * are the pills of the bar at the top. When every step is done it keeps showing the last one, with its note.
+ */
+export function CurrentStep({ steps, busy }: { steps: DemoStep[]; busy: boolean }) {
+  const c = useCopy(COPY);
+  const lang = useLang();
+  const index = currentStepIndex(steps);
+  const step = steps[index];
+  if (!step) return null;
+  const active = !step.done;
+  return (
+    <div id="demo-current" data-current-step={step.id} className={`space-y-3 rounded-lg border p-5 ${step.done ? 'ci-tone-ok border-ok-700/50 bg-ok-950/20' : 'ci-selected border-accent-500/60 bg-accent-950/30'}`}>
+      <div className="flex items-center gap-2 text-xs font-semibold text-muted">
+        <span className={`flex h-6 w-6 items-center justify-center rounded-pill font-mono ${step.done ? 'bg-ok-700 text-on-fill' : 'bg-accent-600 text-on-fill'}`}>{step.done ? '✓' : index + 1}</span>
+        <span id="demo-current-count">{c.stepOf(intIn(lang, index + 1), intIn(lang, steps.length))}</span>
+      </div>
+      <h3 id="demo-current-title" className="text-lg font-semibold text-strong">{step.title}</h3>
+      <p id="demo-current-detail" className="text-sm text-body">{step.detail}</p>
+      <StepActions step={step} active={active} busy={busy} />
+      <p id="demo-current-hint" className="text-xs text-faint">{c.hint}</p>
+    </div>
+  );
+}
 /** Task 19: the story in order, each button doing the real operation. */
 export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }) {
-  const c = useCopy(COPY);
   const current = steps.findIndex(s => !s.done);
   return (
     <ol id="guided-demo" className="grid gap-2 md:grid-cols-4 xl:grid-cols-7">
@@ -68,22 +121,7 @@ export function GuidedDemo({ steps, busy }: { steps: DemoStep[]; busy: boolean }
               {step.title}
             </div>
             <p className="mb-2 text-xs text-muted">{step.detail}</p>
-            {step.run && active && step.blocked && <p id={`demo-${step.id}-blocked`} className="text-xs text-warn-300">{step.blocked}</p>}
-            {step.run && active && !step.blocked && (
-              <Button id={`demo-${step.id}`} variant="primary" disabled={busy} onClick={() => void step.run!()}>{step.action ?? c.doIt}</Button>
-            )}
-            {step.manual && step.done && (
-              <div className="space-y-2" id={`demo-${step.id}-manual`}>
-                <p className="text-xs text-body">{c.manual}</p>
-                <CopyUrl />
-              </div>
-            )}
-            {!step.run && !step.manual && active && (
-              <div className="space-y-2" id={`demo-${step.id}-manual`}>
-                <p className="text-xs text-body">{c.manual}</p>
-                <CopyUrl />
-              </div>
-            )}
+            <StepActions step={step} active={active} busy={busy} />
           </li>
         );
       })}

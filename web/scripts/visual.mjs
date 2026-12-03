@@ -119,7 +119,9 @@ export async function visualPass({ browser, cdpPort, url, theme, width, outDir, 
   await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await page.send('Emulation.setScrollbarsHidden', { hidden: true });
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  const pageUrl = theme === 'default' ? url : `${url}${url.includes('?') ? '&' : '?'}theme=${theme}`;
+  // The baseline is the full page; the simple view (U4) is the default for a first visit, so the address asks for the full one.
+  const fullUrl = `${url}${url.includes('?') ? '&' : '?'}view=full`;
+  const pageUrl = theme === 'default' ? fullUrl : `${fullUrl}&theme=${theme}`;
   await page.send('Page.navigate', { url: pageUrl });
 
   const saved = [];

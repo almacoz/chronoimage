@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { usePanelShown } from './panelShown.js';
 
 /**
  * A titled panel. `collapsible` renders it as a native <details> (closed by
@@ -13,6 +14,8 @@ export function Panel({ title, subtitle, actions, children, id, collapsible }: {
   id?: string;
   collapsible?: boolean;
 }) {
+  // The simple view keeps the panels the current step does not use in the page, hidden: their ids and contents stay (see PanelVisibility).
+  const hidden = !usePanelShown(id);
   const heading = (
     <div>
       <h2 className="ci-title text-sm font-semibold tracking-wide text-strong uppercase">{title}</h2>
@@ -21,7 +24,7 @@ export function Panel({ title, subtitle, actions, children, id, collapsible }: {
   );
   if (collapsible) {
     return (
-      <section id={id} className="ci-panel rounded-xl border border-line bg-panel/60">
+      <section id={id} hidden={hidden} className="ci-panel rounded-xl border border-line bg-panel/60">
         <details className="group">
           <summary className="ci-titlebar flex cursor-pointer list-none items-start justify-between gap-3 rounded-xl p-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 [&::-webkit-details-marker]:hidden">
             {heading}
@@ -33,7 +36,7 @@ export function Panel({ title, subtitle, actions, children, id, collapsible }: {
     );
   }
   return (
-    <section id={id} className="ci-panel rounded-xl border border-line bg-panel/60 p-5">
+    <section id={id} hidden={hidden} className="ci-panel rounded-xl border border-line bg-panel/60 p-5">
       <header className="ci-titlebar mb-4 flex flex-wrap items-start justify-between gap-3">
         {heading}
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
