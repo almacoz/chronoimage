@@ -2,7 +2,9 @@
 
 **A WebAssembly agent whose whole memory is an image you can snapshot, crash, restore, fork and carry to another window.**
 
-Smalltalk-80 kept an entire running system in one image file that you could save and resume. ChronoImage applies that idea to an AI agent: a small Rust agent compiled to WebAssembly runs in the browser, and after every step its complete 8 MiB memory is captured. When it crashes you restore it instead of starting over; when you want to try another strategy you fork it; when you want to move it you save a `.chrono` file and drop it into a clean window, where it resumes.
+Smalltalk-80 kept an entire running system in one image file that you could save, carry to another machine, resume and inspect. ChronoImage rescues that idea for an AI agent: a small Rust agent compiled to WebAssembly runs in the browser, and after every step its complete 8 MiB memory is captured. When it crashes you restore it instead of starting over; when you want to try another strategy you fork it; when you want to move it you save a `.chrono` file and drop it into a clean window, where it resumes. The AI model itself is never touched: what is captured is the memory of the program that uses it. It has limits, listed below, but it works end to end.
+
+The use we find most promising is one we did not set out to build: **auditing**. As agents multiply and run unattended, someone, or a little ironically another agent, will have to find out when and why one of them went wrong. A trace shows what an agent said; an image shows what it had in memory when it said it, and lets you go back to that moment and try something else.
 
 Built for the Kiroween 2026 Hackathon (Resurrection category). Deployment instructions: [DEPLOY.md](DEPLOY.md).
 
@@ -28,6 +30,7 @@ These are the uses the demo points at, shown here on one small agent. They are n
 - **Trying another strategy from the middle of a run.** Fork at step 6, change one setting, and compare the two branches; the branches share 2,044 of 2,048 chunks, and no step before the fork is recomputed.
 - **Handing a run to someone else.** Attach a `.chrono` file to a bug report or a review and the other person resumes the agent at that step, with the same state hash.
 - **Inspecting and correcting a live agent.** The Inspector reads any snapshot and can write into the running agent's memory, as Smalltalk's Inspector did, with no restart.
+- **Auditing an agent after something went wrong.** An auditor, human or agent, can step through the stored snapshots and read the agent's state at each one, fork from the step in question to test a counterfactual ("what would it have done without this value?") and compare the branches, and receive the run as a `.chrono` file that resumes with the same state hash. The operations an auditor needs (read a snapshot, compare two, fork and measure) already exist on the page; exposing them as tools another agent can call, and searching a value across every snapshot, are natural next steps.
 
 ### What is not new
 
@@ -36,6 +39,15 @@ The ingredients have precedent, and we do not claim otherwise. Saving a whole ru
 ### What would make it practical
 
 The limits below are also the next steps: images that survive changes to the agent's code (today a snapshot restores only into the module that took it; an image carries that module and a module from a file runs only after you confirm it, see Limits), images with authenticity and not only integrity (today they carry SHA-256 digests, not a signature), more effect kinds than one LLM call, and snapshots inside a step. Each is listed under Limits.
+
+Auditing real agents this way needs four more things, and we want to be plain about them:
+
+- **Agents built for it.** This works because the agent's memory is closed (a WebAssembly module with no host imports), everything external passes through the effect log, and snapshots are taken between steps. Most agents today are Python processes that reach the network and the file system freely; their state cannot be captured the same way.
+- **A published map of the memory.** Bytes are only useful if you know what they mean. The Inspector understands the agent's term table because the agent is frozen, its layout was found by reading a real snapshot, and the page checks that layout at startup. To audit arbitrary agents, each would have to publish a map of its memory, much as programs ship debug symbols.
+- **Signatures.** An image proves it was not damaged, not who made it. To serve as evidence for a third party it must be signed.
+- **Privacy.** An image contains everything the agent held, including user data and any secret in its memory. An auditor sees all of it, so access control and masking would be needed.
+
+Correcting an agent has a similar limit: an edit is safe only when it respects the agent's own structures. Renaming a term or changing its score is; deleting one is not, because the agent's connections refer to the term's row, and lowering its score does not last because the agent recomputes it. Making an agent forget something needs the agent's cooperation.
 
 ---
 
