@@ -181,6 +181,12 @@ export interface AppState {
   recordedLimitation: string | null;
   forkStep: number | null;
   crash: { step: number } | null;
+  /**
+   * Why "Race all three" cannot run for the crashed step, or null. A run resumed from an image
+   * (a dropped file or the autosave) has no record of the questions before its starting step,
+   * which cold restart and journal replay need (Requirement 18).
+   */
+  raceBlocked: string | null;
   coverage: RecordedCoverage | null;
   /** Set when the main run was resumed from an imported image. */
   imported: { step: number; createdAt: string; imageBytes: number; restoreMs: number } | null;
@@ -405,6 +411,27 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     return main;
   };
 
+  /** The reason a race of the crashed step is impossible, or null (see AppState.raceBlocked). */
+  const raceBlockedReason = (): string | null => {
+    if (!main || !crash) return null;
+    const snapshot = main.snapshot(crash.step);
+    if (!snapshot) return null;
+    const asked = new Set(main.stepRecords().flatMap(r => (r.requested ? [r.requested.seq] : [])));
+    for (let seq = 0; seq < snapshot.effectLogCursor; seq++) {
+      if (asked.has(seq)) continue;
+      return imported
+        ? `The steps before step ${imported.step + 1} are not in this run: it was resumed from an image at step ${imported.step}, and an image does not carry the steps before it. Cold restart and journal replay need them; run from the start to race.`
+        : `The questions before step ${crash.step} are not available, so cold restart and journal replay cannot be rebuilt; run from the start to race.`;
+    }
+    return null;
+  };
+
+  /** No snapshot at `step`: say whether the run simply has not got there, or started later (resumed). */
+  const noSnapshotMessage = (step: number, purpose: 'fork' | 'check'): string =>
+    imported && step < imported.step
+      ? `This run starts at step ${imported.step} (resumed from an image), so there is no snapshot at step ${step} to ${purpose === 'fork' ? 'fork from' : 'check a fork from'}; use step ${imported.step} or later.`
+      : `Run the agent to step ${step} before ${purpose === 'fork' ? 'forking there' : 'checking a fork there'}`;
+
   const runtimeFor = (id: BranchId): Runtime => {
     if (id === 'main') return requireMain();
     const branch = branches.find(b => b.branch === id);
@@ -489,7 +516,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     const t = performance.now();
     const rt = requireMain();
     const snapshot = rt.snapshot(step);
-    if (!snapshot) throw new InvalidActionError(`Run the agent to step ${step} before checking a fork there`);
+    if (!snapshot) throw new InvalidActionError(noSnapshotMessage(step, 'check'));
     const own = rt.configAt(step);
     const configs: ForkEdit[] = [];
     for (const strategy of [0, 1]) {
@@ -579,6 +606,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       recordedLimitation: recordedLimitation(),
       forkStep,
       crash,
+      raceBlocked: raceBlockedReason(),
       coverage,
       imported,
       store: { chunks: rt.chunkStore.size(), bytes: rt.chunkStore.byteSize() },
@@ -752,6 +780,8 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       await checking.catch(() => undefined);
       const rt = requireMain();
       if (!crash) throw new InvalidActionError('Crash the run first');
+      const blocked = raceBlockedReason();
+      if (blocked) throw new InvalidActionError(blocked);
       const result = await runRace(rt, {
         step: crash.step,
         repetitions,
@@ -786,7 +816,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     fork(step = DEFAULT_FORK_STEP, edit = {}) {
       return act(async () => {
         const rt = requireMain();
-        if (!rt.snapshot(step)) throw new InvalidActionError(`Run the agent to step ${step} before forking there`);
+        if (!rt.snapshot(step)) throw new InvalidActionError(noSnapshotMessage(step, 'fork'));
         const a = rt.configAt(step);
         const b: ForkEdit = { strategy: edit.strategy ?? (a.strategy === 0 ? 1 : 0), workFactor: edit.workFactor ?? a.workFactor };
         if (b.strategy !== 0 && b.strategy !== 1) throw new InvalidActionError('Strategy must be 0 or 1');

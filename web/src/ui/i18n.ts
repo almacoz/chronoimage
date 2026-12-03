@@ -65,6 +65,8 @@ const RUNTIME_ES: Array<[RegExp, string]> = [
   [/^Live LLM is not configured on this deployment$/, 'El LLM en vivo no está configurado en este despliegue'],
   [/^Live proxy reported that Live is unavailable$/, 'El proxy informó que el modo en vivo no está disponible'],
   [/^Live proxy check failed: (.*)$/, 'Falló la comprobación del proxy del modo en vivo: $1'],
+  [/^The steps before step (\d+) are not in this run: it was resumed from an image at step (\d+), and an image does not carry the steps before it\. Cold restart and journal replay need them; run from the start to race\.$/, 'Los pasos anteriores al paso $1 no están en esta ejecución: se reanudó desde una imagen en el paso $2, y una imagen no trae los pasos previos. El reinicio en frío y la repetición del registro los necesitan; ejecuta desde el principio para competir.'],
+  [/^The questions before step (\d+) are not available, so cold restart and journal replay cannot be rebuilt; run from the start to race\.$/, 'Las preguntas anteriores al paso $1 no están disponibles, así que el reinicio en frío y la repetición del registro no se pueden reconstruir; ejecuta desde el principio para competir.'],
   [/^Live is unavailable$/, 'El modo en vivo no está disponible'],
   [/^the term-table layout is known only for the frozen agent module$/, 'la disposición de la tabla de términos solo se conoce para el módulo congelado del agente'],
   [/^the term table read from memory does not match the guest's own state block$/, 'la tabla de términos leída de la memoria no coincide con el state block del propio agente'],

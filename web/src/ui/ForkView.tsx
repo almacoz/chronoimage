@@ -71,6 +71,7 @@ const en = {
   needsLiveOption: ' · needs Live',
   sameAsA: 'Same as A: both branches should continue identically (a determinism check).',
   locked: (step: number) => `Run to step ${step} or later to enable editing.`,
+  lockedResumed: (step: number, from: number) => `This run starts at step ${from} (resumed from an image), so there is no snapshot at step ${step}. Choose step ${from} or later to enable editing.`,
   checking: 'Checking offline which configs for B can run on the recorded answers…',
   needsLive: 'Needs Live',
   needsLiveIntro: (step: number, t: string) => ` in Recorded mode for a fork at step ${step} (each config was run offline, ${t} in total): `,
@@ -146,6 +147,7 @@ const es: typeof en = {
   needsLiveOption: ' · necesita en vivo',
   sameAsA: 'Igual que A: ambas ramas deberían seguir idénticas (una comprobación de determinismo).',
   locked: (step: number) => `Ejecuta hasta el paso ${step} o más para habilitar la edición.`,
+  lockedResumed: (step: number, from: number) => `Esta ejecución empieza en el paso ${from} (se reanudó desde una imagen), así que no hay snapshot en el paso ${step}. Elige el paso ${from} o uno posterior para habilitar la edición.`,
   checking: 'Comprobando sin red qué configs de B pueden correr con las respuestas grabadas…',
   needsLive: 'Necesita el modo en vivo',
   needsLiveIntro: (step: number, t: string) => ` en modo Grabado para una bifurcación en el paso ${step} (cada config se ejecutó sin red, ${t} en total): `,
@@ -402,7 +404,7 @@ export function ForkView({ state, summary, busy, forkStep, onForkStep, edit, onE
           </label>
           {modified ? <ModifiedBadge /> : <span className="text-xs text-faint" id="edit-same">{c.sameAsA}</span>}
         </div>
-        {!reached && <p className="text-sm text-muted" id="fork-locked">{c.locked(forkStep)}</p>}
+        {!reached && <p className="text-sm text-muted" id="fork-locked">{state.imported && forkStep < state.imported.step ? c.lockedResumed(forkStep, state.imported.step) : c.locked(forkStep)}</p>}
         {checking && <p className="text-xs text-muted" id="coverage-checking">{c.checking}</p>}
         {uncovered.length > 0 && coverage && (
           <div className="text-xs text-faint" id="needs-live-edits">

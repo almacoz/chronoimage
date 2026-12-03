@@ -5,7 +5,7 @@ import { DEFAULT_CRASH_STEP, TOTAL_STEPS } from './constants.js';
 import { int, ms, NA, range, usd } from './format.js';
 import { Help } from './Help.js';
 import type { HelpTerm } from './helpText.js';
-import { useCopy } from './i18n.js';
+import { runtimeText, useCopy, useLang } from './i18n.js';
 import { Button, Stat } from './Panel.js';
 
 const HELP_TERM: Record<RecoveryStrategy, HelpTerm> = { cold: 'cold', replay: 'replay', restore: 'restore' };
@@ -16,6 +16,7 @@ const en = {
     replay: { title: 'Journal replay', what: 'steps 1..N, every answer from the effect log after its hash check' },
     restore: { title: 'ChronoImage restore', what: 'new instance + write all chunks of snapshot N' },
   } as Record<RecoveryStrategy, { title: string; what: string }>,
+  raceBlocked: 'Race all three is not available for this run',
   crashAt: 'Crash at step',
   crashTitleRun: 'Run to this step, then discard the live guest instance',
   crashTitle: 'Discard the live guest instance; the recoveries target the state at this step',
@@ -49,6 +50,7 @@ const es: typeof en = {
     replay: { title: 'Repetición del registro', what: 'pasos 1..N, cada respuesta del registro de efectos tras verificar su hash' },
     restore: { title: 'Restauración ChronoImage', what: 'instancia nueva + escribir todos los chunks del snapshot N' },
   },
+  raceBlocked: 'Competir las tres no está disponible para esta ejecución',
   crashAt: 'Fallo en el paso',
   crashTitleRun: 'Ejecutar hasta este paso y luego descartar la instancia viva del agente',
   crashTitle: 'Descartar la instancia viva del agente; las recuperaciones apuntan al estado de este paso',
@@ -87,6 +89,7 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
   onRace: (repetitions: number) => void;
 }) {
   const c = useCopy(COPY);
+  const lang = useLang();
   const NAMES = c.names;
   const [crashStep, setCrashStep] = useState(DEFAULT_CRASH_STEP);
   const [repetitions, setRepetitions] = useState(5);
@@ -129,8 +132,14 @@ export function RecoveryRace({ state, busy, progress, race, onCrash, onRace }: {
             onChange={e => setRepetitions(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
           />
         </label>
-        <Button id="race" variant="primary" disabled={busy || !crashed} onClick={() => onRace(repetitions)}>{c.race}</Button>
+        <Button id="race" variant="primary" disabled={busy || !crashed || state.raceBlocked !== null} onClick={() => onRace(repetitions)}
+          title={state.raceBlocked ? runtimeText(lang, state.raceBlocked) : undefined}>{c.race}</Button>
       </div>
+      {crashed && state.raceBlocked && (
+        <p id="race-blocked" className="ci-tone ci-tone-info rounded-md border border-info-700/50 bg-info-950/40 px-3 py-2 text-sm text-info-200">
+          <strong>{c.raceBlocked}.</strong> {runtimeText(lang, state.raceBlocked)}
+        </p>
+      )}
       {busy && progress && <p className="text-sm text-muted">{c.racing(progress.done, progress.total)}</p>}
       {!race && (
         <ul className="space-y-2 rounded-md border border-line bg-inset/30 p-3 text-sm" id="race-preview" aria-label={c.previewAria}>
