@@ -83,5 +83,5 @@ If the checkpoint is not green by Dec 3, 18:00: do not start. Add to README Limi
 
 - [x] 16. Optional MCP (original Task 24): enable only if it helps verify the UI or look up docs; record what it allowed and what it did not in `docs/kiro-usage.md`, or record that none was enabled
   - _Requirements: 24.3_
-- [ ] 17. Final run of `npm test`, `check:ui`, `check:ui:smalltalk`; update `docs/kiro-usage.md` with each step, dated, including the real problems
+- [x] 17. Final run of `npm test`, `check:ui`, `check:ui:smalltalk`; update `docs/kiro-usage.md` with each step, dated, including the real problems (last run Dec 3, 19:31 to 19:39: 443 tests, 51 of 51 in each theme, with the author's browser open; see the Checkpoint C entry)
 - [ ] 18. Freeze by Fri Dec 4, 17:00 (Colombia). After the author submits, no more edits.

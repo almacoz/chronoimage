@@ -28,7 +28,7 @@ One commit per task, no push, no merge. After each task: `tsc`, `eslint`, `npm t
 - [x] U4. The simple view and the button for the whole page (Req 51)
 ## Close
 - [x] N13. Words check (Req 33.3): look only for CLAIMS about the project against others ("the first", "the only", "nobody", "proof"/"evidence" in a legal sense), in the page and the README; technical uses are left alone and the 82 occurrences are not reviewed one by one; list what was found and changed Done Dec 3 evening: the page's copy and the README were searched for those words and for comparisons with named tools; every hit is a technical use ("the first answer that differs", "only changed chunks are hashed") and none is a claim against others.
-- [ ] N14. **Checkpoint C** by Dec 4, 06:00: `npm test`, `check:ui` in both themes, `check:visual`, contrast, `tsc`, `eslint`. Visual baseline re-based once, reason written in `web/tests/visual/README.md`. Whatever is not green is reverted or left on another branch. Report per task: what changed, what was measured, what was not covered.
+- [ ] N14. **Checkpoint C** by Dec 4, 06:00: `npm test`, `check:ui` in both themes, `check:visual`, contrast, `tsc`, `eslint`. Visual baseline re-based once, reason written in `web/tests/visual/README.md`. Whatever is not green is reverted or left on another branch. Report per task: what changed, what was measured, what was not covered. **Status: partly done, see P5 above.**
 
 ## Closing review (Dec 3 evening; one commit each, a test that fails before for every P1)
 - [x] P0. Attribution restored in `docs/kiro-usage.md` (`2934d3d`)
@@ -43,8 +43,8 @@ One commit per task, no push, no merge. After each task: `tsc`, `eslint`, `npm t
 - [x] P2.c Autosave strip in the simple view (Req 57.1) (`a2b890b`)
 - [x] P2.d Coverage: the narrator at every step; short demo from step 9 and after Resume (`d30f3fb`)
 - [x] P2.f Search narration and the Demo complete state (Req 55.3, 57.2) (`24771fc`)
-- [ ] P2.e Intermittent failures: five runs in a row of each, with the author's Chrome and vite closed (at Checkpoint C)
-- [ ] P3. README and N13 done; tasks and kiro-usage up to date; `docs/devpost-kiro.md` after Checkpoint C (it summarizes kiro-usage, so it goes last)
+- [ ] P2.e Intermittent failures: five runs in a row of each, with the author's Chrome and vite closed. **Not run** (the author asked to stop testing); the two failures stay unexplained
+- [x] P3. README and N13 done; tasks and kiro-usage up to date; `docs/devpost-kiro.md` written from kiro-usage (586 words)
 - [x] P4. Delivery review, read only (reported, nothing to fix)
-- [ ] P5. Checkpoint C
+- [ ] P5. Checkpoint C. **Partly**: `tsc`, `eslint`, `npm test` (443) and `check:ui` in both themes (51 of 51) ran green on the final code, but with the author's Chrome and vite open; contrast of the new screens is inside `check:ui`. **Not run:** `check:visual` re-base, `check:contrast:smalltalk` on its own, the repeated runs (P2.e). See the Checkpoint C entry in `docs/kiro-usage.md`
 
