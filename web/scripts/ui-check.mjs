@@ -1312,17 +1312,74 @@ try {
   /** Walk a demo in the simple view: at each step the big card is the step, and the panels shown are its own plus the one the last button took the user to. */
   /** The whole milliseconds the narrator says (from 10 ms; one decimal below), from a figure the page shows with two decimals. */
   const sentenceMs = ms => (ms >= 10 ? String(Math.round(ms)) : ms.toFixed(1));
-  /** Assertions on what the narrator says after a step's button, with figures read from the page rather than from the code. */
+  /** Assertions on what the narrator says after a step's button, with every figure compared with the one the page shows elsewhere (closing review, P2.d). */
+  const dataCells = h => h.evaluate("[...document.querySelectorAll('#run-panel [data-step]')].filter(b => / ms/.test(b.textContent)).length"); // a cell with a measured time holds a saved copy
+  const cellText = (h, n) => h.evaluate(`document.querySelector('#run-panel [data-step="${n}"]')?.textContent ?? ''`);
   const NARRATOR_AFTER = {
-    // Step 4 asks "does it end exactly as if it had never crashed?": the final step answers it, with the restore time the Transcript shows,
-    // and then the fingerprint check that ran in the background says the final memory is the same.
+    // Step 1: the step the button ran to, its compute and capture times and the pieces that changed, against the Timeline's own cell, and the copies held.
+    run: async s => {
+      const t = (await narrated(s.h)).text;
+      const m = /^The agent took step (\d+) in ([\d.]+) ms, and a copy of its memory was saved in ([\d.]+) ms: ([\d,]+) pieces changed\. You now have (\d+) saved copies of its memory, one per step\.$/.exec(t);
+      if (!m) throw new Error(`narrator after step 1: ${t}`);
+      const cell = await cellText(s.h, m[1]);
+      const cellMs = Number(/([\d.]+) ms/.exec(cell)?.[1]);
+      const cellPieces = /([\d,]+) ch/.exec(cell)?.[1];
+      if (Math.abs(cellMs - Number(m[2])) > 0.6 || cellPieces !== m[4]) throw new Error(`the narrator says ${m[2]} ms and ${m[4]} pieces for step ${m[1]}; the Timeline cell says "${cell}"`);
+      if (Number(m[5]) !== (await dataCells(s.h)) || m[1] !== m[5]) throw new Error(`the narrator says ${m[5]} copies; the Timeline holds ${await dataCells(s.h)}`);
+    },
+    // Step 2: the crash step and the copies that survived, against the notifier's own words.
+    crash: async s => {
+      const t = (await narrated(s.h)).text;
+      const m = /^The agent fell at step (\d+)\. Its live memory was lost; its (\d+) copies were not\. Now compare three ways to get back\.$/.exec(t);
+      if (!m) throw new Error(`narrator after the crash: ${t}`);
+      const notice = await s.h.evaluate("document.getElementById('notifier')?.textContent ?? ''");
+      const stored = /(\d+) snapshots/.exec(notice)?.[1];
+      if (!notice.includes(`discarded at step ${m[1]}`) || stored !== m[2]) throw new Error(`the narrator says step ${m[1]} and ${m[2]} copies; the notifier says: ${notice.slice(0, 200)}`);
+    },
+    // Step 3: the race headline is the table's conclusion, word for word, and it points to the results.
+    race: async s => {
+      const n = await narrated(s.h);
+      const conclusion = await s.h.evaluate("document.getElementById('race-conclusion')?.textContent ?? ''");
+      if (!conclusion || n.text !== conclusion || n.panel !== 'race-results') throw new Error(`narrator after the race: "${n.text}" / table: "${conclusion}"`);
+    },
+    // Step 4: the restore time from the Transcript, the steps that were not repeated against the Timeline, and the background fingerprint check.
     proceed: async s => {
       const shown = await s.h.evaluate("(() => { const li = [...document.querySelectorAll('#transcript li')].find(x => /restored snapshot 9 into a fresh instance in/.test(x.textContent)); return li ? li.textContent.match(/in ([\\d.]+) ms/)?.[1] ?? null : null; })()");
       if (!shown) throw new Error('the Transcript has no restore line to read the time from');
-      const expected = `You pasted the copy of step 9 in ${sentenceMs(Number(shown))} ms and the agent went on to the end (4 more steps) without repeating any.`;
+      const more = (await dataCells(s.h)) - 9; // steps 10 to the end, from the Timeline
+      const expected = `You pasted the copy of step 9 in ${sentenceMs(Number(shown))} ms and the agent went on to the end (${more} more steps) without repeating any.`;
       await s.h.waitFor('the narrator answers step 4', `document.getElementById('narrator-text')?.textContent.startsWith(${JSON.stringify(expected)})`, 15_000);
       await s.h.waitFor('the narrator says the end is identical', "/ It ended identical to a run without a crash: same fingerprint \\([0-9a-f]{12}…\\)\\.$/.test(document.getElementById('narrator-text')?.textContent ?? '')", 60_000);
       if ((await narrated(s.h)).panel !== 'run-panel') throw new Error('the narrator points elsewhere');
+    },
+    // Step 5 reads the memory and changes nothing, so the narrator keeps the last thing that happened.
+    review: async s => {
+      if (!(await narrated(s.h)).text.startsWith('You pasted the copy of step 9')) throw new Error(`narrator after reviewing: ${(await narrated(s.h)).text}`);
+    },
+    // Step 6, after "Run both": the branch that stopped last finished at the Timeline's last step.
+    fork: async s => {
+      const t = (await narrated(s.h)).text;
+      const m = /^The agent finished: its final answer arrived at step (\d+)\. You now have (\d+) saved copies of its memory, one per step\.$/.exec(t);
+      if (!m) throw new Error(`narrator after running both branches: ${t}`);
+      if (Number(m[2]) !== (await dataCells(s.h)) || m[1] !== m[2]) throw new Error(`the narrator says step ${m[1]} and ${m[2]} copies; the Timeline holds ${await dataCells(s.h)}`);
+    },
+    // Step 7: the step saved and the size, against the Image panel's own words.
+    save: async s => {
+      const t = (await narrated(s.h)).text;
+      const m = /^You saved a copy of step (\d+): ([\d.]+ (?:B|KiB|MiB)), written in ([\d.]+) ms\. It is a \.chrono file, a verifiable copy \(not signed\)\. Open it in another window to hand it over\.$/.exec(t);
+      if (!m) throw new Error(`narrator after saving: ${t}`);
+      const panel = await s.h.evaluate("document.getElementById('image-panel')?.textContent ?? ''");
+      const saved = await s.h.evaluate("document.getElementById('image-saved')?.textContent ?? ''");
+      if (saved !== `Saved: main · step ${m[1]}` || !panel.includes(m[2])) throw new Error(`the narrator says step ${m[1]} and ${m[2]}; the Image panel says "${saved}" and ${panel.slice(0, 300)}`);
+    },
+  };
+  /** Between the two clicks of step 6: "Fork" is done, "Run both" is not. */
+  const NARRATOR_BETWEEN = {
+    fork: async s => {
+      const t = (await narrated(s.h)).text;
+      const [a, b] = await Promise.all(['fork-a', 'fork-b'].map(id => s.h.evaluate(`/strategy (\\d)/.exec(document.querySelector('#fork [data-branch="${id}"]')?.textContent ?? '')?.[1] ?? null`)));
+      const from = await s.h.evaluate("document.getElementById('fork-step')?.value");
+      if (t !== `You forked at step ${from}: A keeps strategy ${a} (the control) and B tries strategy ${b}. Run both to see what changes.`) throw new Error(`narrator after forking: ${t} (page: step ${from}, A ${a}, B ${b})`);
     },
   };
   /** The collapsible panels that must already be open when the demo arrives at a step in the simple view (closing review, P2.b). */
@@ -1345,6 +1402,7 @@ try {
       if (id === 'fork') {
         await s.h.click('#demo-fork');
         await s.h.waitFor('forked, ready', "document.getElementById('demo-fork')?.textContent === 'Run both' && !document.getElementById('demo-fork').disabled", 60_000);
+        if (ids.length === 7) await NARRATOR_BETWEEN.fork(s);
       }
       await s.h.click(`#demo-${id}`);
       await s.h.waitFor(`demo ${id} done`, `document.querySelector('[data-bar-step="${id}"]')?.textContent.includes('✓')`, 180_000);
@@ -1442,6 +1500,62 @@ try {
       // The edit stopped branch B, and the step counts as done all the same.
       await s.h.waitFor('step 6 done', "document.querySelector('[data-bar-step=\"fork\"]')?.textContent.includes('✓')", 15_000);
       return `after Fork the Inspector showed branch B with its editor; «${word}» → «zebrafish» and Run both opened the dialog (Branch B); Close removed it; step 6 shows ✓`;
+    } finally {
+      await s.close();
+    }
+  });
+  // ---- Closing review, P2.d: the short demo from an image of step 9, and after resuming the autosave ----
+  await step('short demo from an image of step 9: the fork starts at 9 with strategy 1 and work factor 500 and runs with no network, and the four steps run with no error', async () => {
+    const source = await openFresh('u3-step9-source');
+    await stepTo(source.h, 9);
+    await source.h.evaluate("document.querySelector('#image-section > details').open = true");
+    await source.h.click('button[data-step="9"]');
+    await source.h.waitFor('export enabled', "!document.getElementById('export').disabled && document.getElementById('export').textContent.endsWith('step 9')", 15_000);
+    await source.h.click('#export');
+    await source.h.waitFor('image saved', "document.getElementById('image-saved')?.textContent === 'Saved: main · step 9'");
+    const b64 = await source.h.evaluate("(async () => { const r = await fetch(document.getElementById('download').href); const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()");
+    await source.close();
+    const image = join(downloads, 'u3-step9.chrono');
+    writeFileSync(image, Buffer.from(b64, 'base64'));
+    const s = await openFresh('u3-step9', undefined, undefined, simpleUrl);
+    try {
+      await s.h.setFile('#image-file', image);
+      await s.h.waitFor('the image is open', "document.getElementById('status')?.textContent.includes('ready, step 9') && !!document.getElementById('demo-from-image')", 60_000);
+      const note = await s.h.text('#demo-from-image span');
+      if (note !== 'This run comes from an image of step 9.') throw new Error(`note: ${note}`);
+      await walkSimple(s, ['continue', 'review', 'fork', 'save']);
+      // The fork of the short demo started where the image does (9), with the other strategy and the same work factor, answered by the recording.
+      const fork = await s.h.evaluate("({ step: document.getElementById('fork-step')?.value, b: document.querySelector('#fork [data-branch=\"fork-b\"]')?.textContent ?? '', a: document.querySelector('#fork [data-branch=\"fork-a\"]')?.textContent ?? '' })");
+      if (fork.step !== '9' || !/strategy 1, work_factor 500/.test(fork.b) || !/strategy 0, work_factor 500/.test(fork.a)) throw new Error(`fork: ${JSON.stringify(fork)}`);
+      if (!/done · recorded/.test(fork.b) || !/done · recorded/.test(fork.a)) throw new Error(`the branches did not both finish on recorded answers: ${fork.a} / ${fork.b}`);
+      const effect = await effectOf(s.h);
+      if (effect.control !== 'true') throw new Error(`the control check: ${effect.control}`);
+      const trouble = await s.h.evaluate("({ alerts: document.querySelectorAll('[role=\"alert\"]').length, name: /InvalidAction|Error:|LiveRequired/.test(document.body.innerText) })");
+      if (trouble.alerts !== 0 || trouble.name) throw new Error(`after the demo: ${JSON.stringify(trouble)}`);
+      return 'image of step 9: continue → review → fork (from step 9, A strategy 0, B strategy 1, work factor 500, both done on recorded answers, control true) → save, with no alert and no technical name';
+    } finally {
+      await s.close();
+    }
+  });
+  await step('short demo after reloading and pressing Resume on the autosave: the same four steps, each with its panel, and no error', async () => {
+    const s = await openFresh('u3-resume', undefined, undefined, simpleUrl);
+    try {
+      await stepTo(s.h, 9);
+      await waitSaved(s.h, 9);
+      await reloadFresh(s);
+      await s.h.waitFor('the notice', "!!document.getElementById('autosave-notice')");
+      await s.h.click('#autosave-resume');
+      await s.h.waitFor('resumed at step 9', "document.getElementById('status')?.textContent.includes('ready, step 9') && !!document.getElementById('demo-from-image')", 60_000);
+      const note = await s.h.text('#demo-from-image span');
+      if (note !== 'This run comes from an image of step 9.') throw new Error(`note after Resume: ${note}`);
+      const pills = await s.h.evaluate("[...document.querySelectorAll('#demo-bar [data-bar-step]')].map(li => li.dataset.barStep)");
+      if (pills.join() !== 'continue,review,fork,save') throw new Error(`the steps after Resume: ${pills.join()}`);
+      await walkSimple(s, ['continue', 'review', 'fork', 'save']);
+      const effect = await effectOf(s.h);
+      if (effect.control !== 'true') throw new Error(`the control check after Resume: ${effect.control}`);
+      const trouble = await s.h.evaluate("({ alerts: document.querySelectorAll('[role=\"alert\"]').length, name: /InvalidAction|Error:|LiveRequired/.test(document.body.innerText) })");
+      if (trouble.alerts !== 0 || trouble.name) throw new Error(`after the demo: ${JSON.stringify(trouble)}`);
+      return 'step 9 autosaved, reloaded, Resume: the demo is the four steps and each ran with no alert; the control line is true';
     } finally {
       await s.close();
     }
