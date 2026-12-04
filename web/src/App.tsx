@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Remote } from 'comlink';
-import type { AppState, BranchId, ForkCoverage, ForkEdit, ForkSummary, HeatmapView, InspectView, RuntimeApi } from './runtime/api.js';
+import type { AppState, BranchId, ForkCoverage, ForkEdit, ForkSummary, HeatmapView, InspectView, RuntimeApi, UninterruptedCheck } from './runtime/api.js';
 import { DEFAULT_FORK_STEP } from './runtime/defaults.js';
 import { TOP_TERMS } from './runtime/state.js';
 import { ImageFormatError, MAX_IMAGE_FILE_BYTES } from './runtime/image.js';
@@ -21,7 +21,7 @@ import { Inspector } from './ui/Inspector.js';
 import { ErrorNotice } from './ui/ErrorNotice.js';
 import { errorKey } from './ui/errorIdentity.js';
 import { Narrator } from './ui/Narrator.js';
-import { narrate } from './ui/narration.js';
+import { finalAfterRestore, narrate } from './ui/narration.js';
 import { EditDialog } from './ui/EditDialog.js';
 import { editDialogFor } from './ui/editDialogData.js';
 import { ModuleConsent } from './ui/ModuleConsent.js';
@@ -269,6 +269,20 @@ export default function App() {
     };
   }, [forked, revision, query]);
 
+  // Step 4 asks "does it end exactly as if it had never crashed?". When the final step comes after a crash and a restore, the Worker runs the
+  // whole job again in the background (it gives way to every action) and the narrator says whether the final memory has the same fingerprint.
+  const [verified, setVerified] = useState<{ seq: number; check: UninterruptedCheck | null } | null>(null);
+  const finalSeq = state ? finalAfterRestore(state.transcript) : null;
+  useEffect(() => {
+    if (finalSeq === null) return;
+    let alive = true;
+    void query(api => api.verifyUninterrupted()).then(check => {
+      if (alive) setVerified({ seq: finalSeq, check });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [finalSeq, query]);
   // Demo progress counts from the latest new run or imported image only.
   const sinceRun = (() => {
     const t = state?.transcript ?? [];
@@ -301,7 +315,7 @@ export default function App() {
   const shownHeatmap = heatmap && heatmap.branch === branchId && heatmap.step === step ? heatmap : null;
   const shownFork = forked ? forkSummary : null;
   // What the page says about the last thing done (spec 3, U1), from the Transcript and the state.
-  const narration = state ? narrate({ state, race }, lang) : null;
+  const narration = state ? narrate({ state, race, verified }, lang) : null;
   // The branch that has a question waiting without an answer, for the plain LiveRequired message.
   const blockedBranch = state?.branches.find(b => b.status === 'blocked' && b.pending) ?? null;
   // One dialog for a stop caused by the user's own edit. Closing it leaves the branch stopped; it does not open again for the same stop.

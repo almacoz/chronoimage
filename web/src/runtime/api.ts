@@ -257,6 +257,17 @@ export interface MemoryLayout {
   config: { offset: number; bytes: number };
   termTable: { offset: number; rowBytes: number; rows: number } | null;
 }
+/**
+ * The answer to "does it end exactly as if it had never crashed?": the whole job run again, offline, from the start, compared by the
+ * fingerprint of the final memory with the main run's.
+ */
+export interface UninterruptedCheck {
+  matches: boolean;
+  /** The first 12 hex digits of the SHA-256 of the main run's final memory. */
+  hash: string;
+  /** How long the check ran, without the time it spent parked behind the user's actions. */
+  busyMs: number;
+}
 export interface HeatmapView {
   chunkCount: number;
   /** Known structures of this agent's memory, by byte position. */
@@ -350,6 +361,12 @@ export interface RuntimeApi {
   fork(step?: number, edit?: Partial<ForkEdit>): Promise<AppState>;
   /** Run every offered config for B offline from the snapshot at `step`. Cached per run. */
   forkCoverage(step: number): Promise<ForkCoverage>;
+  /**
+   * In the background (it gives way to every action): run the whole job again from the start with the recorded answers only, and compare the
+   * fingerprint of the final memory with the main run's. Null when the comparison would not be fair: the main run has not finished, it came
+   * from an image, it used a live answer, it has live edits, or the recording does not cover the run.
+   */
+  verifyUninterrupted(): Promise<UninterruptedCheck | null>;
   forkSummary(): Promise<ForkSummary>;
   runBranches(): Promise<AppState>;
   /** One step on every branch that is not finished, concurrently. */
@@ -671,6 +688,30 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
     return { step, options, checkMs: performance.now() - t - parkedMs };
   });
 
+  const checkUninterrupted = (): Promise<UninterruptedCheck | null> => gate.background(async yieldPoint => {
+    const t = performance.now();
+    const rt = main;
+    if (!rt || rt.status !== 'done' || imported || foreign || rt.runLabel().liveEffects > 0 || rt.liveEdits().some(e => e.branch === rt.branch)) return null;
+    // Everything read from the main run is taken now, before the first yield: an action that runs while the check is parked cannot change it.
+    const finalStep = rt.step;
+    const mainHash = await rt.snapshotMemoryHash(finalStep);
+    const checkModule = module!;
+    const offline = new EffectRouter(recorded!, null);
+    let parkedMs = 0;
+    try {
+      const again = await Runtime.create({ module: checkModule, router: offline, strategy: DEFAULT_STRATEGY, workFactor: rt.workFactor, branchId: 'verify' });
+      for (;;) {
+        const record = await again.advance();
+        if (!record || record.done) break;
+        parkedMs += await yieldPoint();
+      }
+      if (again.step !== finalStep) return null;
+      const againHash = await again.snapshotMemoryHash(again.step);
+      return { matches: againHash === mainHash, hash: mainHash.slice(0, 12), busyMs: performance.now() - t - parkedMs };
+    } catch {
+      return null; // the recording does not cover this run offline
+    }
+  });
   /** Effect of B's edit, from snapshots and measured step records only. */
   const forkEffect = async (a: Runtime, b: Runtime, step: number): Promise<ForkEffect> => {
     const rt = requireMain();
@@ -1114,6 +1155,9 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         cached.catch(() => coverageCache.delete(step));
       }
       return cached;
+    },
+    verifyUninterrupted() {
+      return checkUninterrupted();
     },
     async forkSummary() {
       if (branches.length !== 2 || forkStep === null) throw new InvalidActionError('Fork first');

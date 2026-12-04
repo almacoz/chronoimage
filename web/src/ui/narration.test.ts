@@ -6,7 +6,8 @@ import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRuntimeApi, type Loaders } from '../runtime/api.js';
 import type { FixtureSet } from '../runtime/effects.js';
-import { narrate } from './narration.js';
+import { lastRestoreSinceCrash, narrate } from './narration.js';
+import { sentenceMs } from './raceHeadline.js';
 let wasm: Uint8Array;
 let fixtures: FixtureSet;
 beforeAll(async () => {
@@ -97,3 +98,61 @@ describe('the narrator', () => {
     expect(narrate({ state, race: null }, 'en')!.text).toContain('step 1');
   }, 60_000);
 });
+
+// P1.3 (closing review): step 4 asks "Does it end exactly as if it had never crashed?"; the narrator answers it from what happened.
+describe('the narrator after crash, restore and the final step', () => {
+  async function restoredRun(crashAt: number) {
+    const api = await booted();
+    await api.runToAndCrash(crashAt);
+    await api.resumeFromSnapshot();
+    for (let i = crashAt; i < 13; i++) await api.advance();
+    return { api, state: await api.getState() };
+  }
+  it('says one sentence with the restore time the runtime measured and the steps that were not repeated', async () => {
+    const { state } = await restoredRun(9);
+    const restore = state.transcript.find(e => e.kind === 'restore')!;
+    if (restore.kind !== 'restore') throw new Error('no restore');
+    expect(restore.step).toBe(9);
+    const ms = sentenceMs(restore.restoreMs);
+    expect(narrate({ state, race: null }, 'en')!.text).toBe(`You pasted the copy of step 9 in ${ms} and the agent went on to the end (4 more steps) without repeating any.`);
+    expect(narrate({ state, race: null }, 'es')!.text).toBe(`Pegaste la copia del paso 9 en ${ms} y el agente siguió hasta el final (4 pasos más) sin repetir ninguno.`);
+    expect(narrate({ state, race: null }, 'en')!.panel).toBe('run-panel');
+  }, 60_000);
+  it('one step left is "1 more step" / "1 paso más"', async () => {
+    const { state } = await restoredRun(12);
+    expect(narrate({ state, race: null }, 'en')!.text).toMatch(/\(1 more step\)/);
+    expect(narrate({ state, race: null }, 'es')!.text).toMatch(/\(1 paso más\)/);
+  }, 60_000);
+  it('a run that never crashed, or whose crash was followed by a new run, keeps the plain final sentence', async () => {
+    const plain = await booted();
+    for (let i = 0; i < 13; i++) await plain.advance();
+    expect(narrate({ state: await plain.getState(), race: null }, 'en')!.text).toMatch(/^The agent finished: its final answer arrived at step 13\. You now have 13 saved copies/);
+    const api = await booted();
+    await api.runToAndCrash(9);
+    await api.boot(); // a new run after the crash: nothing was restored
+    for (let i = 0; i < 13; i++) await api.advance();
+    const state = await api.getState();
+    expect(lastRestoreSinceCrash(state.transcript, state.transcript.at(-1)!.seq)).toBeNull();
+    expect(narrate({ state, race: null }, 'en')!.text).toMatch(/^The agent finished: its final answer arrived at step 13\./);
+  }, 60_000);
+  it('a restore with no crash before it is not "since the crash"', () => {
+    const transcript = [{ seq: 1, kind: 'restore', step: 9, restoreMs: 5 }, { seq: 2, kind: 'step', branch: 'main', step: 13, final: true }] as never;
+    expect(lastRestoreSinceCrash(transcript, 2)).toBeNull();
+  });
+  it('adds the fingerprint check when it is back: same, or different, said as it is; nothing while it is pending', async () => {
+    const { state } = await restoredRun(9);
+    const finalSeq = state.transcript.filter(e => e.kind !== 'error').at(-1)!.seq;
+    const base = narrate({ state, race: null }, 'en')!.text;
+    expect(narrate({ state, race: null, verified: null }, 'en')!.text).toBe(base);
+    const same = narrate({ state, race: null, verified: { seq: finalSeq, check: { matches: true, hash: 'abcdef012345', busyMs: 600 } } }, 'en')!.text;
+    expect(same).toBe(`${base} It ended identical to a run without a crash: same fingerprint (abcdef012345…).`);
+    expect(narrate({ state, race: null, verified: { seq: finalSeq, check: { matches: true, hash: 'abcdef012345', busyMs: 600 } } }, 'es')!.text).toMatch(/Terminó idéntico a una ejecución sin caída: misma huella \(abcdef012345…\)\.$/);
+    const differ = narrate({ state, race: null, verified: { seq: finalSeq, check: { matches: false, hash: 'abcdef012345', busyMs: 600 } } }, 'en')!.text;
+    expect(differ).toBe(`${base} It did not end the same as a run without a crash: the fingerprint of its final memory differs.`);
+    expect(narrate({ state, race: null, verified: { seq: finalSeq, check: { matches: false, hash: 'abcdef012345', busyMs: 600 } } }, 'es')!.text).toMatch(/No terminó igual que una ejecución sin caída: la huella de su memoria final es distinta\.$/);
+    // a result that belongs to another run is not used; one that could not be made says nothing
+    expect(narrate({ state, race: null, verified: { seq: finalSeq + 5, check: { matches: true, hash: 'abcdef012345', busyMs: 1 } } }, 'en')!.text).toBe(base);
+    expect(narrate({ state, race: null, verified: { seq: finalSeq, check: null } }, 'en')!.text).toBe(base);
+  }, 60_000);
+});
+

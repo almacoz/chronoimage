@@ -1,4 +1,4 @@
-import type { AppState, BranchView } from '../runtime/api.js';
+import type { AppState, BranchView, UninterruptedCheck } from '../runtime/api.js';
 import type { RaceResult } from '../runtime/race.js';
 import { bytes, int } from './format.js';
 import type { Lang } from './i18n.js';
@@ -15,6 +15,11 @@ export interface Narration {
 export interface NarratorInput {
   state: AppState;
   race: RaceResult | null;
+  /**
+   * The answer of the background check "does it end exactly as if it had never crashed?", with the Transcript entry (`seq`) of the final
+   * step it was made for. Null while it is pending; a result for another run is not used; a check that could not be made says nothing.
+   */
+  verified?: { seq: number; check: UninterruptedCheck | null } | null;
 }
 const COPY = {
   en: {
@@ -23,6 +28,9 @@ const COPY = {
     stepMid: (step: number, compute: string, capture: string, changed: string) => `The agent took step ${step} in ${compute}, and a copy of its memory was saved in ${capture}: ${changed} pieces changed.`,
     stepFinal: (step: number) => `The agent finished: its final answer arrived at step ${step}.`,
     stepAfter: (copies: number) => `You now have ${copies} saved copies of its memory, one per step.`,
+    proceedDone: (step: number, ms: string, more: number) => `You pasted the copy of step ${step} in ${ms} and the agent went on to the end (${more === 1 ? '1 more step' : `${more} more steps`}) without repeating any.`,
+    sameAsUninterrupted: (hash: string) => `It ended identical to a run without a crash: same fingerprint (${hash}…).`,
+    differsFromUninterrupted: 'It did not end the same as a run without a crash: the fingerprint of its final memory differs.',
     crash: (step: number, copies: number) => `The agent fell at step ${step}. Its live memory was lost; its ${copies} copies were not.`,
     crashNext: 'Now compare three ways to get back.',
     restore: (step: number, ms: string) => `You pasted the copy of step ${step} into a new agent in ${ms}. No step was repeated.`,
@@ -49,6 +57,9 @@ const COPY = {
     stepMid: (step: number, compute: string, capture: string, changed: string) => `El agente dio el paso ${step} en ${compute}, y se guardó una copia de su memoria en ${capture}: cambiaron ${changed} trozos.`,
     stepFinal: (step: number) => `El agente terminó: su respuesta final llegó en el paso ${step}.`,
     stepAfter: (copies: number) => `Ahora tienes ${copies} copias guardadas de su memoria, una por paso.`,
+    proceedDone: (step: number, ms: string, more: number) => `Pegaste la copia del paso ${step} en ${ms} y el agente siguió hasta el final (${more === 1 ? '1 paso más' : `${more} pasos más`}) sin repetir ninguno.`,
+    sameAsUninterrupted: (hash: string) => `Terminó idéntico a una ejecución sin caída: misma huella (${hash}…).`,
+    differsFromUninterrupted: 'No terminó igual que una ejecución sin caída: la huella de su memoria final es distinta.',
     crash: (step: number, copies: number) => `El agente se cayó en el paso ${step}. Su memoria viva se perdió; sus ${copies} copias no.`,
     crashNext: 'Ahora compara tres formas de volver.',
     restore: (step: number, ms: string) => `Pegaste la copia del paso ${step} en un agente nuevo en ${ms}. No se repitió ningún paso.`,
@@ -87,7 +98,16 @@ export function narrate(input: NarratorInput, lang: Lang): Narration | null {
     case 'boot':
       return { seq: last.seq, panel: 'run-panel', text: two(c.boot(last.workFactor), c.bootNext) };
     case 'step': {
-      if (last.final) return { seq: last.seq, panel: 'run-panel', text: two(c.stepFinal(last.step), c.stepAfter(branchOf(state, last.branch)?.snapshotSteps.length ?? 0)) };
+      if (last.final) {
+        // Step 4 of the demo asks "does it end exactly as if it had never crashed?": after a restore the final step answers it.
+        const restored = last.branch === 'main' ? lastRestoreSinceCrash(state.transcript, last.seq) : null;
+        if (restored) {
+          const check = input.verified && input.verified.seq === last.seq ? input.verified.check : null;
+          const second = check ? (check.matches ? c.sameAsUninterrupted(check.hash) : c.differsFromUninterrupted) : '';
+          return { seq: last.seq, panel: 'run-panel', text: two(c.proceedDone(restored.step, sentenceMs(restored.restoreMs), last.step - restored.step), second) };
+        }
+        return { seq: last.seq, panel: 'run-panel', text: two(c.stepFinal(last.step), c.stepAfter(branchOf(state, last.branch)?.snapshotSteps.length ?? 0)) };
+      }
       const copies = branchOf(state, last.branch)?.snapshotSteps.length ?? 0;
       return { seq: last.seq, panel: 'run-panel', text: two(c.stepMid(last.step, sentenceMs(last.computeMs), sentenceMs(last.captureMs), int(last.changedChunks)), copies > 0 ? c.stepAfter(copies) : '') };
     }
@@ -119,6 +139,31 @@ export function narrate(input: NarratorInput, lang: Lang): Narration | null {
     case 'mode':
       return { seq: last.seq, panel: 'run-panel', text: last.mode === 'live' ? c.live : c.recorded };
   }
+}
+/**
+ * The restore that brought the main run back from its crash, when the Transcript before `beforeSeq` reads crash, then restore, with no new
+ * run and no image opened since the crash; otherwise null. Two crashes: the nearest restore counts, and a crash after it cancels it.
+ */
+export function lastRestoreSinceCrash(transcript: AppState['transcript'], beforeSeq: number): { step: number; restoreMs: number } | null {
+  const earlier = transcript.filter(e => e.seq < beforeSeq);
+  for (let i = earlier.length - 1; i >= 0; i--) {
+    const e = earlier[i];
+    if (e.kind === 'boot' || e.kind === 'import' || e.kind === 'crash') return null;
+    if (e.kind === 'restore') {
+      for (let j = i - 1; j >= 0; j--) {
+        const kind = earlier[j].kind;
+        if (kind === 'crash') return { step: e.step, restoreMs: e.restoreMs };
+        if (kind === 'boot' || kind === 'import') return null;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+/** The Transcript entry of a main run's final step that came after a crash and a restore (the one the narrator answers step 4 for), or null. */
+export function finalAfterRestore(transcript: AppState['transcript']): number | null {
+  const last = [...transcript].reverse().find(e => e.kind !== 'error');
+  return last && last.kind === 'step' && last.final && last.branch === 'main' && lastRestoreSinceCrash(transcript, last.seq) ? last.seq : null;
 }
 function branchOf(state: AppState, id: string): BranchView | undefined {
   return state.branches.find(b => b.id === id);

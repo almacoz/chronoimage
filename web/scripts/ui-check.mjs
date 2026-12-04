@@ -1292,6 +1292,21 @@ try {
   const LOOK_AT = { run: ['run-panel', 'run-panel'], crash: ['recover-panel', 'recover-panel'], race: ['race-results', 'recover-panel'], proceed: ['run-panel', 'run-panel'], review: ['inspector-panel', 'inspector-panel'], fork: ['fork-effect', 'fork-panel'], save: ['image-section', 'image-section'], continue: ['run-panel', 'run-panel'] };
   const shownPanels = h => h.evaluate(`${JSON.stringify(PANELS)}.filter(id => { const el = document.getElementById(id); return !!el && !el.closest('[hidden]'); })`);
   /** Walk a demo in the simple view: at each step the big card is the step, and the panels shown are its own plus the one the last button took the user to. */
+  /** The whole milliseconds the narrator says (from 10 ms; one decimal below), from a figure the page shows with two decimals. */
+  const sentenceMs = ms => (ms >= 10 ? String(Math.round(ms)) : ms.toFixed(1));
+  /** Assertions on what the narrator says after a step's button, with figures read from the page rather than from the code. */
+  const NARRATOR_AFTER = {
+    // Step 4 asks "does it end exactly as if it had never crashed?": the final step answers it, with the restore time the Transcript shows,
+    // and then the fingerprint check that ran in the background says the final memory is the same.
+    proceed: async s => {
+      const shown = await s.h.evaluate("(() => { const li = [...document.querySelectorAll('#transcript li')].find(x => /restored snapshot 9 into a fresh instance in/.test(x.textContent)); return li ? li.textContent.match(/in ([\\d.]+) ms/)?.[1] ?? null : null; })()");
+      if (!shown) throw new Error('the Transcript has no restore line to read the time from');
+      const expected = `You pasted the copy of step 9 in ${sentenceMs(Number(shown))} ms and the agent went on to the end (4 more steps) without repeating any.`;
+      await s.h.waitFor('the narrator answers step 4', `document.getElementById('narrator-text')?.textContent.startsWith(${JSON.stringify(expected)})`, 15_000);
+      await s.h.waitFor('the narrator says the end is identical', "/ It ended identical to a run without a crash: same fingerprint \\([0-9a-f]{12}…\\)\\.$/.test(document.getElementById('narrator-text')?.textContent ?? '')", 60_000);
+      if ((await narrated(s.h)).panel !== 'run-panel') throw new Error('the narrator points elsewhere');
+    },
+  };
   const walkSimple = async (s, ids, total = ids.length) => {
     let previous = null;
     for (const [i, id] of ids.entries()) {
@@ -1314,6 +1329,7 @@ try {
       await s.h.waitFor(`demo ${id} frames #${target}, which is shown`, `(() => { const el = document.getElementById('${target}'); return !!el && !el.closest('[hidden]') && el.classList.contains('ci-emphasis'); })()`, 15_000);
       await s.h.waitFor(`demo ${id} scrolled to #${target}`, `(() => { const r = document.getElementById('${target}').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()`, 8_000);
       if (!(await shownPanels(s.h)).includes(holder)) throw new Error(`after ${id}, #${holder} is not shown`);
+      if (total === 7 || ids.length === 7) await NARRATOR_AFTER[id]?.(s);
       previous = id;
     }
   };
