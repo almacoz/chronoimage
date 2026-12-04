@@ -593,6 +593,7 @@ export default function App() {
             )}
             <AutosaveBar
               autosave={state.autosave}
+              simple={simple}
               waitingForModule={state.pendingModule?.source === 'autosave'}
               busy={busyAction}
               onResume={() => void resumeSaved()}

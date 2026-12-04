@@ -1446,6 +1446,39 @@ try {
       await s.close();
     }
   });
+  await step('simple view: the autosave strip shows only when there is something to resume or after the first save, and then in one line', async () => {
+    const s = await openFresh('simple-autosave', undefined, undefined, simpleUrl);
+    try {
+      const strip = () => s.h.evaluate("!!document.getElementById('autosave-strip')");
+      if (await strip()) throw new Error('the strip shows before anything is saved');
+      if (await s.h.evaluate("!!document.getElementById('autosave-notice')")) throw new Error('a notice with nothing to resume');
+      await s.h.click('#step');
+      await s.h.waitFor('first step', "document.getElementById('status')?.textContent.includes('ready, step 1')");
+      await waitSaved(s.h, 1);
+      if (!(await strip())) throw new Error('the strip does not show after the first save');
+      const line = await s.h.evaluate("(() => { const el = document.getElementById('autosave-strip'); const centers = [...el.children].map(c => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; }); return { text: el.textContent, scope: !!document.getElementById('autosave-scope'), clear: !!document.getElementById('autosave-clear'), rows: Math.max(...centers) - Math.min(...centers) }; })()");
+      if (line.scope) throw new Error('the long scope paragraph is still in the simple view');
+      if (!/saved step 1 at .* \(measured\)/.test(line.text) || !line.clear) throw new Error(`the strip: ${JSON.stringify(line)}`);
+      if (line.rows > 8) throw new Error(`the strip is not one line: its parts are ${line.rows} px apart vertically`);
+      // Something to resume: after a reload the notice is there, with Resume, in the simple view too.
+      await reloadFresh(s);
+      await s.h.waitFor('the notice', "!!document.getElementById('autosave-notice')");
+      if (!(await s.h.evaluate("!!document.getElementById('autosave-resume') && !document.getElementById('autosave-notice').closest('[hidden]')"))) throw new Error('no Resume in the simple view');
+      if (await strip()) throw new Error('the strip shows while the notice is open');
+      // The whole page keeps what it always had: the strip with its scope, even with nothing saved yet.
+      const fresh = await openFresh('full-autosave');
+      try {
+        await fresh.h.waitFor('the strip', "!!document.getElementById('autosave-strip')");
+        const full = await fresh.h.evaluate("({ status: document.getElementById('autosave-status').textContent, scope: !!document.getElementById('autosave-scope') })");
+        if (full.status !== 'nothing saved yet' || !full.scope) throw new Error(`the whole page's strip: ${JSON.stringify(full)}`);
+      } finally {
+        await fresh.close();
+      }
+      return 'simple: no strip with nothing to say; after the first save one line with the measured times and Clear; the notice with Resume after a reload; the whole page keeps its strip with the scope';
+    } finally {
+      await s.close();
+    }
+  });
   await step('simple view: the short demo of an opened image, four steps, each with its panel', async () => {
     const image = join(downloads, 'u2-step6.chrono'); // written by the U2 scenario above
     if (!existsSync(image)) throw new Error('the step 6 image from the U2 scenario is missing');

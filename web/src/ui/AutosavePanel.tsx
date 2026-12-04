@@ -63,12 +63,15 @@ const stamp = (iso: string) => new Date(iso).toLocaleString();
 const clock = (iso: string) => new Date(iso).toLocaleTimeString();
 
 /**
- * Always visible: what is autosaved, what the last save cost (measured), and
- * "Clear saved state". A saved run found at load, or one that cannot be
+
+ * What is autosaved, what the last save cost (measured), and "Clear saved state"; in the simple view only once something was saved or resumed, and without
+ * the paragraph about its scope (the footer's limits say it). A saved run found at load, or one that cannot be
  * resumed, gets a notice with Resume / Discard instead, and saving waits.
  */
-export function AutosaveBar({ autosave, waitingForModule, busy, onResume, onClear }: {
+export function AutosaveBar({ autosave, simple = false, waitingForModule, busy, onResume, onClear }: {
   autosave: AutosaveView;
+  /** The simple view: the strip appears only once there is something to say (a first save, a resume, a failure), in one line. */
+  simple?: boolean;
   /** A saved run's module is waiting for the user's consent (the notice above): Resume would only repeat it. */
   waitingForModule: boolean;
   busy: boolean;
@@ -119,6 +122,7 @@ export function AutosaveBar({ autosave, waitingForModule, busy, onResume, onClea
   }
 
   const { last, saving, lastError, resumed, pausedBy } = autosave;
+  if (simple && !last && !resumed && !lastError) return null; // nothing saved yet: nothing to say here
   return (
     <div id="autosave-strip" className="ci-panel flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-panel px-3 py-2 text-xs text-muted">
       <span className="font-semibold text-strong">{c.stripLabel}</span>
@@ -128,7 +132,7 @@ export function AutosaveBar({ autosave, waitingForModule, busy, onResume, onClea
       </span>
       {resumed && <span id="autosave-resumed" className="font-mono">{c.resumed(resumed.step, ms(resumed.verifyMs), ms(resumed.restoreMs))}</span>}
       {lastError && <span id="autosave-problem" className="text-warn-300">{c.problem(lastError.name, runtimeText(lang, lastError.message))}</span>}
-      <span id="autosave-scope" className="basis-full text-faint">{c.scope}</span>
+      {!simple && <span id="autosave-scope" className="basis-full text-faint">{c.scope}</span>}
       <Button id="autosave-clear" disabled={busy || !autosave.hasSlot} onClick={onClear} title={c.clearTitle}>{c.clear}</Button>
     </div>
   );
