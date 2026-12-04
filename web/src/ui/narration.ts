@@ -2,6 +2,7 @@ import type { AppState, BranchView, UninterruptedCheck } from '../runtime/api.js
 import type { RaceResult } from '../runtime/race.js';
 import { bytes, int } from './format.js';
 import type { Lang } from './i18n.js';
+import { TOP_TERMS } from '../runtime/state.js';
 import { HEADLINE_COPY, raceHeadline, sentenceMs } from './raceHeadline.js';
 type Entry = AppState['transcript'][number];
 export interface Narration {
@@ -42,7 +43,9 @@ const COPY = {
     importNext: (step: number) => step > 1 ? `Steps 1–${step - 1} are not in the image, only the copy of step ${step}.` : 'It carries only that first copy.',
     editName: (from: string, to: string, chunks: number) => `You changed «${from}» to «${to}». ${chunks} ${chunks === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory).`,
     editScore: (term: string, from: string, to: string, chunks: number) => `You changed the score of «${term}» from ${from} to ${to}. ${chunks} ${chunks === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory).`,
-    editNext: 'At the next step the agent will use it in its question.',
+    editUse: (to: string) => `At the next step the agent will use «${to}» in its question.`,
+    editNotTop: (to: string, top: number) => `«${to}» is not among its ${top} main words, so the next question does not change.`,
+    editMaybeTop: (to: string, top: number) => `If «${to}» is among its ${top} main words, the agent will use it in its next question.`,
     editNextScore0: 'This branch ranks by degree, so a score does not move the word: the agent keeps asking recorded questions.',
     editNextScore1: 'This branch ranks by score, so the next question can change.',
     module: 'The file carries its own agent module. Nothing has run: you decide whether to run it.',
@@ -71,7 +74,9 @@ const COPY = {
     importNext: (step: number) => step > 1 ? `Los pasos 1–${step - 1} no vienen en la imagen, solo la copia del paso ${step}.` : 'Solo trae esa primera copia.',
     editName: (from: string, to: string, chunks: number) => `Cambiaste «${from}» por «${to}». Se reescribió${chunks === 1 ? '' : 'ron'} ${chunks} ${chunks === 1 ? 'trozo' : 'trozos'} (en rojo en Memoria).`,
     editScore: (term: string, from: string, to: string, chunks: number) => `Cambiaste el score de «${term}» de ${from} a ${to}. Se reescribió${chunks === 1 ? '' : 'ron'} ${chunks} ${chunks === 1 ? 'trozo' : 'trozos'} (en rojo en Memoria).`,
-    editNext: 'En el próximo paso el agente lo usará en su pregunta.',
+    editUse: (to: string) => `En el próximo paso el agente usará «${to}» en su pregunta.`,
+    editNotTop: (to: string, top: number) => `«${to}» no está entre sus ${top} palabras principales, así que la próxima pregunta no cambia.`,
+    editMaybeTop: (to: string, top: number) => `Si «${to}» está entre sus ${top} palabras principales, el agente la usará en su próxima pregunta.`,
     editNextScore0: 'Esta rama ordena por grado, así que un score no mueve la palabra: el agente sigue haciendo preguntas grabadas.',
     editNextScore1: 'Esta rama ordena por score, así que la próxima pregunta puede cambiar.',
     module: 'El archivo trae su propio módulo del agente. No se ha ejecutado nada: tú decides si correrlo.',
@@ -131,7 +136,10 @@ export function narrate(input: NarratorInput, lang: Lang): Narration | null {
       if (chunks === undefined) return null;
       const strategy = branchOf(state, last.branch)?.strategy ?? 0;
       const first = last.field === 'name' ? c.editName(String(last.from), String(last.to), chunks) : c.editScore(last.term, int(Number(last.from)), int(Number(last.to)), chunks);
-      const next = last.field === 'name' ? c.editNext : strategy === 0 ? c.editNextScore0 : c.editNextScore1;
+      const to = String(last.to);
+      const next = last.field === 'name'
+        ? (last.inTopTen === true ? c.editUse(to) : last.inTopTen === false ? c.editNotTop(to, TOP_TERMS) : c.editMaybeTop(to, TOP_TERMS))
+        : strategy === 0 ? c.editNextScore0 : c.editNextScore1;
       return { seq: last.seq, panel: 'memory-panel', text: two(first, next) };
     }
     case 'module':

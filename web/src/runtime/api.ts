@@ -75,7 +75,7 @@ export type TranscriptEntry = { seq: number; at: number } & (
   | { kind: 'import'; step: number; imageBytes: number; restoreMs: number }
   | { kind: 'module'; action: 'found' | 'confirmed' | 'cancelled'; sha256: string; bytes: number }
   | { kind: 'mode'; mode: Mode; reason: string | null }
-  | { kind: 'edit'; branch: BranchId; step: number; term: string; field: 'name' | 'score'; from: string | number; to: string | number; changedChunks: number; captureMs: number }
+  | { kind: 'edit'; branch: BranchId; step: number; term: string; field: 'name' | 'score'; from: string | number; to: string | number; changedChunks: number; captureMs: number; /** Whether the edited row is among the agent's top 10 under the strategy of that branch, after the edit; null when it could not be read. */ inTopTen: boolean | null }
   | { kind: 'error'; name: string; message: string }
 );
 type TranscriptInput = TranscriptEntry extends infer E ? (E extends TranscriptEntry ? Omit<E, 'seq' | 'at'> : never) : never;
@@ -817,7 +817,15 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       if (event.type === 'mode') note({ kind: 'mode', mode: event.change.mode, reason: event.change.fallbackReason ?? null });
       if (event.type === 'edit') {
         const e = event.edit;
-        note({ kind: 'edit', branch: id, step: e.step, term: e.term, field: e.field, from: e.from, to: e.to, changedChunks: e.changedChunks, captureMs: e.captureMs });
+        // The row is among the agent's top 10 when it ranks there under this branch's strategy, which is what the next question is made from.
+        const inTopTen = ((): boolean | null => {
+          try {
+            return topTen(runtime.termsAt(e.step), runtime.configAt(e.step).strategy).some(t => t.slot === e.slot);
+          } catch {
+            return null;
+          }
+        })();
+        note({ kind: 'edit', branch: id, step: e.step, term: e.term, field: e.field, from: e.from, to: e.to, changedChunks: e.changedChunks, captureMs: e.captureMs, inTopTen });
         if (id === 'main') coverageCache = new Map();
       }
       if (event.type === 'step' || event.type === 'status' || event.type === 'mode' || event.type === 'edit') publish();

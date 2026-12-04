@@ -77,9 +77,54 @@ describe('the narrator', () => {
     const state = await api.getState();
     const chunks = state.branches[0].edits.at(-1)!.chunks.length;
     const n = narrate({ state, race: null }, 'en')!;
-    expect(n.text).toBe(`You changed «${top[0].term}» to «zebrafish». ${chunks} ${chunks === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory). At the next step the agent will use it in its question.`);
+    expect(n.text).toBe(`You changed «${top[0].term}» to «zebrafish». ${chunks} ${chunks === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory). At the next step the agent will use «zebrafish» in its question.`);
     expect(n.panel).toBe('memory-panel');
-    expect(narrate({ state, race: null }, 'es')!.text).toContain('(en rojo en Memoria). En el próximo paso el agente lo usará en su pregunta.');
+    expect(narrate({ state, race: null }, 'es')!.text).toContain('(en rojo en Memoria). En el próximo paso el agente usará «zebrafish» en su pregunta.');
+  }, 60_000);
+  // P1.4 (closing review): the narrator must not say the agent will use a word it will not ask about.
+  it('a rename of a word outside the 10 main words says the next question does not change; the Transcript knows it at the edit', async () => {
+    const api = await booted();
+    for (let i = 0; i < 6; i++) await api.advance();
+    const top = new Set((await api.inspect('main', 6)).terms!.map(t => t.term));
+    let outside: { word: string; slot: number } | null = null;
+    for (const word of ['life', 'felix', 'night', 'day', 'eyes', 'hand', 'heart', 'water', 'time', 'death']) {
+      const found = await api.searchTerm('main', word);
+      if (found.slot !== null && !top.has(word)) { outside = { word, slot: found.slot }; break; }
+    }
+    expect(outside, 'a word of the vocabulary that is not in the top 10 at step 6').not.toBeNull();
+    await api.editTerm('main', outside!.slot, { name: 'zebrafish' });
+    const state = await api.getState();
+    const edit = state.transcript.filter(e => e.kind === 'edit').at(-1)!;
+    expect(edit.kind === 'edit' && edit.inTopTen).toBe(false);
+    expect(narrate({ state, race: null }, 'en')!.text).toMatch(/rewritten \(in red in Memory\)\. «zebrafish» is not among its 10 main words, so the next question does not change\.$/);
+    expect(narrate({ state, race: null }, 'es')!.text).toMatch(/\(en rojo en Memoria\)\. «zebrafish» no está entre sus 10 palabras principales, así que la próxima pregunta no cambia\.$/);
+  }, 60_000);
+  it('on branch B the top 10 is the one B ranks by (score), not main\'s (degree)', async () => {
+    const api = await booted();
+    for (let i = 0; i < 6; i++) await api.advance();
+    await api.fork(6);
+    const b = await api.inspect('fork-b', 6);
+    const topB = b.terms!;
+    const topA = (await api.inspect('fork-a', 6)).terms!;
+    const onlyInB = topB.find(t => !topA.some(a => a.slot === t.slot));
+    expect(onlyInB, 'a word that only branch B (by score) has in its top 10').toBeDefined();
+    await api.editTerm('fork-b', onlyInB!.slot, { name: 'zebrafish' });
+    const inB = (await api.getState()).transcript.filter(e => e.kind === 'edit').at(-1)!;
+    expect(inB.kind === 'edit' && inB.inTopTen).toBe(true);
+    // the same word on A, which ranks by degree, is outside its top 10
+    await api.editTerm('fork-a', onlyInB!.slot, { name: 'zebrafish' });
+    const inA = (await api.getState()).transcript.filter(e => e.kind === 'edit').at(-1)!;
+    expect(inA.kind === 'edit' && inA.inTopTen).toBe(false);
+  }, 60_000);
+  it('when it is not known, the sentence is conditional, never an assurance', async () => {
+    const api = await booted();
+    for (let i = 0; i < 6; i++) await api.advance();
+    const top = (await api.inspect('main', 6)).terms!;
+    await api.editTerm('main', top[0].slot, { name: 'zebrafish' });
+    const state = await api.getState();
+    const unknown = { ...state, transcript: state.transcript.map(e => (e.kind === 'edit' ? { ...e, inTopTen: null } : e)) };
+    expect(narrate({ state: unknown, race: null }, 'en')!.text).toMatch(/If «zebrafish» is among its 10 main words, the agent will use it in its next question\.$/);
+    expect(narrate({ state: unknown, race: null }, 'es')!.text).toMatch(/Si «zebrafish» está entre sus 10 palabras principales, el agente la usará en su próxima pregunta\.$/);
   }, 60_000);
   it('a score edit says whether it can move the question, by the strategy of the branch', async () => {
     const api = await booted();

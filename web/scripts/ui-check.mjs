@@ -1018,7 +1018,7 @@ try {
     const editedCells = await s.h.evaluate("document.querySelectorAll('#heatmap [data-kind=\"edited\"]').length");
     await s.h.waitFor('the narrator on the edit', "/^You changed «father» to «zebrafish»\\./.test(document.getElementById('narrator-text')?.textContent ?? '')", 15_000);
     const said = await narrated(s.h);
-    const expectedSaid = `You changed «father» to «zebrafish». ${editedCells} ${editedCells === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory). At the next step the agent will use it in its question.`;
+    const expectedSaid = `You changed «father» to «zebrafish». ${editedCells} ${editedCells === 1 ? 'piece was' : 'pieces were'} rewritten (in red in Memory). At the next step the agent will use «zebrafish» in its question.`;
     if (said.text !== expectedSaid || said.panel !== 'memory-panel') throw new Error(`narrator on the edit: ${JSON.stringify(said)} (expected ${expectedSaid})`);
     await s.h.click('#lang-es');
     await s.h.waitFor('Spanish narrator', "document.getElementById('narrator-text')?.textContent.startsWith('Cambiaste «father» por «zebrafish».')", 10_000);
