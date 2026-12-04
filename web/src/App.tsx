@@ -57,7 +57,7 @@ const en = {
       forkAction: 'Fork',
       runAction: 'Run both',
     },
-    save: { title: 'Hand the image to someone else', detail: (n: number) => `Save the run at step ${n} as a .chrono file (a verifiable copy, not signed) and open it in another window: can another person see exactly what you saw?` },
+    save: { title: 'Hand the image to someone else', detail: (n: number) => `Save the run at step ${n} as a .chrono file (a verifiable copy, not signed) and open it in another window: can another person see exactly what you saw?`, detailEdited: (n: number) => `Save branch B at step ${n}, with your edit inside, as a .chrono file (a verifiable copy, not signed), and open it in another window: does your edit travel with it?` },
   },
   editStop: { note: 'This branch is stopped by your edit.', why: 'Why?' },
   shortDemo: {
@@ -123,7 +123,7 @@ const es: typeof en = {
       forkAction: 'Bifurcar',
       runAction: 'Ejecutar ambas',
     },
-    save: { title: 'Entregar la imagen a otra persona', detail: (n: number) => `Guarda la ejecución en el paso ${n} como archivo .chrono (una copia verificable, no firmada) y ábrelo en otra ventana: ¿otra persona puede ver exactamente lo que viste?` },
+    save: { title: 'Entregar la imagen a otra persona', detail: (n: number) => `Guarda la ejecución en el paso ${n} como archivo .chrono (una copia verificable, no firmada) y ábrelo en otra ventana: ¿otra persona puede ver exactamente lo que viste?`, detailEdited: (n: number) => `Guarda la rama B en el paso ${n}, con tu edición dentro, como archivo .chrono (una copia verificable, no firmada), y ábrelo en otra ventana: ¿tu edición viaja con ella?` },
   },
   editStop: { note: 'Esta rama está detenida por tu edición.', why: '¿Por qué?' },
   shortDemo: {
@@ -391,6 +391,8 @@ export default function App() {
     setSelectedStep(null);
   };
 
+  const editedB = state?.branches.find(b => b.id === 'fork-b' && b.edits.some(e => e.branch === 'fork-b')) ?? null;
+  const editedBStep = editedB ? (editedB.snapshotSteps.at(-1) ?? editedB.step) : CRASH_STEP_DEMO;
   const demo: DemoStep[] = state && main ? [
     {
       id: 'run', title: c.demo.run.title, detail: c.demo.run.detail(DEFAULT_FORK_STEP), done: main.step >= DEFAULT_FORK_STEP || has('crash'),
@@ -459,11 +461,14 @@ export default function App() {
       },
     },
     {
-      id: 'save', title: c.demo.save.title, detail: c.demo.save.detail(CRASH_STEP_DEMO), done: has('export'), manual: true,
+      // With a live edit in branch B, the image saved is branch B at its latest step, so the edit travels in the file; otherwise main at step 9.
+      id: 'save', title: c.demo.save.title, detail: editedB ? c.demo.save.detailEdited(editedBStep) : c.demo.save.detail(CRASH_STEP_DEMO), done: has('export'), manual: true,
       run: async () => {
-        setSelectedBranch('main');
-        setSelectedStep(CRASH_STEP_DEMO);
-        await call('Saving the image', async api => { setExported({ ...(await api.exportImage('main', CRASH_STEP_DEMO)), branch: 'main' }); });
+        const target: BranchId = editedB ? 'fork-b' : 'main';
+        const at = editedB ? editedBStep : CRASH_STEP_DEMO;
+        setSelectedBranch(target);
+        setSelectedStep(at);
+        await call('Saving the image', async api => { setExported({ ...(await api.exportImage(target, at)), branch: target }); });
         void look('image-section');
       },
     },
