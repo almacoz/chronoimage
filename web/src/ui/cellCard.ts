@@ -111,7 +111,7 @@ export function chooseWindow(chunkLength: number, firstText: number | null, firs
   return { start: 0, length, reason: 'start' };
 }
 
-export type StructureKind = 'terms' | 'state' | 'config';
+export type StructureKind = 'terms' | 'state' | 'config' | 'io';
 export interface Structure {
   kind: StructureKind;
   /** First and last byte of the structure that fall inside this chunk, as positions inside the chunk (both included). */
@@ -158,5 +158,20 @@ export function structuresIn(index: number, chunkSize: number, layout: MemoryLay
   if (state) out.push(state);
   const config = overlap('config', layout.config.offset, layout.config.bytes);
   if (config) out.push(config);
-  return out;
+  const io = overlap('io', layout.io.offset, layout.io.bytes);
+  if (io) out.push(io);
+  // In the order they lie in the chunk (the config block, then the buffer that follows it; the end of the buffer, then the table).
+  return out.sort((a, b) => a.from - b.from);
+}
+
+/**
+ * The question the agent wrote at the end of the step this chunk belongs to, when this chunk holds the start of the I/O buffer: its first
+ * `promptBytes` bytes, decoded. The rest of the buffer (the previous answer, left over) is not the question. Null when the chunk does not
+ * hold the start of the buffer or the step has no question on record. A question that crosses the end of the chunk is cut there.
+ */
+export function questionIn(index: number, chunkSize: number, layout: MemoryLayout, bytes: Uint8Array): string | null {
+  const { offset, promptBytes } = layout.io;
+  const start = offset - index * chunkSize;
+  if (start < 0 || start >= chunkSize || promptBytes === null || promptBytes <= 0) return null;
+  return new TextDecoder().decode(bytes.subarray(start, Math.min(start + promptBytes, bytes.length, chunkSize)));
 }

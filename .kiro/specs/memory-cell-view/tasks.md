@@ -11,3 +11,4 @@ Provenance: tasks C1 to C4 describe the first version, which was in the working 
 - [x] C7. `aria-label` of the cells in English and Spanish, and thousands separators in both (Req 45). `intIn` in `ui/format.ts` (unit tests) and the browser check
 - [x] C8. Three-letter words in the readable text (Req 46), with the letters-and-longer-text rule. Real-snapshot test: "man" appears, and no piece without a run of 4 or more shows any text
 - [x] C9. Browser check updated for C5 to C8 (chunks 375, 760, 359 and 10, English and Spanish, ENG back to ENG); entry in `docs/kiro-usage.md` saying who made what
+- [x] C10. Input/output buffer named, the question shown whole, and two structures in one piece (Req 44.7 and 44.8). `questionIn` and the `io` layout (from `io_ptr` and `io_cap`); tests on the real step 6 and after a rename and one more step; the browser check reads piece 359 and 360 after the rename

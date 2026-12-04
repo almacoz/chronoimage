@@ -1042,6 +1042,22 @@ try {
     await s.h.waitFor('the question carries the edit', "document.querySelectorAll('#next-question-text mark[data-edited-word]').length === 1", 15_000);
     const marked = await s.h.evaluate("document.querySelector('#next-question-text mark[data-edited-word]').textContent");
     if (marked !== '◆zebrafish') throw new Error(`marked word: ${marked}`);
+    // P2.a (closing review): the Memory card of the chunk that holds the start of the agent's I/O buffer names the buffer (and the config block
+    // that lies right before it), and shows the whole question, which now carries the edited word. Chunk 359 is that chunk for the bundled agent.
+    await s.h.evaluate("document.querySelector('#memory-panel > details').open = true");
+    await s.h.waitFor('memory cells', "document.querySelectorAll('#heatmap [data-cell-index]').length === 2048");
+    await s.h.evaluate("document.querySelector('#heatmap [data-cell-index=\"360\"]').focus()");
+    await s.h.evaluate("document.querySelector('#heatmap [data-cell-index=\"359\"]').focus()");
+    await s.h.waitFor('the I/O buffer card', "document.getElementById('memory-cell-question') !== null", 15_000);
+    const ioCard = await s.h.text('#memory-cell-preview');
+    if (!ioCard.includes('config block lives here') || !ioCard.includes("input/output buffer lives here: the question the agent sends to the AI and its answer")) throw new Error(`the card of chunk 359 names one structure only: ${ioCard}`);
+    const shownQuestion = await s.h.text('#memory-cell-question');
+    const askedQuestion = (await s.h.text('#next-question-text')).replace(/◆/g, '');
+    if (!shownQuestion.includes('zebrafish') || !shownQuestion.endsWith(askedQuestion.trim())) throw new Error(`the card's question: ${shownQuestion} / the page's: ${askedQuestion}`);
+    await s.h.evaluate("document.querySelector('#heatmap [data-cell-index=\"360\"]').focus()");
+    await s.h.waitFor('the card of chunk 360', "document.getElementById('memory-cell-preview')?.textContent.includes('Chunk 360') && !document.getElementById('memory-cell-preview').textContent.includes('Reading')");
+    if (await s.h.evaluate("!!document.getElementById('memory-cell-question')")) throw new Error('a chunk that does not hold the start of the buffer shows the question');
+    if (!(await s.h.text('#memory-cell-preview')).includes('input/output buffer lives here')) throw new Error('chunk 360 does not name the buffer');
     const note2 = await s.h.text('#next-question-note');
     if (!note2.includes('It uses your edit (zebrafish).')) throw new Error(`note after Step: ${note2}`);
     // Pressing Step again: the question has no recorded answer. ONE dialog explains it (spec 3, N7-B), made of the run's own values.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { BranchId, HeatmapView } from '../runtime/api.js';
-import { chooseWindow, loadCell, structuresIn, type Structure, type TextRun, type WindowReason } from './cellCard.js';
+import { chooseWindow, loadCell, questionIn, structuresIn, type Structure, type TextRun, type WindowReason } from './cellCard.js';
 import { int } from './format.js';
 import { classifyCells, countKinds, gridShape, type CellKind } from './heatmapCells.js';
 import { useCopy } from './i18n.js';
@@ -34,6 +34,8 @@ const en = {
   rowEnds: (row: string) => `Row ${row} continues in the next chunk.`,
   state: (from: string, to: string) => `The agent's state block lives here (its step, vocabulary size, ranked terms and counters): bytes ${from} to ${to} of this chunk.`,
   config: (from: string, to: string) => `The agent's config block lives here (its strategy and work factor): bytes ${from} to ${to} of this chunk.`,
+  io: (from: string, to: string) => `The agent's input/output buffer lives here: the question the agent sends to the AI and its answer: bytes ${from} to ${to} of this chunk.`,
+  question: 'The question the agent wrote at the end of this step:',
   startsBefore: ' It starts in the previous chunk.',
   endsAfter: ' It continues in the next chunk.',
   noStructure: 'No known structure.',
@@ -69,6 +71,8 @@ const es: typeof en = {
   rowEnds: (row: string) => `La fila ${row} sigue en el trozo siguiente.`,
   state: (from: string, to: string) => `Aquí vive el bloque de estado (state block) del agente (su paso, el tamaño del vocabulario, los términos del ranking y sus contadores): bytes ${from} a ${to} de este trozo.`,
   config: (from: string, to: string) => `Aquí vive el bloque de configuración (config block) del agente (su estrategia y su work factor): bytes ${from} a ${to} de este trozo.`,
+  io: (from: string, to: string) => `Aquí vive el búfer de entrada y salida (I/O buffer) del agente: la pregunta que el agente envía a la IA y su respuesta: bytes ${from} a ${to} de este trozo.`,
+  question: 'La pregunta que el agente escribió al terminar este paso:',
   startsBefore: ' Empieza en el trozo anterior.',
   endsAfter: ' Sigue en el trozo siguiente.',
   noStructure: 'Sin estructura conocida.',
@@ -166,9 +170,8 @@ export function Heatmap({ view, chunkSize, onReadChunk }: {
       const { first, last, firstStartsBefore, lastEndsAfter } = structure.rows;
       return `${c.terms(fmt(first), fmt(last))}${firstStartsBefore ? ` ${c.rowStarts(fmt(first))}` : ''}${lastEndsAfter ? ` ${c.rowEnds(fmt(last))}` : ''}`;
     }
-    return structure.kind === 'state'
-      ? where(c.state(fmt(structure.from), fmt(structure.to)))
-      : where(c.config(fmt(structure.from), fmt(structure.to)));
+    const [from, to] = [fmt(structure.from), fmt(structure.to)];
+    return structure.kind === 'state' ? where(c.state(from, to)) : structure.kind === 'io' ? where(c.io(from, to)) : where(c.config(from, to));
   };
   const legend: Array<[CellKind, string, number]> = diverged
     ? [
@@ -197,6 +200,7 @@ export function Heatmap({ view, chunkSize, onReadChunk }: {
         return {
           nonzero: c.nonzero(fmt(bytes.reduce((n, byte) => n + (byte === 0 ? 0 : 1), 0)), fmt(bytes.length)),
           structures: structuresIn(preview.index, chunkSize, view.layout).map(structureText),
+          question: questionIn(preview.index, chunkSize, view.layout, bytes),
           windowLabel: c.window(fmt(span.length), fmt(span.start), fmt(last), fmt(base + span.start), fmt(base + last), c.why[span.reason]),
           hex: Array.from(shown, byte => byte.toString(16).padStart(2, '0')).join(' '),
         };
@@ -252,6 +256,9 @@ export function Heatmap({ view, chunkSize, onReadChunk }: {
               {card.structures.length > 0
                 ? card.structures.map(text => <div key={text} data-card-structure>{text}</div>)
                 : <div data-card-structure>{c.noStructure}</div>}
+              {card.question && (
+                <div id="memory-cell-question"><span>{c.question}</span> <span className="font-mono break-words text-body">{card.question}</span></div>
+              )}
               <div className="break-all font-mono"><span className="font-sans">{card.windowLabel} </span>{card.hex}</div>
               <div className="font-sans">{c.ascii}:</div>
               {preview.runs.length > 0

@@ -87,6 +87,10 @@ export class Guest {
     return { ptr: this.exports.state_ptr(), cap: this.exports.state_cap() };
   }
 
+  /** Address and size of the I/O buffer: the question the agent writes at the end of a step, and the answer the host writes back. */
+  ioRegion(): { ptr: number; cap: number } {
+    return { ptr: this.exports.io_ptr(), cap: this.exports.io_cap() };
+  }
   /** Address and size of the config block (strategy, work factor). */
   configRegion(): { ptr: number; cap: number } {
     return { ptr: this.exports.config_ptr(), cap: this.exports.config_cap() };

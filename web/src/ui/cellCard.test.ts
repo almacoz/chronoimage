@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MemoryLayout } from '../runtime/api.js';
-import { chooseWindow, firstChangedByte, loadCell, readableRuns, structuresIn, WINDOW_BYTES } from './cellCard.js';
+import { chooseWindow, firstChangedByte, loadCell, questionIn, readableRuns, structuresIn, WINDOW_BYTES } from './cellCard.js';
 
 const CHUNK = 4096;
 const ascii = (text: string): number[] => Array.from(text, ch => ch.charCodeAt(0));
@@ -114,15 +114,16 @@ describe('where the 32 bytes start', () => {
 const layout: MemoryLayout = {
   state: { offset: 3_114_256, bytes: 1056 },
   config: { offset: 1_472_676, bytes: 8 },
+  io: { offset: 1_472_684, bytes: 65_536, promptBytes: 118 },
   termTable: { offset: 1_538_220, rowBytes: 48, rows: 16_384 },
 };
 describe('what lives in a chunk', () => {
   it('the term table starts inside chunk 375 at byte 2220 and its first row is row 0', () => {
-    const [terms] = structuresIn(375, CHUNK, layout);
+    const terms = structuresIn(375, CHUNK, layout).find(x => x.kind === 'terms');
     expect(terms).toMatchObject({ kind: 'terms', from: 2220, to: 4095, startsBefore: false, endsAfter: true, rows: { first: 0, last: 39, firstStartsBefore: false, lastEndsAfter: true } });
   });
   it('a row that crosses the border counts for both chunks (row 39 spans chunks 375 and 376)', () => {
-    const left = structuresIn(375, CHUNK, layout)[0];
+    const left = structuresIn(375, CHUNK, layout).find(x => x.kind === 'terms')!;
     const right = structuresIn(376, CHUNK, layout)[0];
     expect(left.rows).toMatchObject({ last: 39, lastEndsAfter: true });
     expect(right.rows).toMatchObject({ first: 39, firstStartsBefore: true });
@@ -132,32 +133,76 @@ describe('what lives in a chunk', () => {
     const [terms] = structuresIn(567, CHUNK, layout);
     expect(terms).toMatchObject({ kind: 'terms', from: 0, to: 2219, startsBefore: true, endsAfter: false, rows: { last: 16_383, lastEndsAfter: false } });
     expect(structuresIn(568, CHUNK, layout)).toEqual([]);
-    expect(structuresIn(374, CHUNK, layout)).toEqual([]);
+    expect(structuresIn(374, CHUNK, layout).map(x => x.kind)).toEqual(['io']); // before the table: the I/O buffer
   });
   it('the rows of consecutive chunks cover the table with no gap', () => {
     let next = 0;
     for (let i = 375; i <= 567; i++) {
-      const rows = structuresIn(i, CHUNK, layout)[0].rows!;
+      const rows = structuresIn(i, CHUNK, layout).find(x => x.kind === 'terms')!.rows!;
       expect(rows.first === next || rows.first === next - 1).toBe(true);
       next = rows.last + 1;
     }
     expect(next).toBe(16_384);
   });
   it('names the config block and the state block where the agent exports them', () => {
-    expect(structuresIn(359, CHUNK, layout)).toEqual([{ kind: 'config', from: 1_472_676 - 359 * CHUNK, to: 1_472_683 - 359 * CHUNK, startsBefore: false, endsAfter: false }]);
+    expect(structuresIn(359, CHUNK, layout).find(x => x.kind === 'config')).toEqual({ kind: 'config', from: 1_472_676 - 359 * CHUNK, to: 1_472_683 - 359 * CHUNK, startsBefore: false, endsAfter: false });
     const state = structuresIn(760, CHUNK, layout);
     expect(state).toHaveLength(1);
     expect(state[0]).toMatchObject({ kind: 'state', startsBefore: false, endsAfter: false });
     expect(state[0].to - state[0].from + 1).toBe(1056);
   });
   it('a structure that ends exactly at a border, or starts exactly on one, does not touch the next or the previous chunk', () => {
-    const edge: MemoryLayout = { state: { offset: CHUNK - 1056, bytes: 1056 }, config: { offset: 2 * CHUNK, bytes: 8 }, termTable: null };
+    const edge: MemoryLayout = { state: { offset: CHUNK - 1056, bytes: 1056 }, config: { offset: 2 * CHUNK, bytes: 8 }, io: { offset: 5 * CHUNK, bytes: 100, promptBytes: null }, termTable: null };
     expect(structuresIn(0, CHUNK, edge)).toEqual([{ kind: 'state', from: CHUNK - 1056, to: CHUNK - 1, startsBefore: false, endsAfter: false }]);
     expect(structuresIn(1, CHUNK, edge)).toEqual([]);
     expect(structuresIn(2, CHUNK, edge)).toEqual([{ kind: 'config', from: 0, to: 7, startsBefore: false, endsAfter: false }]);
+  });
+  it('the I/O buffer starts in chunk 359 right after the config block, so that chunk names both, in the order they lie', () => {
+    const both = structuresIn(359, CHUNK, layout);
+    expect(both.map(x => x.kind)).toEqual(['config', 'io']);
+    expect(both[0]).toMatchObject({ from: 2212, to: 2219 });
+    expect(both[1]).toMatchObject({ kind: 'io', from: 2220, to: 4095, startsBefore: false, endsAfter: true });
+  });
+  it('the buffer fills the chunks 360 to 374 and ends in 375 at byte 2219, exactly where the term table begins: that chunk names both', () => {
+    for (let i = 360; i <= 374; i++) expect(structuresIn(i, CHUNK, layout).map(x => x.kind), `chunk ${i}`).toEqual(['io']);
+    const both = structuresIn(375, CHUNK, layout);
+    expect(both.map(x => x.kind)).toEqual(['io', 'terms']);
+    expect(both[0]).toMatchObject({ from: 0, to: 2219, startsBefore: true, endsAfter: false });
+    expect(both[1]).toMatchObject({ from: 2220, to: 4095, startsBefore: false, endsAfter: true });
+    expect(structuresIn(376, CHUNK, layout).map(x => x.kind)).toEqual(['terms']);
+    expect(structuresIn(358, CHUNK, layout)).toEqual([]);
   });
   it('a chunk with nothing known has no structures, and without a verified term table it says nothing about the table', () => {
     expect(structuresIn(10, CHUNK, layout)).toEqual([]);
     expect(structuresIn(400, CHUNK, { ...layout, termTable: null })).toEqual([]);
   });
 });
+
+describe('the question stored in the I/O buffer', () => {
+  const question = 'Segment analysis. Key terms: found, father, zebrafish. Describe theme in max 25 words.';
+  const prompt = new TextEncoder().encode(question);
+  const withQuestion = (): Uint8Array => chunk([[2220, Array.from(prompt)], [2220 + prompt.length, ascii('and a leftover of the previous answer')]]);
+  const io = (promptBytes: number | null): MemoryLayout => ({ ...layout, io: { offset: 1_472_684, bytes: 65_536, promptBytes } });
+  it('is the first bytes of the buffer, as long as the step says the question is, and not the leftover after it', () => {
+    expect(questionIn(359, CHUNK, io(prompt.length), withQuestion())).toBe(question);
+  });
+  it('a chunk that does not hold the start of the buffer has no question, whatever its text', () => {
+    expect(questionIn(360, CHUNK, io(prompt.length), withQuestion())).toBeNull();
+    expect(questionIn(358, CHUNK, io(prompt.length), withQuestion())).toBeNull();
+  });
+  it('when the step has no question on record there is nothing to show', () => {
+    expect(questionIn(359, CHUNK, io(null), withQuestion())).toBeNull();
+    expect(questionIn(359, CHUNK, io(0), withQuestion())).toBeNull();
+  });
+  it('a question that runs past the end of the chunk is cut at the chunk, never read from the next one', () => {
+    const near: MemoryLayout = { ...layout, io: { offset: CHUNK * 359 + 4090, bytes: 65_536, promptBytes: 40 } };
+    const bytes = chunk([[4090, ascii('abcdef')]]);
+    expect(questionIn(359, CHUNK, near, bytes)).toBe('abcdef');
+  });
+  it('multi-byte characters are decoded, not cut into pieces', () => {
+    const text = 'tíldes y ñandú';
+    const bytes = chunk([[2220, Array.from(new TextEncoder().encode(text))]]);
+    expect(questionIn(359, CHUNK, io(new TextEncoder().encode(text).length), bytes)).toBe(text);
+  });
+});
+

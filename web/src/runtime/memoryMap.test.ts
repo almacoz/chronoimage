@@ -5,7 +5,7 @@
 import { readFile } from 'node:fs/promises';
 import { CHUNK_SIZE } from '../engine/chunk.js';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { chooseWindow, loadCell, readableRuns, structuresIn } from '../ui/cellCard.js';
+import { chooseWindow, loadCell, questionIn, readableRuns, structuresIn } from '../ui/cellCard.js';
 import { createRuntimeApi, type Loaders } from './api.js';
 import type { FixtureSet } from './effects.js';
 import { Guest } from './guest.js';
@@ -92,6 +92,7 @@ describe('memory cell card on a real snapshot', () => {
     const guest = await Guest.instantiate(await WebAssembly.compile(wasm.slice().buffer));
     expect(view.layout.state).toEqual({ offset: guest.stateRegion().ptr, bytes: guest.stateRegion().cap });
     expect(view.layout.config).toEqual({ offset: guest.configRegion().ptr, bytes: guest.configRegion().cap });
+    expect(view.layout.io).toMatchObject({ offset: guest.ioRegion().ptr, bytes: guest.ioRegion().cap });
     expect(view.layout.termTable).toEqual({ offset: TERM_TABLE.offset, rowBytes: TERM_TABLE.entrySize, rows: TERM_TABLE.slots });
   }, 60_000);
   it('three-letter words show up ("man"), and a chunk with no longer text shows no text at all', async () => {
@@ -159,6 +160,32 @@ describe('memory cell card on a real snapshot', () => {
       expect(chooseWindow(CHUNK_SIZE, null, at).reason).toBe('change');
     }
     expect(found.length).toBeGreaterThan(0); // the case exists in the real run (70 of the 267 changed chunks at step 6 when measured)
+  }, 60_000);
+  it('the chunk that holds the start of the I/O buffer shows the question the agent asked at that step, exactly', async () => {
+    const api = await runTo(6);
+    const view = await api.heatmap('main', 6);
+    const state = await api.getState();
+    const asked = state.branches[0].pending!.prompt;
+    expect(view.layout.io.promptBytes).toBe(new TextEncoder().encode(asked).length);
+    const chunk = Math.floor(view.layout.io.offset / CHUNK_SIZE);
+    const kinds = structuresIn(chunk, CHUNK_SIZE, view.layout).map(structure => structure.kind);
+    expect(kinds).toEqual(['config', 'io']);
+    expect(questionIn(chunk, CHUNK_SIZE, view.layout, await api.readChunk('main', 6, chunk))).toBe(asked);
+    // an earlier step has its own question, and the card shows that one
+    const earlier = await api.heatmap('main', 3);
+    const askedThen = state.branches[0].records.find(r => r.step === 3)!.requested!.prompt;
+    expect(questionIn(chunk, CHUNK_SIZE, earlier.layout, await api.readChunk('main', 3, chunk))).toBe(askedThen);
+    expect(askedThen).not.toBe(asked);
+  }, 60_000);
+  it('after a rename and one more step the question stored in the buffer carries the edited word', async () => {
+    const api = await runTo(6);
+    const top = (await api.inspect('main', 6)).terms!;
+    await api.editTerm('main', top[0].slot, { name: 'zebrafish' });
+    await api.advance();
+    const view = await api.heatmap('main', 7);
+    const chunk = Math.floor(view.layout.io.offset / CHUNK_SIZE);
+    const stored = questionIn(chunk, CHUNK_SIZE, view.layout, await api.readChunk('main', 7, chunk));
+    expect(stored).toContain('zebrafish');
   }, 60_000);
 });
 

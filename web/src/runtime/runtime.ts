@@ -154,6 +154,7 @@ export class Runtime {
   private readonly workFactorValue: number;
   private readonly stateRegion: { ptr: number; cap: number };
   private readonly configRegion: { ptr: number; cap: number };
+  private readonly ioRegion: { ptr: number; cap: number };
   private readonly memoryLength: number;
   private forkOrigin: ForkOrigin | null = null;
   private guest: Guest | null;
@@ -187,6 +188,7 @@ export class Runtime {
     this.guest = guest;
     this.stateRegion = guest.stateRegion();
     this.configRegion = guest.configRegion();
+    this.ioRegion = guest.ioRegion();
     this.memoryLength = guest.bytes().byteLength;
     this.router.onModeChange(change => this.emit({ type: 'mode', change }));
   }
@@ -380,8 +382,8 @@ export class Runtime {
   }
 
   /** Where the agent's state block and config block sit in linear memory: the module's own exports, not numbers typed here. */
-  blockRegions(): { state: { ptr: number; cap: number }; config: { ptr: number; cap: number } } {
-    return { state: { ...this.stateRegion }, config: { ...this.configRegion } };
+  blockRegions(): { state: { ptr: number; cap: number }; config: { ptr: number; cap: number }; io: { ptr: number; cap: number } } {
+    return { state: { ...this.stateRegion }, config: { ...this.configRegion }, io: { ...this.ioRegion } };
   }
   /** Guest state block as captured in the snapshot after `step` (Requirement 6.4). */
   stateAt(step: number): GuestState {

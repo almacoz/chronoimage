@@ -54,8 +54,8 @@ In the Memory panel each cell stands for one 4 KiB piece (chunk) of the agent's 
 4. THE positions of those structures SHALL come from the agent's own exports and from `TERM_TABLE`, not from numbers typed in the page.
 5. THE term table SHALL be named only when the module's own state block confirmed that layout at load (`liveEdit.available`); for a module whose layout is not confirmed the card says nothing about it.
 6. WHEN the first row of the piece begins in the previous piece, or the last row ends in the next one, THE card SHALL say so for that row.
-7. Not covered: the agent's input/output buffer (`io_ptr`, 65,536 bytes, pieces 359 to 374 at the bundled module) is exported by the agent but the requirement does not name it, so those pieces say "no known structure" (piece 359 also holds the config block).
-
+7. WHEN the piece overlaps the agent's input/output buffer (`io_ptr` and `io_cap` of the module), THE card SHALL name it ("the question the agent sends to the AI and its answer"). A piece with two structures SHALL name both, in the order they lie in it: piece 359 holds the config block and the start of the buffer, and piece 375 the end of the buffer and the start of the term table (the buffer ends exactly where the table begins, byte 1,538,220).
+8. WHEN the piece holds the start of the buffer, THE card SHALL show the whole question the agent wrote at the end of that step: the first `promptBytes` bytes of the buffer, where `promptBytes` is the byte length of the question in the step's own record. THE rest of the buffer (the previous answer, left over) is not the question. WHEN the session does not hold the question of that step (a step before an image, the final step), THE card SHALL show no question.
 ### Requirement 45 (adjustment): language and numbers
 1. EVERY cell SHALL have an `aria-label` in the language of the page (English or Spanish), saying its piece, its byte and its kind.
 2. EVERY number in the card and in the labels SHALL use a thousands separator, the same one in both languages (see 4).

@@ -255,6 +255,12 @@ export interface ForkSummary {
 export interface MemoryLayout {
   state: { offset: number; bytes: number };
   config: { offset: number; bytes: number };
+  /**
+   * The I/O buffer (the agent's `io_ptr` and `io_cap`). The agent writes its question at the start of it at the end of each step; the host
+   * writes the answer there before the next one. `promptBytes` is the length in bytes of the question of the step this view is about (from
+   * the step's own record), or null when this session does not hold it (a step before an image, the final step, a fork's first snapshot).
+   */
+  io: { offset: number; bytes: number; promptBytes: number | null };
   termTable: { offset: number; rowBytes: number; rows: number } | null;
 }
 /**
@@ -712,6 +718,11 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       return null; // the recording does not cover this run offline
     }
   });
+  /** The byte length of the question the agent wrote at the end of `step` on this branch, or null when this session does not hold it. */
+  const promptBytesAt = (rt: Runtime, step: number): number | null => {
+    const asked = rt.stepRecords().filter(r => r.step === step).at(-1)?.requested?.prompt ?? (step === rt.step ? rt.pendingEffect?.prompt : undefined);
+    return asked === undefined ? null : new TextEncoder().encode(asked).length;
+  };
   /** Effect of B's edit, from snapshots and measured step records only. */
   const forkEffect = async (a: Runtime, b: Runtime, step: number): Promise<ForkEffect> => {
     const rt = requireMain();
@@ -1301,6 +1312,7 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
       const layout: MemoryLayout = {
         state: { offset: blocks.state.ptr, bytes: blocks.state.cap },
         config: { offset: blocks.config.ptr, bytes: blocks.config.cap },
+        io: { offset: blocks.io.ptr, bytes: blocks.io.cap, promptBytes: promptBytesAt(rt, step) },
         termTable: liveEdit.available ? { offset: TERM_TABLE.offset, rowBytes: TERM_TABLE.entrySize, rows: TERM_TABLE.slots } : null,
       };
       return { chunkCount: snapshot.chunkHashes.length, layout, branch, step, changed: previous ? rt.changedChunks(step) : [], previous, filled, edited, comparison };
