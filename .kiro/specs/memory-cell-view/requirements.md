@@ -3,7 +3,7 @@
 ## Introduction
 In the Memory panel each cell stands for one 4 KiB piece (chunk) of the agent's memory. Spec 4 describes the card that shows what is inside the piece under the pointer or the keyboard focus (`#memory-cell-preview`), and four adjustments to it asked for on Dec 3.
 
-**Provenance, said plainly.** The first version of the card (requirements 38 to 42) was written and working in the working tree before this spec existed, and it was **not made by Kiro in this session**. Kiro read it, ran its tests (`tsc`, `eslint`, `memoryMap.test.ts`, the `check:ui` scenario "memory cell preview shows bytes on hover and keyboard focus") and wrote this spec from what the code does. Requirements 43 to 46 are the adjustments Kiro implements.
+**Provenance, said plainly.** The first version of the card (requirements 38 to 42) was written and working in the working tree before this spec existed, and it was **not made by Kiro in this session** (origin not recorded). Kiro read it, ran its tests (`tsc`, `eslint`, `memoryMap.test.ts`, the `check:ui` scenario "memory cell preview shows bytes on hover and keyboard focus") and wrote this spec from what the code does. Requirements 43 to 46 are the adjustments Kiro implements.
 
 **Out of scope.** Writing to memory from the card (it is read-only). The byte editor of spec 3, task N10. Reading any snapshot other than the one the map shows.
 

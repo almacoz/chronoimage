@@ -1,6 +1,6 @@
 # Implementation Plan: Memory cell view (spec 4)
 
-Provenance: tasks C1 to C4 describe the first version, which was in the working tree before this spec and was **not made by Kiro in this session**; they are marked done because Kiro ran their tests on Dec 3 (17:45) and they passed. Tasks C5 to C8 are Kiro's.
+Provenance: tasks C1 to C4 describe the first version, which was in the working tree before this spec and was **not made by Kiro in this session** (origin not recorded); they are marked done because Kiro ran their tests on Dec 3 (17:45) and they passed. Tasks C5 to C8 are Kiro's.
 
 - [x] C1. `readChunk(branch, step, index)` in the runtime API (Req 39). Test: `memoryMap.test.ts`, "reads a chunk from the selected snapshot and treats implicit chunks as zero bytes" (passed)
 - [x] C2. The card under the map: title, non-zero count, hex, readable runs, loading and error states (Req 38, 40) (version 1: first 32 bytes, runs of 4 or more)

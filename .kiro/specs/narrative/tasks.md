@@ -46,5 +46,5 @@ One commit per task, no push, no merge. After each task: `tsc`, `eslint`, `npm t
 - [ ] P2.e Intermittent failures: five runs in a row of each, with the author's Chrome and vite closed. **Not run** (the author asked to stop testing); the two failures stay unexplained
 - [x] P3. README and N13 done; tasks and kiro-usage up to date; `docs/devpost-kiro.md` written from kiro-usage (586 words)
 - [x] P4. Delivery review, read only (reported, nothing to fix)
-- [ ] P5. Checkpoint C. **Partly**: `tsc`, `eslint`, `npm test` (443) and `check:ui` in both themes (51 of 51) ran green on the final code, but with the author's Chrome and vite open; contrast of the new screens is inside `check:ui`. **Not run:** `check:visual` re-base, `check:contrast:smalltalk` on its own, the repeated runs (P2.e). See the Checkpoint C entry in `docs/kiro-usage.md`
+- [ ] P5. Checkpoint C. **Partly**: `tsc`, `eslint`, `npm test` (443) and `check:ui` in both themes (51 of 51) ran green on the final code, but with the author's Chrome and vite open; contrast of the new screens is inside `check:ui`. **Not run:** `check:visual` re-base (the baseline is from before the view button), `check:contrast:smalltalk` on its own, the repeated runs (P2.e). See the Checkpoint C entry in `docs/kiro-usage.md`
 
