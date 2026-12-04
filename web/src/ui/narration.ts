@@ -1,5 +1,6 @@
 import type { AppState, BranchView, UninterruptedCheck } from '../runtime/api.js';
 import type { RaceResult } from '../runtime/race.js';
+import type { TermSearch } from '../runtime/termSearch.js';
 import { bytes, int } from './format.js';
 import type { Lang } from './i18n.js';
 import { TOP_TERMS } from '../runtime/state.js';
@@ -21,6 +22,11 @@ export interface NarratorInput {
    * step it was made for. Null while it is pending; a result for another run is not used; a check that could not be made says nothing.
    */
   verified?: { seq: number; check: UninterruptedCheck | null } | null;
+  /**
+   * The last word searched through the saved copies (read-only, so it leaves no Transcript entry): `afterSeq` is the last Transcript entry when it
+   * was searched, and the search is narrated only while that is still the last one. `id` tells one search from the next.
+   */
+  search?: { afterSeq: number; id: number; result: TermSearch } | null;
 }
 const COPY = {
   en: {
@@ -52,6 +58,10 @@ const COPY = {
     moduleDone: (action: 'confirmed' | 'cancelled') => action === 'confirmed' ? 'You accepted the module from the file; it is now the module of this run.' : 'You declined the module from the file; nothing changed.',
     live: 'Live LLM is on: the next questions go to the model provider and spend credit.',
     recorded: 'Back to Recorded: the agent answers from saved answers, with no network.',
+    searchMoved: (word: string, entered: number, left: number, chunk: number) => `«${word}» entered the top 10 at step ${entered} and left it at step ${left}; its row lives in chunk ${chunk}.`,
+    searchStays: (word: string, entered: number, last: number, chunk: number) => `«${word}» entered the top 10 at step ${entered} and is still in it at step ${last}; its row lives in chunk ${chunk}.`,
+    searchNever: (word: string, copies: number, chunk: number) => `«${word}» was never in the top 10 in the ${copies} saved copies; its row lives in chunk ${chunk}.`,
+    searchNone: (word: string, copies: number) => `«${word}» is in none of the ${copies} saved copies.`,
     here: 'Look at it here →',
   },
   es: {
@@ -83,6 +93,10 @@ const COPY = {
     moduleDone: (action: 'confirmed' | 'cancelled') => action === 'confirmed' ? 'Aceptaste el módulo del archivo; ahora es el módulo de esta ejecución.' : 'Rechazaste el módulo del archivo; nada cambió.',
     live: 'El LLM en vivo está activado: las próximas preguntas van al proveedor del modelo y gastan crédito.',
     recorded: 'De vuelta a Grabado: el agente responde con respuestas guardadas, sin red.',
+    searchMoved: (word: string, entered: number, left: number, chunk: number) => `«${word}» entró al top 10 en el paso ${entered} y salió en el paso ${left}; su fila vive en el chunk ${chunk}.`,
+    searchStays: (word: string, entered: number, last: number, chunk: number) => `«${word}» entró al top 10 en el paso ${entered} y sigue en él en el paso ${last}; su fila vive en el chunk ${chunk}.`,
+    searchNever: (word: string, copies: number, chunk: number) => `«${word}» nunca estuvo en el top 10 en las ${copies} copias guardadas; su fila vive en el chunk ${chunk}.`,
+    searchNone: (word: string, copies: number) => `«${word}» no está en ninguna de las ${copies} copias guardadas.`,
     here: 'Míralo aquí →',
   },
 } as const;
@@ -97,6 +111,15 @@ export function narrate(input: NarratorInput, lang: Lang): Narration | null {
   const c = COPY[lang];
   const last = [...state.transcript].reverse().find((e: Entry) => e.kind !== 'error');
   if (!last) return null;
+  const searched = input.search && input.search.afterSeq === last.seq ? input.search : null;
+  if (searched) {
+    const r = searched.result;
+    const text = r.slot === null ? c.searchNone(r.word, r.rows.length)
+      : r.enteredTop10 === null ? c.searchNever(r.word, r.rows.length, r.chunk ?? 0)
+      : r.leftTop10 === null ? c.searchStays(r.word, r.enteredTop10, r.rows.at(-1)?.step ?? r.enteredTop10, r.chunk ?? 0)
+      : c.searchMoved(r.word, r.enteredTop10, r.leftTop10, r.chunk ?? 0);
+    return { seq: last.seq + searched.id / 1000, panel: 'inspector-panel', text };
+  }
   const main = state.branches[0];
   const two = (a: string, b: string) => (b ? `${a} ${b}` : a);
   switch (last.kind) {

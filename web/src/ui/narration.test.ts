@@ -201,3 +201,65 @@ describe('the narrator after crash, restore and the final step', () => {
   }, 60_000);
 });
 
+// P2.f (closing review): a word searched through time is narrated from the result the Inspector shows, and only while nothing else happened after it.
+describe('the narrator after a search', () => {
+  async function searched(word: string, steps = 8) {
+    const api = await booted();
+    for (let i = 0; i < steps; i++) await api.advance();
+    const result = await api.searchTerm('main', word);
+    const state = await api.getState();
+    const afterSeq = state.transcript.filter(e => e.kind !== 'error').at(-1)!.seq;
+    return { api, state, result, afterSeq };
+  }
+  it('a word that entered the top 10 and left it: the steps and the chunk of its row, all from the result', async () => {
+    const { state, result, afterSeq } = await searched('felix');
+    expect(result.enteredTop10).not.toBeNull();
+    expect(result.leftTop10).not.toBeNull();
+    const text = narrate({ state, race: null, search: { afterSeq, id: 1, result } }, 'en')!;
+    expect(text.text).toBe(`«felix» entered the top 10 at step ${result.enteredTop10} and left it at step ${result.leftTop10}; its row lives in chunk ${result.chunk}.`);
+    expect(text.panel).toBe('inspector-panel');
+    expect(narrate({ state, race: null, search: { afterSeq, id: 1, result } }, 'es')!.text).toBe(`«felix» entró al top 10 en el paso ${result.enteredTop10} y salió en el paso ${result.leftTop10}; su fila vive en el chunk ${result.chunk}.`);
+  }, 60_000);
+  it('a word that is still in the top 10 at the last copy, one that never was, and one that is in no copy', async () => {
+    // a word of the top 10 at the last copy that never left it since it entered (from the run itself, not named in advance)
+    const probe = await searched('felix');
+    const top = (await probe.api.inspect('main', 8)).terms!.map(t => t.term);
+    let stay: Awaited<ReturnType<typeof searched>> | null = null;
+    let stayWord = '';
+    for (const word of top) {
+      const candidate = await searched(word);
+      if (candidate.result.enteredTop10 !== null && candidate.result.leftTop10 === null) { stay = candidate; stayWord = word; break; }
+    }
+    expect(stay, 'a word of the top 10 at step 8 that never left it').not.toBeNull();
+    const last = stay!.result.rows.at(-1)!.step;
+    expect(narrate({ state: stay!.state, race: null, search: { afterSeq: stay!.afterSeq, id: 1, result: stay!.result } }, 'en')!.text)
+      .toBe(`«${stayWord}» entered the top 10 at step ${stay!.result.enteredTop10} and is still in it at step ${last}; its row lives in chunk ${stay!.result.chunk}.`);
+    // a word of the vocabulary that was never in the top 10 in these copies
+    let never: Awaited<ReturnType<typeof searched>> | null = null;
+    let neverWord = '';
+    for (const word of ['cow', 'cot', 'thy', 'tie', 'top', 'cry', 'cup', 'night', 'hand', 'heart', 'water', 'time']) {
+      const candidate = await searched(word);
+      if (candidate.result.slot !== null && candidate.result.enteredTop10 === null) { never = candidate; neverWord = word; break; }
+    }
+    expect(never, 'a word of the vocabulary that is in no top 10 of these copies').not.toBeNull();
+    expect(narrate({ state: never!.state, race: null, search: { afterSeq: never!.afterSeq, id: 1, result: never!.result } }, 'en')!.text)
+      .toBe(`«${neverWord}» was never in the top 10 in the ${never!.result.rows.length} saved copies; its row lives in chunk ${never!.result.chunk}.`);
+    const none = await searched('zzzzzz');
+    expect(none.result.slot).toBeNull();
+    expect(narrate({ state: none.state, race: null, search: { afterSeq: none.afterSeq, id: 1, result: none.result } }, 'en')!.text).toBe(`«zzzzzz» is in none of the ${none.result.rows.length} saved copies.`);
+    expect(narrate({ state: none.state, race: null, search: { afterSeq: none.afterSeq, id: 1, result: none.result } }, 'es')!.text).toBe(`«zzzzzz» no está en ninguna de las ${none.result.rows.length} copias guardadas.`);
+  }, 120_000);
+  it('once anything else happens the search is not narrated any more', async () => {
+    const { api, result, afterSeq } = await searched('felix', 6);
+    await api.advance();
+    const later = await api.getState();
+    expect(narrate({ state: later, race: null, search: { afterSeq, id: 1, result } }, 'en')!.text).toMatch(/^The agent took step 7/);
+    // two searches in a row are two narrations, so the page can tell them apart
+    const state = await api.getState();
+    const a = narrate({ state: later, race: null, search: { afterSeq: later.transcript.filter(e => e.kind !== 'error').at(-1)!.seq, id: 1, result } }, 'en')!;
+    const b = narrate({ state: later, race: null, search: { afterSeq: later.transcript.filter(e => e.kind !== 'error').at(-1)!.seq, id: 2, result } }, 'en')!;
+    expect(a.seq).not.toBe(b.seq);
+    expect(state.transcript.length).toBe(later.transcript.length);
+  }, 60_000);
+});
+

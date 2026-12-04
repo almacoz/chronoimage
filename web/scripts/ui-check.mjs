@@ -1190,6 +1190,18 @@ try {
     if ((felix.rows.at(-1).rank !== null) !== topNow.includes('felix')) throw new Error(`felix in the table at step 9: ${topNow.join(',')} against rank ${felix.rows.at(-1).rank}`);
     // Read-only: nothing moved.
     if ((await s.h.evaluate("document.querySelector('#status').textContent")) !== hashBefore) throw new Error('the status changed after searching');
+    // P2.f (closing review): the narrator says what the search found, with the steps and the chunk read from the result table on the page.
+    const enteredAt = felix.rows.find(r => r.rank !== null)?.step ?? null;
+    const leftAt = enteredAt === null ? null : felix.rows.find(r => r.step > enteredAt && r.rank === null)?.step ?? null;
+    const saidSearch = enteredAt === null ? `«felix» was never in the top 10 in the ${felix.rows.length} saved copies; its row lives in chunk ${felix.chunk}.`
+      : leftAt === null ? `«felix» entered the top 10 at step ${enteredAt} and is still in it at step ${felix.rows.at(-1).step}; its row lives in chunk ${felix.chunk}.`
+        : `«felix» entered the top 10 at step ${enteredAt} and left it at step ${leftAt}; its row lives in chunk ${felix.chunk}.`;
+    await s.h.waitFor('the narrator on the search', `document.getElementById('narrator-text')?.textContent === ${JSON.stringify(saidSearch)}`, 10_000);
+    if ((await narrated(s.h)).panel !== 'inspector-panel') throw new Error('the narrator on the search points elsewhere');
+    await s.h.click('#lang-es');
+    await s.h.waitFor('Spanish search narration', "document.getElementById('narrator-text')?.textContent.startsWith('«felix» ent') && document.getElementById('narrator-text').textContent.includes('su fila vive en el chunk')", 10_000);
+    await s.h.click('#lang-en');
+    await s.h.waitFor('English search narration', `document.getElementById('narrator-text')?.textContent === ${JSON.stringify(saidSearch)}`, 10_000);
     // father: rename it, take one step, search again. The search follows the row and says so.
     await s.h.evaluate(`(() => { const sel = document.getElementById('live-term'); const o = [...sel.options].find(x => x.textContent === 'father'); sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
     await s.h.evaluate(`(() => { const el = document.getElementById('live-name'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'zebrafish'); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
@@ -1395,6 +1407,7 @@ try {
       const shown = (await shownPanels(s.h)).sort();
       if (shown.join() !== expected.join()) throw new Error(`at ${id} the page shows ${shown.join()}; expected ${expected.join()}`);
       if (await s.h.evaluate("!!document.getElementById('guided-demo')")) throw new Error('the simple view still draws the grid of seven steps');
+      if (await s.h.evaluate("!!document.getElementById('demo-complete')")) throw new Error(`the "demo complete" block is there at step ${id}, before the demo is done`);
       if (id === 'run' || id === 'review' || id === 'save') await screenshot(s.pg, `ui-${CHECK_THEME}-simple-${id}`);
       for (const panel of OPEN_ON_ARRIVAL[id] ?? []) {
         if (!(await s.h.evaluate(`document.querySelector('#${panel} > details')?.open === true`))) throw new Error(`on arriving at ${id}, #${panel} is closed`);
@@ -1465,6 +1478,14 @@ try {
       await walkSimple(s, ids);
       const last = await s.h.evaluate("({ id: document.getElementById('demo-current').dataset.currentStep, done: document.getElementById('demo-current').textContent.startsWith('✓'), note: document.getElementById('demo-save-manual')?.textContent.startsWith('Manual step') })");
       if (last.id !== 'save' || !last.done || !last.note) throw new Error(`after the last step: ${JSON.stringify(last)}`);
+      // P2.f (closing review): when every step is done the large card says so and says what to try next, with the button for the whole page.
+      const complete = await s.h.evaluate("({ title: document.getElementById('demo-complete-title')?.textContent ?? null, items: [...document.querySelectorAll('#demo-complete li')].map(li => li.textContent), button: document.getElementById('demo-view-whole')?.textContent ?? null })");
+      if (complete.title !== 'Demo complete' || complete.items.length < 3 || complete.button !== 'View the whole page') throw new Error(`the demo complete block: ${JSON.stringify(complete)}`);
+      await s.h.click('#lang-es');
+      await s.h.waitFor('Spanish complete block', "document.getElementById('demo-complete-title')?.textContent === 'Demo completa' && document.getElementById('demo-view-whole')?.textContent === 'Ver toda la página'");
+      await s.h.click('#lang-en');
+      await s.h.click('#demo-view-whole');
+      await s.h.waitFor('the whole page', "document.querySelector('[data-view]').dataset.view === 'full' && document.querySelectorAll('#guided-demo [data-demo-step]').length === 7");
       const trouble = await s.h.evaluate("({ alerts: document.querySelectorAll('[role=\"alert\"]').length })");
       if (trouble.alerts !== 0) throw new Error(`alerts after the demo: ${trouble.alerts}`);
       return 'run → crash → race → proceed → review → fork → save: at every step the page showed exactly its panels (plus the one the last button took you to); the last card keeps the manual note';

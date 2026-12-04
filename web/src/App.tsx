@@ -4,6 +4,7 @@ import type { AppState, BranchId, ForkCoverage, ForkEdit, ForkSummary, HeatmapVi
 import { DEFAULT_FORK_STEP } from './runtime/defaults.js';
 import { TOP_TERMS } from './runtime/state.js';
 import { ImageFormatError, MAX_IMAGE_FILE_BYTES } from './runtime/image.js';
+import type { TermSearch } from './runtime/termSearch.js';
 import type { RaceResult } from './runtime/race.js';
 import { viewRevision } from './ui/viewRevision.js';
 import { TOTAL_STEPS } from './ui/constants.js';
@@ -271,6 +272,8 @@ export default function App() {
 
   // Step 4 asks "does it end exactly as if it had never crashed?". When the final step comes after a crash and a restore, the Worker runs the
   // whole job again in the background (it gives way to every action) and the narrator says whether the final memory has the same fingerprint.
+  // The last word searched in the Inspector: the narrator says what it found for as long as nothing else has happened (a search leaves no Transcript entry).
+  const [searched, setSearched] = useState<{ afterSeq: number; id: number; result: TermSearch } | null>(null);
   const [verified, setVerified] = useState<{ seq: number; check: UninterruptedCheck | null } | null>(null);
   const finalSeq = state ? finalAfterRestore(state.transcript) : null;
   useEffect(() => {
@@ -315,7 +318,7 @@ export default function App() {
   const shownHeatmap = heatmap && heatmap.branch === branchId && heatmap.step === step ? heatmap : null;
   const shownFork = forked ? forkSummary : null;
   // What the page says about the last thing done (spec 3, U1), from the Transcript and the state.
-  const narration = state ? narrate({ state, race, verified }, lang) : null;
+  const narration = state ? narrate({ state, race, verified, search: searched }, lang) : null;
   // The branch that has a question waiting without an answer, for the plain LiveRequired message.
   const blockedBranch = state?.branches.find(b => b.status === 'blocked' && b.pending) ?? null;
   // One dialog for a stop caused by the user's own edit. Closing it leaves the branch stopped; it does not open again for the same stop.
@@ -613,7 +616,7 @@ export default function App() {
                   <p id="demo-no-race" className="text-xs text-muted">{c.shortDemo.noRace(startStep)}</p>
                 </div>
               )}
-              {simple ? <CurrentStep steps={demoSteps} busy={busyAction} /> : <GuidedDemo steps={demoSteps} busy={busyAction} />}
+              {simple ? <CurrentStep steps={demoSteps} busy={busyAction} onWholePage={() => chooseView('full')} /> : <GuidedDemo steps={demoSteps} busy={busyAction} />}
             </Panel>
 
             <PanelGrid ids={['run-panel', 'recover-panel']} className="">
@@ -723,6 +726,10 @@ export default function App() {
                           return toUiError(error);
                         }
                       });
+                      if (result && 'rows' in result) {
+                        const afterSeq = state.transcript.filter(e => e.kind !== 'error').at(-1)?.seq ?? -1;
+                        setSearched(previous => ({ afterSeq, id: (previous?.id ?? 0) + 1, result }));
+                      }
                       return result ?? { name: 'Error', message: 'The search could not run' };
                     }}
                     onEditTerm={async (slot, patch) => {

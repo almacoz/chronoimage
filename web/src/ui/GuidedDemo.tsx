@@ -30,6 +30,15 @@ const en = {
   allDone: 'All steps done',
   stepOf: (n: string, total: string) => `Step ${n} of ${total}`,
   hint: 'The panel for this step is below. The other steps are the pills at the top.',
+  complete: 'Demo complete',
+  tryNext: 'What to try next, on the whole page:',
+  tryItems: [
+    'Search another word through time in the Inspector.',
+    'Rename a word of branch B before running both, and see how its question changes.',
+    'Hover over the cells of the Memory map to read what each piece holds.',
+    'Open the Transcript to see every measured step of this session.',
+  ],
+  wholePage: 'View the whole page',
 };
 const es: typeof en = {
   doIt: 'Hazlo',
@@ -42,6 +51,15 @@ const es: typeof en = {
   allDone: 'Todos los pasos hechos',
   stepOf: (n: string, total: string) => `Paso ${n} de ${total}`,
   hint: 'Abajo está el panel de este paso. Los otros pasos son las píldoras de arriba.',
+  complete: 'Demo completa',
+  tryNext: 'Qué probar ahora, en la página completa:',
+  tryItems: [
+    'Busca otra palabra a lo largo del tiempo en el Inspector.',
+    'Cambia el nombre de una palabra de la rama B antes de ejecutar ambas y mira cómo cambia su pregunta.',
+    'Pasa el cursor por las celdas del mapa de Memoria para leer qué guarda cada trozo.',
+    'Abre el Transcript para ver cada paso medido de esta sesión.',
+  ],
+  wholePage: 'Ver toda la página',
 };
 const COPY = { en, es };
 
@@ -87,7 +105,7 @@ function StepActions({ step, active, busy }: { step: DemoStep; active: boolean; 
  * The simple view of the demo: only the step the demo is at, in large type (its number, title, one idea and the button). The other steps
  * are the pills of the bar at the top. When every step is done it keeps showing the last one, with its note.
  */
-export function CurrentStep({ steps, busy }: { steps: DemoStep[]; busy: boolean }) {
+export function CurrentStep({ steps, busy, onWholePage }: { steps: DemoStep[]; busy: boolean; onWholePage: () => void }) {
   const c = useCopy(COPY);
   const index = currentStepIndex(steps);
   const step = steps[index];
@@ -102,6 +120,14 @@ export function CurrentStep({ steps, busy }: { steps: DemoStep[]; busy: boolean 
       <h3 id="demo-current-title" className="text-lg font-semibold text-strong">{step.title}</h3>
       <p id="demo-current-detail" className="text-sm text-body">{step.detail}</p>
       <StepActions step={step} active={active} busy={busy} />
+      {steps.every(s => s.done) && (
+        <div id="demo-complete" className="space-y-2 border-t border-line pt-3">
+          <h4 id="demo-complete-title" className="text-sm font-semibold text-strong">{c.complete}</h4>
+          <p className="text-sm text-body">{c.tryNext}</p>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-body">{c.tryItems.map(item => <li key={item}>{item}</li>)}</ul>
+          <Button id="demo-view-whole" variant="primary" onClick={onWholePage}>{c.wholePage}</Button>
+        </div>
+      )}
       <p id="demo-current-hint" className="text-xs text-faint">{c.hint}</p>
     </div>
   );
