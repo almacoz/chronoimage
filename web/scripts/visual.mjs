@@ -41,7 +41,7 @@ const DUMP = `(selector, props) => {
 // Colors are resolved by drawing them on a canvas (handles oklab/color-mix).
 // Text whose background is a pattern (background-image) is reported as such:
 // the theme must keep text off patterns. Disabled controls are exempt (WCAG).
-const CONTRAST = `(selector) => {
+export const CONTRAST = `(selector) => {
   const root = selector === 'html' ? document.body : document.querySelector(selector);
   const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
   const rgba = c => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };

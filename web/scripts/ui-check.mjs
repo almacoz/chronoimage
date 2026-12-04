@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { build, createServer, preview } from 'vite';
 import { connect, pageHelpers, problems, sleep } from './cdp.mjs';
 import { decodePng, diffPng, encodePng } from './png.mjs';
-import { visualPass, VISUAL_STATES, VISUAL_WIDTHS } from './visual.mjs';
+import { CONTRAST, visualPass, VISUAL_STATES, VISUAL_WIDTHS } from './visual.mjs';
 
 const CHECK_THEME = process.env.CHECK_THEME === 'smalltalk' ? 'smalltalk' : 'default';
 const VISUAL = process.env.VISUAL ?? '';
@@ -289,6 +289,16 @@ try {
     await who.evaluate("document.getElementById('narrator-look').click()");
     await who.waitFor(`the narrator frames #${panel}`, `document.getElementById('${panel}')?.classList.contains('ci-emphasis') && (() => { const r = document.getElementById('${panel}').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()`, 10_000);
     return panel;
+  };
+  /**
+   * WCAG AA contrast of every visible text element inside `selector`, in the theme this run uses (closing review, P5): the measure the visual
+   * pass uses. A failure, or text on a pattern, stops the scenario with the elements named.
+   */
+  const contrastOf = async (who, selector, where) => {
+    const r = await who.evaluate(`(${CONTRAST})(${JSON.stringify(selector)})`);
+    if (r.failures.length || r.patterned.length) throw new Error(`contrast at ${where} (${CHECK_THEME} theme): ${JSON.stringify(r.failures.slice(0, 6))}${r.patterned.length ? ` on a pattern: ${r.patterned.slice(0, 4).join('; ')}` : ''}`);
+    if (r.checked < 3) throw new Error(`contrast at ${where}: only ${r.checked} text elements were measured, so the selector probably missed`);
+    return r.checked;
   };
   await step('crash at step 9: notifier with surviving storage', async () => {
     await h.click('#crash');
@@ -778,6 +788,7 @@ try {
       const tableCard = await focusCell(table, 'term table');
       if (!/rows \(slots\) [\d,]+ to [\d,]+\./.test(tableCard)) throw new Error(`term table rows missing: ${tableCard}`);
       const stateCard = await focusCell(760, 'state block');
+      await contrastOf(s.h, '#memory-cell-preview', 'the memory cell card of the state block');
       if (!stateCard.includes('Chunk 760 · byte 3,112,960') || !stateCard.includes('around the first readable text')) throw new Error(`state chunk card: ${stateCard}`);
       if (!/\(memory bytes [\d,]+ to [\d,]+\)/.test(stateCard)) throw new Error(`position in memory missing: ${stateCard}`);
       const configCard = await focusCell(359, 'config block');
@@ -793,6 +804,7 @@ try {
       const labelEs = await label();
       if (labelEs !== 'Trozo (chunk) 760, byte 3,112,960: con datos') throw new Error(`Spanish label: ${labelEs}`);
       const stateEs = await focusCell(760, 'bloque de estado');
+      await contrastOf(s.h, '#memory-cell-preview', 'the memory cell card in Spanish');
       if (!stateEs.includes('Trozo (chunk) 760 · byte 3,112,960') || !stateEs.includes('alrededor del primer texto legible')) throw new Error(`Spanish state card: ${stateEs}`);
       const emptyEs = await focusCell(10, 'Sin estructura conocida.');
       if (!emptyEs.includes('0 de 4,096 bytes') || !emptyEs.includes('No se encontró texto ASCII legible.')) throw new Error(`Spanish empty card: ${emptyEs}`);
@@ -972,6 +984,7 @@ try {
       await s.h.waitFor('the refusal', "!!document.getElementById('live-error')");
       const en = await s.h.text('#live-error');
       if (en !== '«life» is already a word in this memory: pick one the agent has not seen.') throw new Error(`English refusal: ${en}`);
+      await contrastOf(s.h, '#inspector-panel', 'the Inspector with a refusal under the editor');
       await s.h.click('#lang-es');
       await s.h.waitFor('Spanish refusal', "document.getElementById('live-error')?.textContent === '«life» ya es una palabra de esta memoria: elige una que el agente no haya visto.'");
       // The technical text is one click away, not in a tooltip.
@@ -1051,6 +1064,7 @@ try {
     await s.h.waitFor('the I/O buffer card', "document.getElementById('memory-cell-question') !== null", 15_000);
     const ioCard = await s.h.text('#memory-cell-preview');
     if (!ioCard.includes('config block lives here') || !ioCard.includes("input/output buffer lives here: the question the agent sends to the AI and its answer")) throw new Error(`the card of chunk 359 names one structure only: ${ioCard}`);
+    await contrastOf(s.h, '#memory-cell-preview', 'the memory cell card with the question');
     const shownQuestion = await s.h.text('#memory-cell-question');
     const askedQuestion = (await s.h.text('#next-question-text')).replace(/◆/g, '');
     if (!shownQuestion.includes('zebrafish') || !shownQuestion.endsWith(askedQuestion.trim())) throw new Error(`the card's question: ${shownQuestion} / the page's: ${askedQuestion}`);
@@ -1409,6 +1423,7 @@ try {
       if (await s.h.evaluate("!!document.getElementById('guided-demo')")) throw new Error('the simple view still draws the grid of seven steps');
       if (await s.h.evaluate("!!document.getElementById('demo-complete')")) throw new Error(`the "demo complete" block is there at step ${id}, before the demo is done`);
       if (id === 'run' || id === 'review' || id === 'save') await screenshot(s.pg, `ui-${CHECK_THEME}-simple-${id}`);
+      await contrastOf(s.h, 'html', `the simple view at step ${id}`);
       for (const panel of OPEN_ON_ARRIVAL[id] ?? []) {
         if (!(await s.h.evaluate(`document.querySelector('#${panel} > details')?.open === true`))) throw new Error(`on arriving at ${id}, #${panel} is closed`);
       }
@@ -1481,6 +1496,8 @@ try {
       // P2.f (closing review): when every step is done the large card says so and says what to try next, with the button for the whole page.
       const complete = await s.h.evaluate("({ title: document.getElementById('demo-complete-title')?.textContent ?? null, items: [...document.querySelectorAll('#demo-complete li')].map(li => li.textContent), button: document.getElementById('demo-view-whole')?.textContent ?? null })");
       if (complete.title !== 'Demo complete' || complete.items.length < 3 || complete.button !== 'View the whole page') throw new Error(`the demo complete block: ${JSON.stringify(complete)}`);
+      await contrastOf(s.h, '#demo-current', 'the large card when the demo is complete');
+      await contrastOf(s.h, '#narrator', 'the narrator after the last step');
       await s.h.click('#lang-es');
       await s.h.waitFor('Spanish complete block', "document.getElementById('demo-complete-title')?.textContent === 'Demo completa' && document.getElementById('demo-view-whole')?.textContent === 'Ver toda la página'");
       await s.h.click('#lang-en');
@@ -1513,6 +1530,7 @@ try {
       await s.h.waitFor('the edit is listed', "document.getElementById('live-edits')?.textContent.includes('zebrafish')", 15_000);
       await s.h.click('#demo-fork'); // Run both
       await s.h.waitFor('the edit dialog on branch B', "document.getElementById('edit-dialog')?.open === true", 120_000);
+      await contrastOf(s.h, '#edit-dialog', 'the edit dialog');
       const dialog = await s.h.text('#edit-dialog-edit');
       if (!dialog.includes(`«${word}»`) || !dialog.includes('«zebrafish»')) throw new Error(`the dialog does not name the edit: ${dialog}`);
       if ((await s.h.text('#edit-dialog-branch')) !== 'Branch B') throw new Error('the dialog is not about branch B');
@@ -1595,6 +1613,7 @@ try {
       if (line.scope) throw new Error('the long scope paragraph is still in the simple view');
       if (!/saved step 1 at .* \(measured\)/.test(line.text) || !line.clear) throw new Error(`the strip: ${JSON.stringify(line)}`);
       if (line.rows > 8) throw new Error(`the strip is not one line: its parts are ${line.rows} px apart vertically`);
+      await contrastOf(s.h, '#autosave-strip', 'the autosave strip');
       // Something to resume: after a reload the notice is there, with Resume, in the simple view too.
       await reloadFresh(s);
       await s.h.waitFor('the notice', "!!document.getElementById('autosave-notice')");
