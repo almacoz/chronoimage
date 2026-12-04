@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { useCopy, useLang } from './i18n.js';
+import { useCopy } from './i18n.js';
 import { Button } from './Panel.js';
 import { currentStepIndex } from './simpleView.js';
-import { intIn } from './format.js';
+import { int } from './format.js';
 
 export interface DemoStep {
   id: string;
@@ -89,7 +89,6 @@ function StepActions({ step, active, busy }: { step: DemoStep; active: boolean; 
  */
 export function CurrentStep({ steps, busy }: { steps: DemoStep[]; busy: boolean }) {
   const c = useCopy(COPY);
-  const lang = useLang();
   const index = currentStepIndex(steps);
   const step = steps[index];
   if (!step) return null;
@@ -98,7 +97,7 @@ export function CurrentStep({ steps, busy }: { steps: DemoStep[]; busy: boolean 
     <div id="demo-current" data-current-step={step.id} className={`space-y-3 rounded-lg border p-5 ${step.done ? 'ci-tone-ok border-ok-700/50 bg-ok-950/20' : 'ci-selected border-accent-500/60 bg-accent-950/30'}`}>
       <div className="flex items-center gap-2 text-xs font-semibold text-muted">
         <span className={`flex h-6 w-6 items-center justify-center rounded-pill font-mono ${step.done ? 'bg-ok-700 text-on-fill' : 'bg-accent-600 text-on-fill'}`}>{step.done ? '✓' : index + 1}</span>
-        <span id="demo-current-count">{c.stepOf(intIn(lang, index + 1), intIn(lang, steps.length))}</span>
+        <span id="demo-current-count">{c.stepOf(int(index + 1), int(steps.length))}</span>
       </div>
       <h3 id="demo-current-title" className="text-lg font-semibold text-strong">{step.title}</h3>
       <p id="demo-current-detail" className="text-sm text-body">{step.detail}</p>

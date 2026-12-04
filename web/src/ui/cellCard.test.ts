@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MemoryLayout } from '../runtime/api.js';
 import { chooseWindow, firstChangedByte, loadCell, readableRuns, structuresIn, WINDOW_BYTES } from './cellCard.js';
-import { intIn } from './format.js';
 
 const CHUNK = 4096;
 const ascii = (text: string): number[] => Array.from(text, ch => ch.charCodeAt(0));
@@ -160,21 +159,5 @@ describe('what lives in a chunk', () => {
   it('a chunk with nothing known has no structures, and without a verified term table it says nothing about the table', () => {
     expect(structuresIn(10, CHUNK, layout)).toEqual([]);
     expect(structuresIn(400, CHUNK, { ...layout, termTable: null })).toEqual([]);
-  });
-});
-
-describe('numbers with a thousands separator', () => {
-  it('groups by three in both languages, four-digit numbers included', () => {
-    expect(intIn('en', 4096)).toBe('4,096');
-    expect(intIn('es', 4096)).toBe('4.096');
-    expect(intIn('en', 1_538_220)).toBe('1,538,220');
-    expect(intIn('es', 1_538_220)).toBe('1.538.220');
-    expect(intIn('es', 999)).toBe('999');
-    expect(intIn('es', 0)).toBe('0');
-    expect(intIn('en', -12_345)).toBe('-12,345');
-  });
-  it('shows n/a, never a guess, when the value is missing', () => {
-    expect(intIn('es', null)).toBe('n/a');
-    expect(intIn('en', Number.NaN)).toBe('n/a');
   });
 });

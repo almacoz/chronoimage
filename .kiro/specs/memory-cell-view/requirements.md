@@ -58,10 +58,9 @@ In the Memory panel each cell stands for one 4 KiB piece (chunk) of the agent's 
 
 ### Requirement 45 (adjustment): language and numbers
 1. EVERY cell SHALL have an `aria-label` in the language of the page (English or Spanish), saying its piece, its byte and its kind.
-2. EVERY number in the card and in the labels SHALL use a thousands separator in both languages.
+2. EVERY number in the card and in the labels SHALL use a thousands separator, the same one in both languages (see 4).
 3. THE English and Spanish text SHALL leave the page identical after English, Spanish, English.
-4. THE separator is the one of each language (1,538,220 in English, 1.538.220 in Spanish) and is built by `intIn`, not by `toLocaleString`, because ICU's Spanish rule leaves four-digit numbers ungrouped (4096). Scope: the card, the cell labels, the map's own label and the map's legend. The rest of the page still uses `int` (English separator in both languages); changing it is a separate decision.
-
+4. THE separator is the page's one format, `int` in `ui/format.ts`: the English separator and the decimal point in both languages (1,538,220 and 2,047,980 in English and in Spanish). **History:** the first version of this adjustment (commit `4f21696`) wrote the Spanish card with the Spanish separator (1.538.220) through a function of its own; the rest of the page kept the English one, so one screen showed both. The closing review asked for a single criterion and that function was removed. Scope: the card, the cell labels, the map's own label and its legend, and the step counter of the demo's large card.
 ### Requirement 46 (adjustment): three-letter words
 1. THE readable text SHALL accept three-letter words, the agent's minimum word length (`word.len() < 3` in `guest/src/lib.rs`, with letters A to Z only), so that words such as "man" are shown.
 2. A run of exactly 3 characters SHALL count only when all 3 are ASCII letters and the piece also has a run of 4 or more printable characters. **Why it is not "any 3 printable characters":** measured on a real snapshot at step 6, 581 of 827 three-character runs were not letters (`9oP`, `I._`, `s<?`), and 64 of the 395 pieces with data (binary edge lists) would have been shown as having readable text. With the rule above, 118 new words appear in 70 pieces and the samples are real words (`man`, `saw`, `and`, `ten`).

@@ -785,17 +785,17 @@ try {
       const emptyCard = await focusCell(10, 'No known structure.');
       if (!emptyCard.includes('0 of 4,096 bytes are non-zero') || !emptyCard.includes('No readable ASCII text found.')) throw new Error(`empty chunk card: ${emptyCard}`);
 
-      // Language: the cell labels and the card follow the page, with the thousands separator of each language.
+      // Language: the cell labels and the card follow the page; the numbers keep the page's one format (English separator) in both languages.
       const label = () => s.h.evaluate("document.querySelector('#heatmap [data-cell-index=\"760\"]').getAttribute('aria-label')");
       const labelEn = await label();
       if (labelEn !== 'Chunk 760, byte 3,112,960: with data') throw new Error(`English label: ${labelEn}`);
       await s.h.click('#lang-es');
       const labelEs = await label();
-      if (labelEs !== 'Trozo (chunk) 760, byte 3.112.960: con datos') throw new Error(`Spanish label: ${labelEs}`);
+      if (labelEs !== 'Trozo (chunk) 760, byte 3,112,960: con datos') throw new Error(`Spanish label: ${labelEs}`);
       const stateEs = await focusCell(760, 'bloque de estado');
-      if (!stateEs.includes('Trozo (chunk) 760 · byte 3.112.960') || !stateEs.includes('alrededor del primer texto legible')) throw new Error(`Spanish state card: ${stateEs}`);
+      if (!stateEs.includes('Trozo (chunk) 760 · byte 3,112,960') || !stateEs.includes('alrededor del primer texto legible')) throw new Error(`Spanish state card: ${stateEs}`);
       const emptyEs = await focusCell(10, 'Sin estructura conocida.');
-      if (!emptyEs.includes('0 de 4.096 bytes') || !emptyEs.includes('No se encontró texto ASCII legible.')) throw new Error(`Spanish empty card: ${emptyEs}`);
+      if (!emptyEs.includes('0 de 4,096 bytes') || !emptyEs.includes('No se encontró texto ASCII legible.')) throw new Error(`Spanish empty card: ${emptyEs}`);
       await s.h.click('#lang-en');
       if ((await label()) !== labelEn) throw new Error('the cell label did not come back to English');
       return `hover on chunk ${index} and ArrowRight showed the card; chunk ${table} names the term table rows, 760 the state block, 359 the config block, 10 no known structure; labels and cards in English and Spanish`;

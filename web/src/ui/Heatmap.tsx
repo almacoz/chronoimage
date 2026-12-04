@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { BranchId, HeatmapView } from '../runtime/api.js';
 import { chooseWindow, loadCell, structuresIn, type Structure, type TextRun, type WindowReason } from './cellCard.js';
-import { intIn } from './format.js';
+import { int } from './format.js';
 import { classifyCells, countKinds, gridShape, type CellKind } from './heatmapCells.js';
-import { useCopy, useLang } from './i18n.js';
-// Numbers in this component reach the copy already written with a thousands separator in the page's language (`intIn`).
+import { useCopy } from './i18n.js';
+// Numbers in this component reach the copy already written with the page's one number format (`int`: English separator, in both languages).
 const en = {
   none: 'No snapshot selected.',
   shared: 'same in both branches',
@@ -105,8 +105,7 @@ export function Heatmap({ view, chunkSize, onReadChunk }: {
   onReadChunk: (branch: BranchId, step: number, index: number) => Promise<Uint8Array | null>;
 }) {
   const c = useCopy(COPY);
-  const lang = useLang();
-  const fmt = (value: number): string => intIn(lang, value);
+  const fmt = (value: number): string => int(value);
   const [previewState, setPreviewState] = useState<Preview | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestId = useRef(0);
