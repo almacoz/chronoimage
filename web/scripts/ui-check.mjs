@@ -1072,7 +1072,9 @@ try {
     if (dlg.title !== "Your edit changed the agent's question") throw new Error(`title: ${dlg.title}`);
     // The values are the run's: the rename, the step of the edit (6), the step at which the question was written (7), the number of words.
     if (dlg.edit !== "You renamed «father» → «zebrafish» in the agent's memory, at step 6.") throw new Error(`edit line: ${dlg.edit}`);
-    if (dlg.read !== "At step 7, the agent read its own table, chose its 10 words and wrote the question for the AI including «zebrafish»:") throw new Error(`read line: ${dlg.read}`);
+    // The number in that sentence is the number of words in the question shown right below it, read from the page.
+    const shownWords = (dlg.question.match(/Key terms: (.*)\. Describe/)?.[1] ?? '').split(', ').length;
+    if (dlg.read !== `At step 7, the agent read its own table, chose its ${shownWords} words and wrote the question for the AI including «zebrafish»:`) throw new Error(`read line: ${dlg.read} (the question has ${shownWords} words)`);
     if (!/^Segment analysis\. Key terms: .*◆zebrafish.*\. Describe theme in max 25 words\.$/.test(dlg.question) || dlg.marked.join() !== '◆zebrafish') throw new Error(`question: ${dlg.question} / ${dlg.marked}`);
     if (dlg.stopped !== 'You are in Recorded mode and there is no recorded answer for this question, so the agent stopped. That shows the edit changed what the agent thinks.') throw new Error(`stopped: ${dlg.stopped}`);
     // Without a key (no proxy here) the Live button says why, with the real reason; the cost note is not shown in its place.
@@ -1089,7 +1091,7 @@ try {
     await s.h.waitFor('Spanish dialog', "document.getElementById('edit-dialog-title')?.textContent === 'Tu edición cambió la pregunta del agente'", 10_000);
     const es = JSON.parse(await s.h.evaluate("JSON.stringify({ edit: document.getElementById('edit-dialog-edit').textContent, read: document.getElementById('edit-dialog-read').textContent, stopped: document.getElementById('edit-dialog-stopped').textContent, note: document.getElementById('edit-dialog-live-note').textContent, ask: document.getElementById('edit-dialog-live').textContent, close: document.getElementById('edit-dialog-close').textContent })"));
     if (es.edit !== 'Renombraste «father» → «zebrafish» en la memoria del agente, en el paso 6.') throw new Error(`Spanish edit line: ${es.edit}`);
-    if (es.read !== 'En el paso 7, el agente leyó su propia tabla, eligió sus 10 palabras y escribió la pregunta para la IA incluyendo «zebrafish»:') throw new Error(`Spanish read line: ${es.read}`);
+    if (es.read !== `En el paso 7, el agente leyó su propia tabla, eligió sus ${shownWords} palabras y escribió la pregunta para la IA incluyendo «zebrafish»:`) throw new Error(`Spanish read line: ${es.read}`);
     if (!es.stopped.startsWith('Estás en modo Grabado y no hay respuesta grabada para esta pregunta') || es.ask !== 'Preguntarle a la IA en vivo' || es.close !== 'Cerrar' || !es.note.startsWith('No disponible: ')) throw new Error(`Spanish dialog: ${JSON.stringify(es)}`);
     await s.h.click('#lang-en');
     await s.h.waitFor('English again', "document.getElementById('edit-dialog-title')?.textContent === \"Your edit changed the agent's question\"", 10_000);

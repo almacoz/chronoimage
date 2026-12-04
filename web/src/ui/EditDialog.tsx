@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { TOP_TERMS } from '../runtime/state.js';
 import type { EditDialogData } from './editDialogData.js';
 import { int } from './format.js';
 import { runtimeText, useCopy, useLang } from './i18n.js';
@@ -75,7 +74,7 @@ export function EditDialog({ data, branchName, liveAvailable, liveReason, busy, 
         <p id="edit-dialog-edit" className="text-sm">
           {edit.kind === 'name' ? c.renamed(edit.from, edit.to, edit.step) : c.score(edit.term, int(edit.from), int(edit.to), edit.step)}
         </p>
-        <p className="text-sm" id="edit-dialog-read">{c.read(data.nextStep, TOP_TERMS, data.word)}</p>
+        <p className="text-sm" id="edit-dialog-read">{c.read(data.nextStep, data.wordCount, data.word)}</p>
         <p className="rounded-md border border-line bg-inset/30 p-3 font-mono text-sm break-words text-body" id="edit-dialog-question">
           {q.words.length === 0 ? data.prompt : (
             <>

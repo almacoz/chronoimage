@@ -19,6 +19,14 @@ describe('which stop gets the edit dialog', () => {
     expect(d.prompt).toContain('zebrafish');
     expect(d.requestHash).toBe('abc123');
   });
+  // P1.5 (closing review): "chose its N words" is the number of words in THIS question, not the agent's usual 10.
+  it('the number of words the dialog says is the number in the question that stopped the branch', () => {
+    expect(editDialogFor([stopped()], 'recorded')!.wordCount).toBe(3); // zebrafish, man, myself
+    const seven = stopped({ pending: { prompt: Q('a1b, b2c, c3d, zebrafish, e5f, f6g, g7h'), requestHash: 'h', seq: 6 } });
+    expect(editDialogFor([seven], 'recorded')!.wordCount).toBe(7);
+    const one = stopped({ pending: { prompt: Q('zebrafish'), requestHash: 'h', seq: 6 } });
+    expect(editDialogFor([one], 'recorded')!.wordCount).toBe(1);
+  });
   it('a score edit: the dialog tells the score change of the word that is in the question', () => {
     const d = editDialogFor([stopped({ pending: { prompt: Q('might, man'), requestHash: 'h', seq: 6 }, edits: [edit({ field: 'score', term: 'might', from: 15_061, to: 1_000_000_000 })] })], 'recorded')!;
     expect(d.edit).toEqual({ kind: 'score', term: 'might', from: 15_061, to: 1_000_000_000, step: 6 });

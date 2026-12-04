@@ -14,6 +14,8 @@ export interface EditDialogData {
   word: string;
   /** The step at which the agent wrote the question: the step the branch is stopped at. */
   nextStep: number;
+  /** How many words the question carries: what the agent chose this time (not the usual number). */
+  wordCount: number;
   prompt: string;
   requestHash: string;
 }
@@ -27,7 +29,8 @@ export function editDialogFor(branches: StoppedBranch[], mode: Mode): EditDialog
   if (mode !== 'recorded') return null;
   for (const b of branches) {
     if (b.status !== 'blocked' || b.error?.name !== 'LiveRequired' || !b.pending) continue;
-    const inQuestion = new Set(parseQuestion(b.pending.prompt, []).words.map(w => w.text));
+    const questionWords = parseQuestion(b.pending.prompt, []).words;
+    const inQuestion = new Set(questionWords.map(w => w.text));
     const edit = [...b.edits].reverse().find((e: LiveEdit) => inQuestion.has(e.field === 'name' ? String(e.to) : e.term));
     if (!edit) continue;
     const word = edit.field === 'name' ? String(edit.to) : edit.term;
@@ -39,6 +42,7 @@ export function editDialogFor(branches: StoppedBranch[], mode: Mode): EditDialog
         : { kind: 'score', term: edit.term, from: Number(edit.from), to: Number(edit.to), step: edit.step },
       word,
       nextStep: b.step,
+      wordCount: questionWords.length,
       prompt: b.pending.prompt,
       requestHash: b.pending.requestHash,
     };
