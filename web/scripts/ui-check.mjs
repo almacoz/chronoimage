@@ -1325,6 +1325,8 @@ try {
       if ((await narrated(s.h)).panel !== 'run-panel') throw new Error('the narrator points elsewhere');
     },
   };
+  /** The collapsible panels that must already be open when the demo arrives at a step in the simple view (closing review, P2.b). */
+  const OPEN_ON_ARRIVAL = { review: ['inspector-panel', 'memory-panel'], fork: ['inspector-panel'], save: ['image-section'] };
   const walkSimple = async (s, ids, total = ids.length) => {
     let previous = null;
     for (const [i, id] of ids.entries()) {
@@ -1337,6 +1339,9 @@ try {
       if (shown.join() !== expected.join()) throw new Error(`at ${id} the page shows ${shown.join()}; expected ${expected.join()}`);
       if (await s.h.evaluate("!!document.getElementById('guided-demo')")) throw new Error('the simple view still draws the grid of seven steps');
       if (id === 'run' || id === 'review' || id === 'save') await screenshot(s.pg, `ui-${CHECK_THEME}-simple-${id}`);
+      for (const panel of OPEN_ON_ARRIVAL[id] ?? []) {
+        if (!(await s.h.evaluate(`document.querySelector('#${panel} > details')?.open === true`))) throw new Error(`on arriving at ${id}, #${panel} is closed`);
+      }
       if (id === 'fork') {
         await s.h.click('#demo-fork');
         await s.h.waitFor('forked, ready', "document.getElementById('demo-fork')?.textContent === 'Run both' && !document.getElementById('demo-fork').disabled", 60_000);
