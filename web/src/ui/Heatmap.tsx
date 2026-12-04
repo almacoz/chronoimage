@@ -25,7 +25,7 @@ const en = {
   nonzero: (count: string, size: string) => `${count} of ${size} bytes are non-zero`,
   window: (length: string, from: string, to: string, memFrom: string, memTo: string, why: string) =>
     `${length} bytes in hex: bytes ${from} to ${to} of this chunk (memory bytes ${memFrom} to ${memTo})${why}:`,
-  why: { text: ', around the first readable text', change: ', around the first byte that changed in this step', start: '' } satisfies Record<WindowReason, string>,
+  why: { edit: ', around your edit', text: ', around the first readable text', change: ', around the first byte that changed in this step', start: '' } satisfies Record<WindowReason, string>,
   ascii: 'Readable ASCII text in this chunk',
   noAscii: 'No readable ASCII text found.',
   runAt: (offset: string, text: string) => `${offset}: ${text}`,
@@ -62,7 +62,7 @@ const es: typeof en = {
   nonzero: (count: string, size: string) => `${count} de ${size} bytes tienen un valor distinto de cero`,
   window: (length: string, from: string, to: string, memFrom: string, memTo: string, why: string) =>
     `${length} bytes en hex: bytes ${from} a ${to} de este trozo (bytes ${memFrom} a ${memTo} de la memoria)${why}:`,
-  why: { text: ', alrededor del primer texto legible', change: ', alrededor del primer byte que cambió en este paso', start: '' },
+  why: { edit: ', alrededor de tu edición', text: ', alrededor del primer texto legible', change: ', alrededor del primer byte que cambió en este paso', start: '' },
   ascii: 'Texto ASCII legible en este trozo',
   noAscii: 'No se encontró texto ASCII legible.',
   runAt: (offset: string, text: string) => `${offset}: ${text}`,
@@ -101,6 +101,8 @@ interface Preview {
   runs: TextRun[];
   /** First byte that changed against the previous step, read only when the chunk has no readable text. */
   change: number | null;
+  /** Position inside the chunk of a field edited live at this step, or null. */
+  focus?: number | null;
 }
 /** One cell per 4 KiB chunk (Requirement 6.1), from snapshot manifests (6.3). */
 export function Heatmap({ view, chunkSize, onReadChunk }: {
@@ -127,12 +129,14 @@ export function Heatmap({ view, chunkSize, onReadChunk }: {
     requestId.current++;
     const currentRequest = requestId.current;
     if (timer.current) clearTimeout(timer.current);
-    setPreviewState({ branch: view.branch, step: view.step, index, loading: true, bytes: null, runs: [], change: null });
+    const hitByte = (view.editedBytes ?? []).find(byte => Math.floor(byte / chunkSize) === index);
+    const focus = hitByte === undefined ? null : hitByte - index * chunkSize;
+    setPreviewState({ branch: view.branch, step: view.step, index, loading: true, bytes: null, runs: [], change: null, focus });
     timer.current = setTimeout(() => {
       // Without readable text the 32 bytes go where the chunk changed in this step, which needs the previous step's bytes.
       const canCompare = view.previous && CHANGED_KINDS.has(cells[index]);
-      void loadCell(atStep => onReadChunk(view.branch, atStep, index), view.step, canCompare, () => requestId.current === currentRequest).then(loaded => {
-        if (loaded) setPreviewState({ branch: view.branch, step: view.step, index, loading: false, ...loaded });
+      void loadCell(atStep => onReadChunk(view.branch, atStep, index), view.step, canCompare, () => requestId.current === currentRequest, focus).then(loaded => {
+        if (loaded) setPreviewState({ branch: view.branch, step: view.step, index, loading: false, ...loaded, focus });
       });
     }, 80);
   };
@@ -193,7 +197,7 @@ export function Heatmap({ view, chunkSize, onReadChunk }: {
   const card = preview && !preview.loading && preview.bytes
     ? (() => {
         const bytes = preview.bytes;
-        const span = chooseWindow(bytes.length, preview.runs[0]?.offset ?? null, preview.change);
+        const span = chooseWindow(bytes.length, preview.runs[0]?.offset ?? null, preview.change, preview.focus ?? null);
         const base = preview.index * chunkSize;
         const last = span.start + span.length - 1;
         const shown = bytes.subarray(span.start, span.start + span.length);
@@ -262,7 +266,7 @@ export function Heatmap({ view, chunkSize, onReadChunk }: {
               <div className="break-all font-mono"><span className="font-sans">{card.windowLabel} </span>{card.hex}</div>
               <div className="font-sans">{c.ascii}:</div>
               {preview.runs.length > 0
-                ? <ul className="list-disc pl-5 font-mono">{preview.runs.map(run => <li key={`${run.offset}:${run.text}`}>{c.runAt(fmt(run.offset), run.text)}</li>)}</ul>
+                ? <ul className="list-disc pl-5 font-mono">{preview.runs.map(run => <li key={`${run.offset}:${run.text}`}>{preview.focus != null && preview.focus >= run.offset && preview.focus < run.offset + run.text.length ? '◆ ' : ''}{c.runAt(fmt(run.offset), run.text)}</li>)}</ul>
                 : <div>{c.noAscii}</div>}
             </>
           ) : <div>{c.unavailable}</div>}

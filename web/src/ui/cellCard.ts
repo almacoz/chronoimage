@@ -80,11 +80,12 @@ export async function loadCell(
   step: number,
   canCompare: boolean,
   isCurrent: () => boolean,
+  focus: number | null = null,
 ): Promise<LoadedCell | null> {
   const bytes = await read(step);
   if (!isCurrent()) return null;
   if (!bytes) return { bytes: null, runs: [], change: null };
-  const runs = readableRuns(bytes);
+  const runs = focus === null ? readableRuns(bytes) : editedFirst(readableRuns(bytes, Number.POSITIVE_INFINITY), focus);
   let change: number | null = null;
   if (runs.length === 0 && canCompare) {
     const before = await read(step - 1);
@@ -94,7 +95,14 @@ export async function loadCell(
   return { bytes, runs, change };
 }
 
-export type WindowReason = 'text' | 'change' | 'start';
+/** The run that holds the edited byte goes first, so an edited word deep in a chunk is not cut by the limit of 8. */
+export function editedFirst(runs: TextRun[], focus: number, limit: number = MAX_RUNS): TextRun[] {
+  const hit = runs.findIndex(run => focus >= run.offset && focus < run.offset + run.text.length);
+  if (hit < 0) return runs.slice(0, limit);
+  return [runs[hit], ...runs.slice(0, hit), ...runs.slice(hit + 1)].slice(0, limit);
+}
+
+export type WindowReason = 'edit' | 'text' | 'change' | 'start';
 export interface CellWindow {
   /** Position of the first shown byte inside the chunk. */
   start: number;
@@ -103,9 +111,10 @@ export interface CellWindow {
 }
 
 /** The 32 bytes the card shows: around the first readable text, else around the first changed byte, else the first 32. */
-export function chooseWindow(chunkLength: number, firstText: number | null, firstChange: number | null): CellWindow {
+export function chooseWindow(chunkLength: number, firstText: number | null, firstChange: number | null, edited: number | null = null): CellWindow {
   const length = Math.min(WINDOW_BYTES, chunkLength);
   const around = (anchor: number): number => Math.max(0, Math.min(anchor - LEAD_BYTES, chunkLength - length));
+  if (edited !== null) return { start: around(edited), length, reason: 'edit' };
   if (firstText !== null) return { start: around(firstText), length, reason: 'text' };
   if (firstChange !== null) return { start: around(firstChange), length, reason: 'change' };
   return { start: 0, length, reason: 'start' };

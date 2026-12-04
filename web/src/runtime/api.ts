@@ -296,6 +296,8 @@ export interface HeatmapView {
    * row is expected to be). Empty when this step was not edited.
    */
   edited: number[];
+  /** Memory byte where each field edited live at this step begins (the word's first letter, or the score), when the term table is known. */
+  editedBytes?: number[];
   /** With two branches: chunks that differ between their latest snapshots. */
   comparison: { leftStep: number; rightStep: number; diverged: number[]; shared: number } | null;
 }
@@ -1315,7 +1317,10 @@ export function createRuntimeApi(loaders: Loaders): RuntimeApi {
         io: { offset: blocks.io.ptr, bytes: blocks.io.cap, promptBytes: promptBytesAt(rt, step) },
         termTable: liveEdit.available ? { offset: TERM_TABLE.offset, rowBytes: TERM_TABLE.entrySize, rows: TERM_TABLE.slots } : null,
       };
-      return { chunkCount: snapshot.chunkHashes.length, layout, branch, step, changed: previous ? rt.changedChunks(step) : [], previous, filled, edited, comparison };
+      const editedBytes = liveEdit.available
+        ? [...new Set(rt.liveEdits().filter(e => e.step === step).map(e => TERM_TABLE.offset + e.slot * TERM_TABLE.entrySize + (e.field === 'name' ? TERM_TABLE.field.text : TERM_TABLE.field.score)))].sort((x, y) => x - y)
+        : [];
+      return { chunkCount: snapshot.chunkHashes.length, layout, branch, step, changed: previous ? rt.changedChunks(step) : [], previous, filled, edited, editedBytes, comparison };
     },
     async memoryHash(branch) {
       return runtimeFor(branch).memoryHash();
