@@ -99,4 +99,23 @@ Spec 3 changes how ChronoImage presents itself and adds the audit tools the new 
 4. THE panels that are not shown SHALL stay in the page, hidden, with their ids and contents.
 5. "Look at it here →", and what each demo button reveals, SHALL show the panel they point to even when it is not the current step's (Memory included), and SHALL scroll to it only once it is shown. That extra panel stays until the user chooses a view or another button shows another panel.
 6. `check:ui` SHALL load the page with `view=full` (the baseline is the full page) and SHALL walk the seven steps and the four steps in the simple view, checking at each one that exactly the expected panels are shown (the step's own plus the one the last button showed).
+### Requirement 52 (closing review, Dec 3 evening): Refusals say what to do
+1. EVERY refusal the live editor and the word search can get from the runtime (a word that already exists, a word of the wrong shape, a score out of range, a search that is not one word, a branch that already finished, an edit that changes nothing, a row with no word, live editing or the search unavailable) SHALL be shown as its own sentence in English and Spanish, with the technical name and message folded below it (not only in a tooltip).
+2. A refusal that is not on the list SHALL be shown with the translated runtime text when there is one, and otherwise with a sentence that says the reason is in the technical detail; it SHALL NOT be only "That cannot be done right now."
+### Requirement 53 (closing review): The demo does what it promises
+1. Step 5 ("Review its memory") SHALL promise only reading and searching: a finished run refuses an edit. Step 6 ("Correct and test what would have happened") SHALL promise that a word of branch B can be corrected in the Inspector before both branches run, and the fork step SHALL show the Inspector next to the Fork panel, on branch B at its latest step with the editor visible.
+2. WHEN the edit dialog opens during the demo, step 6 SHALL count as done.
+3. In the simple view the collapsible panels a step uses SHALL be open when the demo arrives at it.
+### Requirement 54 (closing review): Step 4 answers its question
+1. AFTER a crash, a restore and the final step with no new run or image in between, THE narrator SHALL say that the copy was pasted (with the measured restore time) and how many steps were not repeated.
+2. THE page SHALL then run the whole job again in the background, behind the user's actions, and the narrator SHALL say whether the final memory has the same fingerprint, or that it differs. The check SHALL NOT be made, and the narrator SHALL say nothing about it, when it would not be a fair comparison (the run is not finished, came from an image, used a live answer, has live edits, or the recording does not cover it).
+### Requirement 55 (closing review): The narrator does not assure what it does not know
+1. AFTER a rename, THE narrator SHALL say that the agent will use the word only when the renamed row is among its 10 main words under that branch's strategy (known at the edit from the term table); SHALL say that the next question does not change when it is not; and SHALL use an if-sentence when it could not be read.
+2. THE edit dialog SHALL say how many words the stopped question carries, not the agent's usual number.
+3. AFTER a search, THE narrator SHALL say what it found (entered the top 10 at step N and left at M, or is still in it, or was never in it, or is in no copy) and the chunk of its row, for as long as nothing else has happened.
+### Requirement 56 (closing review): One number format
+1. EVERY number on the page SHALL use the page's one format: the English thousands separator and the decimal point, in both languages. The cell card and its labels follow it.
+### Requirement 57 (closing review): The simple view says only what there is to say
+1. IN the simple view the autosave strip SHALL appear only once there is something to say (a first save, a resume, a failure), in one line and without the paragraph about its scope; the notice to resume SHALL always appear.
+2. WHEN every step is done THE large card SHALL say "Demo complete", say what to try next and offer the button for the whole page.
 

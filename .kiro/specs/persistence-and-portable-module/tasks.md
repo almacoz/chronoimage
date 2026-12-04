@@ -56,17 +56,17 @@ Deviations from the plan, all recorded in `docs/kiro-usage.md`: Discard and "Cle
 If the checkpoint is not green by Dec 3, 18:00: do not start. Add to README Limits "Images do not carry their own module (planned: format version 2)" and stop.
 
 - [x] 9. `moduleInspect.ts`: pure section walk (imports, start section, memory limits and flags, export names and kinds) plus size caps as named constants
-  - [ ]* 9.1 Unit tests with a byte builder: an import, a start section, a growable memory, a shared memory, two memories, a missing export, an export of the wrong kind, over the size cap, the frozen module (accepted)
+  - [x]* 9.1 (`moduleInspect.test.ts`, 10 tests, incl. a random-input check that nothing but `ModuleRejected` is thrown) Unit tests with a byte builder: an import, a start section, a growable memory, a shared memory, two memories, a missing export, an export of the wrong kind, over the size cap, the frozen module (accepted)
     - **Validates: Requirements 20.1, 20.2**
 - [x] 10. Image format version 2 in `image.ts`
   - Module bytes after the payload chunks, `header.module.bytes`, hash check of the embedded bytes, inflate with a running size cap, `ModuleRejectedError`; version 1 reader untouched
   - Keep the outer digest first and every existing check in place
-  - [ ]* 10.1 Extend Property 3: v2 round trip; any altered byte rejected, the embedded module included; hash mismatch; inflated size over the cap; version 1 still readable
+  - [x]* 10.1 (`imageV2.test.ts`: round trip as a property, 300 random byte flips, every bit of the gzip header and trailer, the module swapped, size limits) Extend Property 3: v2 round trip; any altered byte rejected, the embedded module included; hash mismatch; inflated size over the cap; version 1 still readable
     - **Validates: Requirements 19.1, 19.2, 19.3, 19.4, 19.5, 20.1, 23.1**
 - [x] 11. Module-aware runtime in `api.ts`
   - `active = { module, hash, bytes, foreign }`; `boot()` returns to the bundled module; `openImage`, `confirmForeignModule`, `cancelForeignModule`; pending import held in the Worker, autosave paused while it exists; autosave writes v2 only for a foreign module (or always, if the author decides so)
   - `verifyTermLayout` gated by the check itself, not by the frozen hash; "Needs Live" and the proxy-refusal message for a foreign module
-  - [ ]* 11.1 Unit tests: nothing is instantiated before confirmation; Cancel changes nothing; a state block that does not parse after consent leaves the run intact; fixtures are not used for a foreign module; editing is read-only unless the layout verifies
+  - [x]* 11.1 (`foreignModule.test.ts`, 20 tests) Unit tests: nothing is instantiated before confirmation; Cancel changes nothing; a state block that does not parse after consent leaves the run intact; fixtures are not used for a foreign module; editing is read-only unless the layout verifies
     - **Validates: Requirements 20.3, 21.1, 21.3, 22.1, 22.3**
   - _Requirements: 19.6, 21.4, 21.5, 22.1, 22.2, 22.3, 22.4_
 - [x] 12. UI: consent notice and module label

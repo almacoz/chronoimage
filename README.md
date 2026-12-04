@@ -61,6 +61,12 @@ Correcting an agent has a similar limit: an edit is safe only when it respects t
 
 A **Guided demo** strip at the top performs these operations in order; every button runs the real operation, then scrolls to the panel where the result appears and outlines it briefly. A slim bar with the same steps stays at the top of the screen, so the next action is always in reach. *Edit and fork* takes two clicks, Fork and then Run both, so the forked branches can be seen ready at the fork step before they run; *Move it* is manual and says so. A "?" next to each term (snapshot, chunk, fork, config block, work factor, Recorded versus Live, and others) opens a one-line explanation; it works with the keyboard and screen readers. The header has an ENG/ESP control (English by default) that translates the interface; the agent's terms, its questions, the LLM's answers, hashes and numbers stay as they are. For the same reason the page is marked `translate="no"`, so browsers do not machine-translate them.
 
+**Simple view and the whole page.** A first visit starts in a simple view: the header, "How it works", the demo bar with the narrator, the current demo step in large type and only the panel or panels that step uses; the other panels stay in the page, hidden. The narrator ("What just happened") says in two plain sentences what the last action did, with the figure that action measured, and "Look at it here →" shows and frames the panel concerned even if the current step does not use it. The button "View the whole page" shows everything described above; the choice is kept in this browser (`?view=full` or `?view=simple` in the address overrides it for that load). A run that comes from an image or from the autosave gets a demo of four steps instead of seven, because an image does not carry the steps before its own. Errors are written as a sentence of what happened and what to do, with the technical name folded into a detail.
+
+**The cells of the memory map.** Hover a cell, or move to it with the arrow keys, Home and End, and a card shows what that 4 KiB chunk holds: how many bytes are not zero, 32 bytes in hexadecimal around the first readable text (or around the first byte that changed in that step), the readable text with its positions, and what lives there when it is known: the term table (with the rows that fall in that chunk), the agent's state block, its config block, or its input/output buffer, in which case the card shows the whole question the agent wrote at that step. Where nothing is known it says "No known structure". The positions come from the module's own exports and the term table's layout, and the term table is named only for a module whose layout the page confirmed.
+
+**Does it end as if it had never crashed?** After a crash, a restore and the run to its end, the page runs the whole job again in the background (offline, from the start, giving way to your clicks) and compares the SHA-256 of the final memory with the main run's; the narrator reports the result as it is, the same fingerprint or a different one. It makes the comparison only when it is fair: not for a run that came from an image, that used a live answer or that has live edits, and only if the recorded answers cover the run.
+
 ---
 
 ## Measured, not claimed
@@ -108,7 +114,8 @@ npm run smoke:guest   # guest ABI, counters per step, strategies, determinism
 npm run check:ui      # production build in headless Chrome: run, pause, crash, race, fork edits and
                       # their effect, heatmap, image save, resume in a fresh browser context, guided
                       # demo, collapsed panels, tooltips, translate="no", autosave across reloads, an image of
-                      # another module with its consent notice, a module that never returns;
+                      # another module with its consent notice, a module that never returns, the simple view
+                      # (the seven steps and the four-step demo walked, with the narrator checked at each step);
                       # check:ui:smalltalk for the theme
 npm run gate1         # capture-cost measurement (Node)
 npm run gate2         # per-step compute vs work factor (Node); gate2:browser for Chrome
@@ -162,6 +169,16 @@ Live is optional. Locally, copy `.env.example` to `.env.local` at the repository
 
 Add `?theme=smalltalk` to the URL, or use the theme button in the header, for a look that nods to the 1-bit Smalltalk-80 environment: black, white and grays, a halftone background, framed windows with striped title bars, square corners and monospace type. It changes only colors, borders and type through CSS tokens; the logic and the agent are the same. Meaning does not depend on color: crash, warning and info notices have different border styles, selection is inverted, and the heatmap's cell kinds use different patterns. It is original CSS, with no fonts, images or other material from any Smalltalk system. The default theme stays the modern dark one. Both themes pass a WCAG AA contrast check on every visible text element, with all panels open (`npm run check:visual` for the default theme, `npm run check:contrast:smalltalk` for this one).
 
+## Next steps
+
+Not on the page today; each is listed so that nothing above is read as more than it is.
+
+- **A chart of recovery time against the step of the crash.** The race measures one crash step at a time.
+- **Undoing a live edit.** Today an edit is undone by writing the old value as another edit, or by starting a new run; the copy of the step as it was before the edit is not kept.
+- **A watchdog for a module from a file that never returns.** Today there is none (see Limits).
+- **Signed images.** Today a `.chrono` carries SHA-256 digests, which catch corruption but say nothing about who made the file.
+- **Marking an edit in the bytes of a chunk.** The cell card shows the bytes of any chunk, but it does not mark the bytes an edit changed or show the chunk's fingerprint before and after.
+
 ## Limits
 
 - Snapshots only at step boundaries; nothing is captured mid-step.
@@ -172,6 +189,7 @@ Add `?theme=smalltalk` to the URL, or use the theme button in the header, for a 
 - **Cost, measured.** In headless Chrome, a 13-step Run took a median 542 ms with autosave on and 540 ms with it off (n = 12 each, interleaved; the median with autosave is inside the range without it). Saving right after every step, before the 250 ms wait was added, measured 619 ms against 551 ms, and that is why it waits. One save, measured at step 13: export 34.5 ms (median), IndexedDB write 1.0 ms. The 1 s cap does not act in a 13-step Run (it lasts about 540 ms at work factor 500 and 940 ms at 1000); with the cap forced to 300 ms for a measurement, one mid-run save cost +34.0 ms (+6.2 % of a 13-step Run), so in a long continuous run the cap costs about one save per second (about 3.4 %, derived from the export time, not measured as a run). Another machine will give other numbers.
 - **A resumed run has no history before its step.** An image carries one snapshot and the effect log, not the steps before it, so after Resume (or after dropping a file) "Race all three" is disabled with that reason and forks must start at the resumed step or later.
 - Fixed 8 MiB memory, no growth; one effect kind (`llm`).
+- **The cell card and the check after a restore were tested on the bundled agent.** The card names the state block, the config block and the input/output buffer from the module's own exports, and the term table only after the page confirmed that module's layout; the check of the final fingerprint needs the recorded answers, which only the bundled agent has. No module from a file was tested with them.
 - Recorded answers exist for the frozen module, the work factors listed above and the fork at step 6; anything else needs Live. The fork panel says which edits those are.
 - An image carries the effect log up to its step; after resuming, later answers come from the recording or from Live.
 - **Integrity is not authenticity, and consent is not a guarantee.** The SHA-256 digests inside a `.chrono` catch corruption and tampering with a file that was valid; they say nothing about who made it. Images are not signed, so anyone can build a file that passes every check, including the effect log it carries. The consent notice, the "no imports" rule and the size caps reduce the risk; they do not make opening someone else's file safe, and this page does not claim that. Open only files from a source you trust.
